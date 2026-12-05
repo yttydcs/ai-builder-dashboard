@@ -2238,7 +2238,6 @@ export function DataTableView({
       }
 
       let patchedInPlace = false
-      let hasVersionGap = false
       if (scalarPatches?.length) {
         const nowMs = performance.now()
         const flashColor = collaboratorColor(event.actorId || 'peer')
@@ -2251,9 +2250,6 @@ export function DataTableView({
           if (!basePage) continue
           const row = basePage[loc.index]
           if (!row || row.id !== patch.rowId || patch.version <= row.version) continue
-          if (patch.version > row.version + 1) {
-            hasVersionGap = true
-          }
           const updatedPage = dirtyPages.get(loc.pageIndex) ?? [...basePage]
           updatedPage[loc.index] = applyTableRowScalarPatch(row, patch)
           dirtyPages.set(loc.pageIndex, updatedPage)
@@ -2281,7 +2277,7 @@ export function DataTableView({
         }
       }
 
-      if (canApplyPurelyInPlace && !hasVersionGap) {
+      if (canApplyPurelyInPlace) {
         setTable((prev) => event.revision > prev.revision ? { ...prev, revision: event.revision } : prev)
         return
       }
