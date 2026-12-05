@@ -1,0 +1,836 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { Composer } from './composer'
+import { deriveSessionTitle, detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedSkillIds, filterReferenceOptions, normalizePastedFilename } from './composer-helpers'
+import type { ComposerReferenceOption } from './composer-helpers'
+import type { ComposerAttachmentItem, InspectResult, MessageAttachment, Model, Token } from './types'
+
+const codexSkill: Token = {
+  id: 'skill-review',
+  kind: 'skill',
+  prefix: '$',
+  name: 'code-review',
+  description: '审查代码改动',
+  insertText: '$code-review',
+}
+const piSkill: Token = {
+  id: 'pi-skill',
+  kind: 'skill',
+  prefix: '/',
+  name: 'skill:review',
+  description: 'Pi 原生技能',
+  insertText: '/skill:review',
+}
+const acpCommand: Token = {
+  id: 'acp-cmd',
+  kind: 'command',
+  prefix: '/',
+  name: 'compact',
+  description: 'ACP 原生命令',
+  insertText: '/compact',
+}
+const models: Model[] = [
+  { id: 'gpt-5-codex', name: 'GPT-5 Codex', isDefault: true },
+  { id: 'gpt-5-mini', name: 'GPT-5 Mini' },
+]
+
+describe('composer helpers and protocol token boundaries', () => {
+  it('derives concise session titles from first non-empty prompt lines', () => {
+    expect(deriveSessionTitle('   \n  检查   auth.ts   的边界条件 \n第二行')).toBe('检查 auth.ts 的边界条件')
+    expect(deriveSessionTitle('a'.repeat(60)).length).toBeLessThanOrEqual(48)
+    expect(deriveSessionTitle('   ')).toBe('新对话')
+  })
+
+  it('emits skillIds only for codex-app-server $skill tokens and leaves Pi/ACP native text without skillIds', () => {
+    expect(extractReferencedSkillIds('请运行 $code-review 检查变更', [codexSkill], 'codex-app-server')).toEqual(['skill-review'])
+    expect(extractReferencedSkillIds('请运行 /skill:review 检查变更', [piSkill], 'pi-rpc')).toEqual([])
+    expect(extractReferencedSkillIds('请运行 /compact 压缩上下文', [acpCommand], 'acp')).toEqual([])
+    expect(extractReferencedSkillIds('请运行 $code-review', [codexSkill], 'acp')).toEqual([])
+  })
+
+  it('recognizes # as reserved platform syntax and only autocompletes advertised Harness prefixes', () => {
+    expect(detectComposerTrigger('#future', 7, [codexSkill])?.kind).toBe('reserved-hash')
+    expect(detectComposerTrigger('/comp', 5, [codexSkill])).toBeNull()
+    expect(detectComposerTrigger('@file', 5, [codexSkill])).toBeNull()
+    const match = detectComposerTrigger('run $cod', 8, [codexSkill])
+    expect(match?.kind).toBe('autocomplete')
+    if (match?.kind === 'autocomplete') expect(match.matches).toEqual([codexSkill])
+  })
+})
+
+describe('Composer UI interactions', () => {
+  it('renders quiet arrow-up send and square stop controls without bright blue pills', () => {
+    const onInterrupt = vi.fn()
+    const view = render(
+      <Composer
+        value="准备发送"
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="输入消息"
+        canSend
+      />,
+    )
+    const send = screen.getByRole('button', { name: '发送消息' })
+    expect(send.className).toContain('composer-send-button')
+    expect(screen.queryByRole('button', { name: '停止回合' })).toBeNull()
+
+    view.rerender(
+      <Composer
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="运行中"
+        canSend={false}
+        active
+        canInterrupt
+        onInterrupt={onInterrupt}
+      />,
+    )
+    const stop = screen.getByRole('button', { name: '停止回合' })
+    expect(stop.textContent).toBe('')
+    fireEvent.mouseEnter(stop.parentElement!)
+    expect(screen.getByRole('tooltip').textContent).toBe('停止当前回合')
+    fireEvent.click(stop)
+    expect(onInterrupt).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: '发送消息' })).toBeNull()
+  })
+
+  it('autocompletes Codex $skill, restores cursor, sends skillIds, and sends # as normal text without a preachy hint', () => {
+    const onSubmit = vi.fn()
+    function HarnessComposer() {
+      const [value, setValue] = useState('')
+      return (
+        <Composer
+          value={value}
+          onChange={setValue}
+          onSubmit={onSubmit}
+          placeholder="输入消息"
+          canSend
+          protocol="codex-app-server"
+          tokens={[codexSkill]}
+          models={models}
+          modelSelection
+          selectedModelId="gpt-5-mini"
+          onModelChange={vi.fn()}
+        />
+      )
+    }
+
+    render(<HarnessComposer />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '$cod', selectionStart: 4 } })
+    const option = screen.getByRole('option', { name: /\$code-review/ })
+    expect(option).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input.value).toBe('$code-review ')
+    expect(screen.queryByRole('listbox', { name: 'Harness 快捷项' })).toBeNull()
+
+    fireEvent.change(input, { target: { value: '$code-review 检查代码 #', selectionStart: 19 } })
+    expect(screen.queryByText(/保留语法/)).toBeNull()
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSubmit).toHaveBeenCalledWith({
+      text: '$code-review 检查代码 #',
+      modelId: 'gpt-5-mini',
+      skillIds: ['skill-review'],
+    })
+  })
+
+  it('does not re-emit onConfigurationChange across rerenders with unchanged native configuration', () => {
+    const onConfigChange = vi.fn()
+    const view = render(
+      <Composer
+        value="草稿"
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="输入消息"
+        canSend
+        contextKey="ctx-1"
+        onConfigurationChange={onConfigChange}
+      />,
+    )
+    expect(onConfigChange).toHaveBeenCalledTimes(1)
+    view.rerender(
+      <Composer
+        value="草稿更新"
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="输入消息"
+        canSend
+        contextKey="ctx-2"
+        onConfigurationChange={onConfigChange}
+      />,
+    )
+    expect(onConfigChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes autocomplete on Escape without submitting or losing focus and never leaks skillIds for ACP /commands', () => {
+    const onSubmit = vi.fn()
+    function AcpComposer() {
+      const [value, setValue] = useState('')
+      return (
+        <Composer
+          value={value}
+          onChange={setValue}
+          onSubmit={onSubmit}
+          placeholder="输入消息"
+          canSend
+          protocol="acp"
+          tokens={[acpCommand]}
+        />
+      )
+    }
+
+    render(<AcpComposer />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    input.focus()
+    fireEvent.change(input, { target: { value: '/com', selectionStart: 4 } })
+    expect(screen.getByRole('option', { name: /\/compact/ })).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.change(input, { target: { value: '/compact', selectionStart: 8 } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSubmit).toHaveBeenCalledWith({ text: '/compact' })
+  })
+
+  it('caps autocomplete popover width to the composer width and at most 480px on wide viewports', () => {
+    const longCommand: Token = {
+      id: 'long-cmd',
+      kind: 'command',
+      prefix: '/',
+      name: 'subagents-inspect-rpc',
+      description: 'Host integration bridge: answer an async child inspection request with a correlated widget payload (no model turn) and a very long description',
+      insertText: '/subagents-inspect-rpc',
+    }
+    const origRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'FORM') {
+        return { left: 600, top: 760, right: 1200, bottom: 840, width: 600, height: 80, x: 600, y: 760, toJSON() {} }
+      }
+      return origRect.call(this)
+    })
+    try {
+      function WideComposer() {
+        const [value, setValue] = useState('')
+        return (
+          <Composer
+            value={value}
+            onChange={setValue}
+            onSubmit={vi.fn()}
+            placeholder="输入消息"
+            canSend
+            protocol="acp"
+            tokens={[longCommand]}
+          />
+        )
+      }
+      render(<WideComposer />)
+      const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+      fireEvent.change(input, { target: { value: '/', selectionStart: 1 } })
+      const listbox = screen.getByRole('listbox', { name: 'Harness 快捷项' })
+      expect(listbox.style.maxWidth).toBe('480px')
+      const option = screen.getByRole('option', { name: /\/subagents-inspect-rpc/ })
+      expect(option.getAttribute('title')).toBeNull()
+      expect(option.getAttribute('data-tooltip')).toContain('Host integration bridge')
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('closes autocomplete on compositionStart and never preventsDefault on Arrow/Escape/Enter during IME composition', () => {
+    const onSubmit = vi.fn()
+    function ImeComposer() {
+      const [value, setValue] = useState('')
+      return (
+        <Composer
+          value={value}
+          onChange={setValue}
+          onSubmit={onSubmit}
+          placeholder="输入消息"
+          canSend
+          protocol="codex-app-server"
+          tokens={[codexSkill]}
+        />
+      )
+    }
+
+    render(<ImeComposer />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '$cod', selectionStart: 4 } })
+    expect(screen.getByRole('listbox', { name: 'Harness 快捷项' })).toBeTruthy()
+
+    fireEvent.compositionStart(input)
+    expect(screen.queryByRole('listbox', { name: 'Harness 快捷项' })).toBeNull()
+
+    for (const key of ['ArrowDown', 'ArrowUp', 'Escape', 'Enter']) {
+      const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      fireEvent(input, ev)
+      expect(ev.defaultPrevented).toBe(false)
+    }
+
+    fireEvent.compositionEnd(input)
+    const legacy229 = new KeyboardEvent('keydown', { key: 'ArrowDown', keyCode: 229, bubbles: true, cancelable: true })
+    fireEvent(input, legacy229)
+    expect(legacy229.defaultPrevented).toBe(false)
+
+    const nativeComposing = new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })
+    fireEvent(input, nativeComposing)
+    expect(nativeComposing.defaultPrevented).toBe(false)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('exposes compact tiers, icons, tooltips, and popover headers while keeping draft/model/native choices intact across resizes', () => {
+    let resizeCallback: ResizeObserverCallback | undefined
+    const origResizeObserver = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) { resizeCallback = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+
+    try {
+      const onSubmit = vi.fn()
+      const onModelChange = vi.fn()
+      const onConfigChange = vi.fn()
+      let currentWidth = 760
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+        left: 0, top: 0, right: currentWidth, bottom: 120, width: currentWidth, height: 120, x: 0, y: 0, toJSON() {},
+      }))
+
+      const catalog = {
+        kind: 'catalog' as const,
+        capabilities: { models: true, modelSelection: true, skills: false, commands: false, nativeSessions: false, nativeHistory: false },
+        catalog: { state: 'ready' as const, modelId: 'gpt-5-mini' },
+        configOptions: [
+          { id: 'thought_level', name: '原生思考', category: 'thought_level', type: 'select' as const, currentValue: 'medium', options: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+          { id: 'mode', name: '模式', category: 'mode', type: 'select' as const, currentValue: 'code', options: [{ value: 'code', name: 'Code' }, { value: 'plan', name: 'Plan' }] },
+        ],
+        models,
+      }
+
+      function ResizableComposer() {
+        const [draft, setDraft] = useState('保留的草稿内容')
+        return (
+          <Composer
+            value={draft}
+            onChange={setDraft}
+            onSubmit={onSubmit}
+            placeholder="输入消息"
+            canSend
+            models={models}
+            modelSelection
+            selectedModelId="gpt-5-mini"
+            onModelChange={onModelChange}
+            catalog={catalog}
+            sessionConfig
+            contextKey="m1::codex::/repo::"
+            onConfigurationChange={onConfigChange}
+          />
+        )
+      }
+
+      const view = render(<ResizableComposer />)
+      const modelButton = screen.getByRole('button', { name: '模型 GPT-5 Mini' })
+      expect(modelButton.getAttribute('title')).toBeNull()
+      expect(modelButton.getAttribute('data-tooltip')).toBe('模型：GPT-5 Mini')
+      fireEvent.mouseEnter(modelButton)
+      expect(screen.getByRole('tooltip').textContent).toBe('模型：GPT-5 Mini')
+      fireEvent.mouseLeave(modelButton)
+      expect(modelButton.closest('[data-compact-tier]')?.getAttribute('data-compact-tier')).toBe('model')
+      expect(modelButton.querySelector('.choice-picker-trigger-icon svg')).toBeTruthy()
+
+      const thinkingButton = screen.getByRole('button', { name: '原生思考 Medium' })
+      expect(thinkingButton.getAttribute('title')).toBeNull()
+      expect(thinkingButton.getAttribute('data-tooltip')).toBe('原生思考：Medium')
+      expect(thinkingButton.closest('[data-compact-tier]')?.getAttribute('data-compact-tier')).toBe('native')
+      expect(thinkingButton.querySelector('.choice-picker-trigger-icon svg')).toBeTruthy()
+
+      fireEvent.click(thinkingButton)
+      expect(document.querySelector('.choice-picker-header')?.textContent).toBe('原生思考')
+      fireEvent.click(screen.getByRole('option', { name: 'High' }))
+      expect(screen.getByRole('button', { name: '原生思考 High' }).getAttribute('data-tooltip')).toBe('原生思考：High')
+
+      const modeButton = screen.getByRole('button', { name: '模式 Code' })
+      expect(modeButton.getAttribute('data-tooltip')).toBe('模式：Code')
+      expect(modeButton.querySelector('.choice-picker-trigger-icon svg')).toBeTruthy()
+
+      const callsBeforeResize = onConfigChange.mock.calls.length
+      for (const nextWidth of [560, 420, 320, 375, 760]) {
+        currentWidth = nextWidth
+        resizeCallback?.([], {} as ResizeObserver)
+      }
+
+      expect((screen.getByLabelText('会话消息') as HTMLTextAreaElement).value).toBe('保留的草稿内容')
+      expect(screen.getByRole('button', { name: '模型 GPT-5 Mini' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '原生思考 High' })).toBeTruthy()
+      expect(onModelChange).not.toHaveBeenCalled()
+      expect(onSubmit).not.toHaveBeenCalled()
+      expect(onConfigChange.mock.calls.length).toBe(callsBeforeResize)
+      expect(view.container.querySelector('select')).toBeNull()
+    } finally {
+      globalThis.ResizeObserver = origResizeObserver
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('triggers unified @ resource picker with filter pills, caps at 8, attaches deduplicated references, and supports @src/ path queries', () => {
+    expect(detectReferenceTrigger('查看 @src/app.tsx', 15)).toEqual({ kind: 'reference', query: 'src/app.tsx', start: 3, end: 15 })
+    expect(detectReferenceTrigger('查看 @src\\app.tsx', 15)).toEqual({ kind: 'reference', query: 'src\\app.tsx', start: 3, end: 15 })
+    expect(detectReferenceTrigger('查看 @记忆', 6)).toEqual({ kind: 'reference', query: '记忆', start: 3, end: 6 })
+    expect(extractActiveReferences('参考 @规范 和 @规范', [
+      { kind: 'memory', id: 'mem-1', label: '规范' },
+      { kind: 'session', id: 'sess-deleted', label: '已删除会话' },
+    ])).toEqual([{ kind: 'memory', id: 'mem-1' }])
+
+    const onSubmit = vi.fn()
+    const onLoadReferences = vi.fn()
+    const referenceOptions: ComposerReferenceOption[] = [
+      { kind: 'session', id: 'sess-1', label: '后端联调对话', sublabel: '开发机', harnessId: 'codex' },
+      { kind: 'memory', id: 'mem-1', label: '发布约定', sublabel: '前端隔离构建' },
+      { kind: 'device', id: 'dev-1', label: 'staging-k8s', sublabel: 'k8s://staging', deviceType: 'kubernetes' },
+      { kind: 'machine', id: 'mach-1', label: 'Windows 主力机', sublabel: '在线', os: 'windows' },
+      { kind: 'file', id: 'src/app.tsx', label: 'src/app.tsx', sublabel: 'file', badge: '文件' },
+      ...Array.from({ length: 8 }, (_, idx) => ({
+        kind: 'memory' as const,
+        id: `mem-extra-${idx}`,
+        label: `扩展记忆-${idx}`,
+        sublabel: '说明',
+      })),
+    ]
+
+    function RefComposer() {
+      const [value, setValue] = useState('')
+      return (
+        <Composer
+          value={value}
+          onChange={setValue}
+          onSubmit={onSubmit}
+          placeholder="输入消息"
+          canSend
+          referenceOptions={referenceOptions}
+          onLoadReferences={onLoadReferences}
+        />
+      )
+    }
+
+    render(<RefComposer />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+
+    // Path-like @src/app.tsx keeps the @ picker open and matches workspace files
+    fireEvent.change(input, { target: { value: '请检查 @src/app', selectionStart: 12 } })
+    expect(onLoadReferences).toHaveBeenCalledOnce()
+    expect(screen.getByRole('option', { name: /src\/app\.tsx/ })).toBeTruthy()
+
+    // Typing @ opens picker and caps rendered options at 8
+    fireEvent.change(input, { target: { value: '参考 @', selectionStart: 4 } })
+    const listbox = screen.getByRole('listbox', { name: '引用平台资源' })
+    expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(8)
+
+    // Filter pill narrows to 设备 (includes device + machine)
+    fireEvent.click(screen.getByRole('button', { name: '设备' }))
+    expect(screen.getByRole('option', { name: /staging-k8s/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /Windows 主力机/ })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /发布约定/ })).toBeNull()
+
+    // Selecting inserts inline @名称 and preserves sentence order
+    fireEvent.click(screen.getByRole('option', { name: /staging-k8s/ }))
+    expect(input.value).toBe('参考 @staging-k8s ')
+
+    // Add a second reference and a dismissed @file token via Esc
+    fireEvent.change(input, { target: { value: '参考 @staging-k8s 并看 @发布', selectionStart: 23 } })
+    fireEvent.click(screen.getByRole('option', { name: /发布约定/ }))
+    expect(input.value).toBe('参考 @staging-k8s 并看 @发布约定 ')
+
+    fireEvent.change(input, { target: { value: '参考 @staging-k8s 并看 @发布约定 和 @readme', selectionStart: 35 } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('listbox', { name: '引用平台资源' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    expect(onSubmit).toHaveBeenCalledWith({
+      text: '参考 @staging-k8s 并看 @发布约定 和 @readme',
+      references: [
+        { kind: 'device', id: 'dev-1' },
+        { kind: 'memory', id: 'mem-1' },
+      ],
+    })
+  })
+
+  it('allows busy follow-up queuing alongside Interrupt when active and canQueue are enabled', () => {
+    const onSubmit = vi.fn()
+    const onInterrupt = vi.fn()
+    const view = render(
+      <Composer
+        value=""
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        placeholder="运行中"
+        canSend={false}
+        canQueue
+        active
+        canInterrupt
+        onInterrupt={onInterrupt}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '停止回合' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '加入排队' })).toBeNull()
+
+    view.rerender(
+      <Composer
+        value="结束后顺便跑单测"
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        placeholder="运行中"
+        canSend={false}
+        canQueue
+        active
+        canInterrupt
+        onInterrupt={onInterrupt}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '停止回合' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: '结束后顺便跑单测', queueIfBusy: true })
+  })
+
+  it('highlights active @ references inline, supports chip removal, and injects dropped workspace @ references', () => {
+    const onSubmit = vi.fn()
+    function DropComposer() {
+      const [value, setValue] = useState('请结合')
+      const [injected, setInjected] = useState<{ nonce: number; option: { kind: 'session'; id: string; label: string; sublabel: string; harnessId: string } } | null>(null)
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => setInjected({ nonce: 1, option: { kind: 'session', id: 'sess-9', label: '后端接口实现', sublabel: 'codex', harnessId: 'codex' } })}
+          >
+            模拟拖入会话
+          </button>
+          <Composer
+            value={value}
+            onChange={setValue}
+            onSubmit={onSubmit}
+            placeholder="输入消息"
+            canSend
+            injectedReference={injected}
+          />
+        </div>
+      )
+    }
+
+    const { container } = render(<DropComposer />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.select(input, { target: { selectionStart: 3 } })
+
+    fireEvent.click(screen.getByRole('button', { name: '模拟拖入会话' }))
+
+    expect(input.value).toBe('请结合 @后端接口实现 ')
+    expect(container.querySelector('.composer-active-refs')).toBeNull()
+    expect(container.querySelector('mark.composer-inline-ref-mark')?.textContent).toBe('@后端接口实现')
+
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    expect(onSubmit).toHaveBeenCalledWith({
+      text: '请结合 @后端接口实现',
+      references: [{ kind: 'session', id: 'sess-9' }],
+    })
+
+    fireEvent.change(input, { target: { value: '请结合 ' } })
+    expect(container.querySelector('mark.composer-inline-ref-mark')).toBeNull()
+  })
+
+  it('renders autoApprove switch chip only when canSkipPermissions is true, stays enabled while active, and auto-fetches unloaded model settings once', () => {
+    const onAutoApproveChange = vi.fn()
+    const onEnsureModelSettings = vi.fn()
+    const catalog: InspectResult = {
+      kind: 'catalog',
+      harnessKey: 'acp:antigravity',
+      capabilities: { models: true, skills: false, commands: false, nativeSessions: false, nativeHistory: false, modelSelection: true },
+      catalog: { state: 'ready', modelId: 'model-a' },
+      models: [
+        { id: 'model-a', name: 'Model A', isDefault: true, configOptions: [] },
+        { id: 'model-b', name: 'Model B' },
+      ],
+    }
+
+    const view = render(
+      <Composer
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="输入消息"
+        canSend={false}
+        active
+        canInterrupt
+        onInterrupt={vi.fn()}
+        sessionConfig
+        contextKey="m-1::antigravity::/srv::"
+        catalog={catalog}
+        models={catalog.models}
+        modelSelection
+        selectedModelId="model-b"
+        onModelChange={vi.fn()}
+        onEnsureModelSettings={onEnsureModelSettings}
+        canSkipPermissions
+        autoApprove={false}
+        onAutoApproveChange={onAutoApproveChange}
+      />,
+    )
+
+    // Auto-fetches model-b native settings exactly once without requiring navigation to Devices
+    expect(onEnsureModelSettings).toHaveBeenCalledExactlyOnceWith('model-b')
+
+    // In-place retry button forces refresh
+    fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
+    expect(onEnsureModelSettings).toHaveBeenLastCalledWith('model-b', true)
+
+    // Auto-approve switch remains clickable even while active (running / waiting_permission)
+    const toggle = screen.getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
+    expect(toggle.disabled).toBe(false)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(toggle.getAttribute('title')).toBeNull()
+    fireEvent.click(toggle)
+    expect(onAutoApproveChange).toHaveBeenCalledExactlyOnceWith(true)
+
+    // Hidden when harness does not support permissions
+    view.rerender(
+      <Composer
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="输入消息"
+        canSend
+        canSkipPermissions={false}
+        autoApprove={false}
+        onAutoApproveChange={onAutoApproveChange}
+      />,
+    )
+    expect(screen.queryByRole('switch', { name: '跳过审批' })).toBeNull()
+  })
+
+  it('scores workspace file & directory references with path-separator equivalence and ordered fuzzy subsequence matching', () => {
+    const fileOptions: ComposerReferenceOption[] = [
+      { kind: 'file', id: 'src/deep/sub/my-composer-util.ts', label: 'src/deep/sub/my-composer-util.ts', sublabel: 'file', badge: '文件' },
+      { kind: 'file', id: 'src/composer.tsx', label: 'src/composer.tsx', sublabel: 'file', badge: '文件' },
+      { kind: 'file', id: 'composer.tsx', label: 'composer.tsx', sublabel: 'file', badge: '文件' },
+      { kind: 'file', id: 'src/composer-helpers.ts', label: 'src/composer-helpers.ts', sublabel: 'file', badge: '文件' },
+      { kind: 'file', id: 'internal/platform', label: 'internal/platform', sublabel: 'dir', badge: '目录' },
+      { kind: 'memory', id: 'mem-comp', label: 'composer 规范', sublabel: '说明' },
+    ]
+
+    // Exact basename > basename prefix > basename contains
+    const byBasename = filterReferenceOptions(fileOptions, 'composer.tsx', 'file', 10)
+    expect(byBasename[0]?.id).toBe('composer.tsx')
+    expect(byBasename[1]?.id).toBe('src/composer.tsx')
+
+    // Ordered fuzzy subsequence match (@s/comp -> src/composer.tsx) and backslash equivalence
+    const fuzzyForward = filterReferenceOptions(fileOptions, 's/comp', 'file', 10)
+    expect(fuzzyForward.map((item) => item.id)).toContain('src/composer.tsx')
+    const fuzzyBackslash = filterReferenceOptions(fileOptions, 'internal\\plat', 'file', 10)
+    expect(fuzzyBackslash[0]?.id).toBe('internal/platform')
+
+    // Composer UI file filter tab, onSearchWorkspaceFiles, and dir sublabel preservation
+    const onSubmit = vi.fn()
+    const onSearchWorkspaceFiles = vi.fn()
+    function FileRefComposer() {
+      const [value, setValue] = useState('')
+      return (
+        <Composer
+          value={value}
+          onChange={setValue}
+          onSubmit={onSubmit}
+          placeholder="输入消息"
+          canSend
+          referenceOptions={fileOptions}
+          onSearchWorkspaceFiles={onSearchWorkspaceFiles}
+        />
+      )
+    }
+    render(<FileRefComposer />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '请看 @s/comp', selectionStart: 10 } })
+    expect(onSearchWorkspaceFiles).toHaveBeenCalledWith('s/comp')
+    fireEvent.click(screen.getByRole('button', { name: '文件' }))
+    expect(screen.queryByRole('option', { name: /composer 规范/ })).toBeNull()
+    fireEvent.click(screen.getByRole('option', { name: /src\/composer\.tsx/ }))
+    expect(input.value).toBe('请看 @src/composer.tsx ')
+
+    fireEvent.change(input, { target: { value: '请看 @src/composer.tsx 和 @internal/plat', selectionStart: 37 } })
+    fireEvent.click(screen.getByRole('option', { name: /internal\/platform/ }))
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
+    expect(onSubmit).toHaveBeenCalledWith({
+      text: '请看 @src/composer.tsx 和 @internal/platform',
+      references: [
+        { kind: 'file', id: 'src/composer.tsx' },
+        { kind: 'file', id: 'internal/platform', sublabel: 'dir' },
+      ],
+    })
+  })
+
+  it('supports Ctrl+V screenshot paste with auto-naming, pure-attachment submit, error retry/remove, drag-drop, and zero raw title attributes', async () => {
+    const fixedDate = new Date(2026, 11, 2, 19, 30, 5)
+    expect(normalizePastedFilename({ name: 'image.png', type: 'image/png' }, fixedDate)).toBe('粘贴图片-20261202-193005.png')
+    expect(normalizePastedFilename({ name: '', type: 'image/png' }, fixedDate)).toBe('粘贴图片-20261202-193005.png')
+    expect(normalizePastedFilename({ name: 'report.pdf', type: 'application/pdf' }, fixedDate)).toBe('report.pdf')
+
+    let resolveFirst!: (att: MessageAttachment) => void
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-preview-1')
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const onUploadAsset = vi.fn()
+      .mockImplementationOnce(() => new Promise<MessageAttachment>((resolve) => { resolveFirst = resolve }))
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValueOnce({ assetId: 'asset_retry', name: 'spec.txt', mediaType: 'text/plain', size: 12, previewable: false })
+    const onSubmit = vi.fn().mockResolvedValue(true)
+
+    try {
+      function MultimodalComposer() {
+        const [value, setValue] = useState('')
+        return (
+          <Composer
+            value={value}
+            onChange={setValue}
+            onSubmit={onSubmit}
+            placeholder="输入消息"
+            canSend
+            onUploadAsset={onUploadAsset}
+          />
+        )
+      }
+
+      const { container } = render(<MultimodalComposer />)
+      const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+      const attachBtn = screen.getByRole('button', { name: '上传图片或文件' })
+      expect(attachBtn.getAttribute('title')).toBeNull()
+
+      // Paste unnamed screenshot (image.png) via Ctrl+V
+      const screenshot = new File(['png-bytes'], 'image.png', { type: 'image/png' })
+      fireEvent.paste(input, {
+        clipboardData: {
+          items: [{ kind: 'file', getAsFile: () => screenshot }],
+          files: [screenshot],
+        },
+      })
+
+      expect(onUploadAsset).toHaveBeenCalledTimes(1)
+      const uploadedFile = onUploadAsset.mock.calls[0][0] as File
+      expect(uploadedFile.name).toMatch(/^粘贴图片-\d{8}-\d{6}\.png$/)
+      expect(createObjectURL).toHaveBeenCalledOnce()
+
+      // While uploading, send button stays disabled
+      const sendBtn = screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement
+      expect(sendBtn.disabled).toBe(true)
+      expect(screen.getByText('上传中…')).toBeTruthy()
+      expect(container.querySelector('[title]')).toBeNull()
+
+      // Resolve upload -> pure-attachment send (empty text) becomes enabled!
+      resolveFirst({
+        assetId: 'asset_img_1',
+        name: uploadedFile.name,
+        mediaType: 'image/png',
+        size: 9,
+        previewable: true,
+      })
+      await waitFor(() => expect(sendBtn.disabled).toBe(false))
+
+      fireEvent.click(sendBtn)
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({
+        text: '',
+        attachments: [{
+          assetId: 'asset_img_1',
+          name: uploadedFile.name,
+          mediaType: 'image/png',
+          size: 9,
+          previewable: true,
+        }],
+      }))
+      await waitFor(() => expect(screen.queryByLabelText('待发送附件')).toBeNull())
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-preview-1')
+
+      // Drag-and-drop external file highlights form and handles failed upload + retry
+      const form = container.querySelector('form.composer') as HTMLFormElement
+      const droppedFile = new File(['hello world!'], 'spec.txt', { type: 'text/plain' })
+      fireEvent.dragOver(form, {
+        dataTransfer: { types: ['Files'], files: [droppedFile], dropEffect: 'none' },
+      })
+      expect(form.className).toContain('is-file-drag-over')
+
+      fireEvent.drop(form, {
+        dataTransfer: { types: ['Files'], files: [droppedFile] },
+      })
+      expect(form.className).not.toContain('is-file-drag-over')
+      await screen.findByText('网络中断')
+      expect(sendBtn.disabled).toBe(true)
+
+      const retryBtn = screen.getByRole('button', { name: '重试上传 spec.txt' })
+      expect(retryBtn.getAttribute('title')).toBeNull()
+      fireEvent.click(retryBtn)
+      await waitFor(() => expect(sendBtn.disabled).toBe(false))
+      expect(container.querySelector('[title]')).toBeNull()
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+    }
+  })
+
+  it('recovers orphaned uploading attachments after remount by resuming with file or surfacing error when file is absent', async () => {
+    const file = new File(['png-data'], 'resumed.png', { type: 'image/png' })
+    const onUploadAsset = vi.fn().mockResolvedValue({
+      assetId: 'asset_resumed',
+      name: 'resumed.png',
+      mediaType: 'image/png',
+      size: 8,
+      previewable: true,
+    })
+
+    function RestoredComposer() {
+      const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>([
+        {
+          localId: 'att-resumable',
+          name: 'resumed.png',
+          mediaType: 'image/png',
+          size: 8,
+          previewUrl: 'blob:resumed',
+          status: 'uploading',
+          file,
+        },
+        {
+          localId: 'att-orphaned',
+          name: 'lost.png',
+          mediaType: 'image/png',
+          size: 16,
+          status: 'uploading',
+        },
+      ])
+      return (
+        <Composer
+          value=""
+          onChange={vi.fn()}
+          onSubmit={vi.fn()}
+          placeholder="输入消息"
+          canSend
+          onUploadAsset={onUploadAsset}
+          attachments={attachments}
+          onAttachmentsChange={setAttachments}
+        />
+      )
+    }
+
+    render(<RestoredComposer />)
+
+    // Resumable item with File auto-restarts upload once and becomes ready
+    await waitFor(() => expect(onUploadAsset).toHaveBeenCalledTimes(1))
+    expect(onUploadAsset).toHaveBeenCalledWith(file)
+
+    // Unresumable item without File becomes an error instead of permanently locking Send
+    await screen.findByText('上传已中断，请移除后重新添加')
+    const sendBtn = screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement
+    expect(sendBtn.disabled).toBe(true)
+
+    // Removing the broken item unlocks Send with the resumed attachment ready
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 lost.png' }))
+    await waitFor(() => expect(sendBtn.disabled).toBe(false))
+  })
+})

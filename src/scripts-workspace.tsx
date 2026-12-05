@@ -1,0 +1,1913 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import {
+  Clock,
+  Code2,
+  Eye,
+  EyeOff,
+  FileCode2,
+  FolderKanban,
+  GitBranch,
+  GitCommitHorizontal,
+  History,
+  KeyRound,
+  Lock,
+  Menu,
+  Monitor,
+  Play,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  SlidersHorizontal,
+  Terminal,
+  Trash2,
+} from 'lucide-react'
+import type { PlatformApi } from './api'
+import { ContentEditor } from './content-editor'
+import { CheckboxControl, FieldHelpTooltip, FormField, SwitchControl } from './form-controls'
+import { MachineIcon } from './machine-icon'
+import type { EventSource } from './message-contract'
+import { NavTree, NavTreeItem } from './nav-tree'
+import { RailSearch, SectionRail } from './section-rail'
+import {
+  AUTO_SCRIPT_MACHINE,
+  COMMON_TIMEZONES,
+  SCRIPT_STARTER_CODE,
+  SCRIPT_TIMEOUT_DEFAULT_SECONDS,
+  SCRIPT_TIMEOUT_MAX_SECONDS,
+  SCRIPT_TIMEOUT_MIN_SECONDS,
+  formatRunDuration,
+  isScriptRunActive,
+  isValidScriptTimeoutSeconds,
+  scriptConcurrencyPolicies,
+  scriptConcurrencyPolicyLabels,
+  scriptExecutionModeLabels,
+  scriptExecutionModes,
+  scriptRunTriggerLabels,
+  scriptRuntimeLabels,
+  scriptRuntimes,
+  validEnvKey,
+} from './script-contract'
+import type {
+  ScriptConcurrencyPolicy,
+  ScriptCreateInput,
+  ScriptDetail,
+  ScriptMilestoneDef,
+  ScriptEnvVarInput,
+  ScriptExecutionMode,
+  ScriptPermissions,
+  ScriptRun,
+  ScriptRuntime,
+  ScriptScope,
+  ScriptSummary,
+} from './script-contract'
+import { ScriptRunLogViewer, ScriptStatusBadge } from './script-run-console'
+import { SelectControl } from './select-control'
+import type { ChoiceOption } from './select-control'
+import { EnsureToastProvider, useToast } from './toast'
+import type { Machine, Project } from './types'
+import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, PresenceDot, Tooltip, time } from './ui'
+import { errorMessage } from './use-platform'
+import './scripts-workspace.css'
+
+export type ScriptsFocusTarget = {
+  nonce: number
+  scriptId?: string
+  projectId?: string
+  tab?: 'editor' | 'runs'
+  runId?: string
+}
+
+type ScriptsSelection =
+  | { kind: 'personal'; scriptId?: string }
+  | { kind: 'project'; projectId?: string; scriptId?: string }
+
+type EnvVarDraft = {
+  rowKey: string
+  key: string
+  value: string
+  isSecret: boolean
+  hadSavedSecret: boolean
+  valueEdited: boolean
+  revealed: boolean
+}
+
+type MilestoneDraft = {
+  rowKey: string
+  id: string
+  label: string
+}
+
+const NO_FAILURE_SOURCE = '__none__'
+
+type ScriptEditorDraft = {
+  name: string
+  description: string
+  runtime: ScriptRuntime
+  executionMode: ScriptExecutionMode
+  branch: string
+  machineId: string
+  concurrencyPolicy: ScriptConcurrencyPolicy
+  timeoutSeconds: string
+  onFailureSourceId: string
+  cronEnabled: boolean
+  cronExpr: string
+  cronTz: string
+  code: string
+  envVars: EnvVarDraft[]
+  milestones: MilestoneDraft[]
+}
+
+type Props = {
+  api?: PlatformApi
+  active: boolean
+  projects?: readonly Project[]
+  machines?: readonly Machine[]
+  hasLegacyCredential?: boolean
+  onDirtyChange?: (dirty: boolean) => void
+  focusTarget?: ScriptsFocusTarget | null
+  onOpenRunInWorkspace?: (run: ScriptRun) => void
+}
+
+const runtimeOptions: ChoiceOption<ScriptRuntime>[] = scriptRuntimes.map((value) => ({
+  value,
+  label: scriptRuntimeLabels[value],
+}))
+
+const executionModeOptions: ChoiceOption<ScriptExecutionMode>[] = scriptExecutionModes.map((value) => ({
+  value,
+  label: scriptExecutionModeLabels[value],
+}))
+
+const concurrencyOptions: ChoiceOption<ScriptConcurrencyPolicy>[] = scriptConcurrencyPolicies.map((value) => ({
+  value,
+  label: scriptConcurrencyPolicyLabels[value],
+}))
+
+const timezoneOptions: ChoiceOption<string>[] = COMMON_TIMEZONES.map((tz) => ({
+  value: tz,
+  label: tz,
+}))
+
+const CRON_PRESETS = [
+  { label: '每 15 分钟', expr: '*/15 * * * *' },
+  { label: '每小时', expr: '0 * * * *' },
+  { label: '每天 09:00', expr: '0 9 * * *' },
+  { label: '每周一 09:00', expr: '0 9 * * 1' },
+] as const
+
+function draftFromDetail(detail: ScriptDetail): ScriptEditorDraft {
+  return {
+    name: detail.name,
+    description: detail.description,
+    runtime: detail.runtime,
+    executionMode: detail.executionMode,
+    branch: detail.branch ?? '',
+    machineId: detail.machineId ?? AUTO_SCRIPT_MACHINE,
+    concurrencyPolicy: detail.concurrencyPolicy,
+    timeoutSeconds: String(detail.timeoutSeconds || SCRIPT_TIMEOUT_DEFAULT_SECONDS),
+    onFailureSourceId: detail.onFailureSourceId || NO_FAILURE_SOURCE,
+    cronEnabled: detail.cronEnabled,
+    cronExpr: detail.cronExpr ?? '',
+    cronTz: detail.cronTz || 'Asia/Shanghai',
+    code: detail.code,
+    envVars: detail.envVars.map((item, idx) => ({
+      rowKey: `env-${idx}-${item.key}`,
+      key: item.key,
+      value: item.isSecret ? '' : (item.value ?? ''),
+      isSecret: item.isSecret,
+      hadSavedSecret: Boolean(item.isSecret && item.hasValue),
+      valueEdited: false,
+      revealed: false,
+    })),
+    milestones: (detail.milestones ?? []).map((item, idx) => ({
+      rowKey: `ms-${idx}-${item.id}`,
+      id: item.id,
+      label: item.label,
+    })),
+  }
+}
+
+function serializeDraftForDirty(draft: ScriptEditorDraft): string {
+  return JSON.stringify({
+    ...draft,
+    envVars: draft.envVars.map(({ key, value, isSecret, hadSavedSecret, valueEdited }) => ({
+      key,
+      value,
+      isSecret,
+      hadSavedSecret,
+      valueEdited,
+    })),
+    milestones: draft.milestones.map(({ id, label }) => ({ id, label })),
+  })
+}
+
+function buildMachineOptions(machines: readonly Machine[]): ChoiceOption<string>[] {
+  const activeMachines = machines.filter((m) => !m.revoked)
+  return [
+    { value: AUTO_SCRIPT_MACHINE, label: '自动选择可用节点' },
+    ...activeMachines.map((machine) => {
+      const online = machine.online && !machine.revoked
+      const kindTag = machine.kind === 'kubernetes_cluster' ? 'K8s 弹性集群' : machine.k8sNodeConfig ? 'K8s 常用节点' : '物理/常驻节点'
+      return {
+        value: machine.id,
+        label: machine.name,
+        description: `${kindTag} · ${online ? '在线' : '离线'}`,
+        icon: (
+          <span className="composer-machine-icon">
+            <MachineIcon os={machine.os} kind={machine.kind} size={13} />
+            <PresenceDot online={online} error={machine.revoked} label={online ? '在线' : '离线'} />
+          </span>
+        ),
+      }
+    }),
+  ]
+}
+
+export function ScriptsWorkspace(props: Props) {
+  return (
+    <EnsureToastProvider>
+      <ScriptsWorkspaceInner {...props} />
+    </EnsureToastProvider>
+  )
+}
+
+function CreateScriptModal({
+  api,
+  scope,
+  projectId,
+  scopeLabel,
+  machineOptions,
+  onClose,
+  onCreated,
+}: {
+  api: PlatformApi
+  scope: ScriptScope
+  projectId?: string
+  scopeLabel: string
+  machineOptions: ChoiceOption<string>[]
+  onClose: () => void
+  onCreated: (script: ScriptDetail) => void
+}) {
+  const formId = useId()
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [runtime, setRuntime] = useState<ScriptRuntime>('python')
+  const [executionMode, setExecutionMode] = useState<ScriptExecutionMode>('inline')
+  const [branch, setBranch] = useState('')
+  const [machineId, setMachineId] = useState(AUTO_SCRIPT_MACHINE)
+  const [concurrencyPolicy, setConcurrencyPolicy] = useState<ScriptConcurrencyPolicy>('queue')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const modeOptions = useMemo(
+    () => (scope === 'project' ? executionModeOptions : executionModeOptions.filter((opt) => opt.value === 'inline')),
+    [scope],
+  )
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      setError('请填写脚本名称。')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const payload: ScriptCreateInput = {
+        scope,
+        ...(scope === 'project' && projectId ? { projectId } : {}),
+        name: trimmedName,
+        ...(description.trim() ? { description: description.trim() } : {}),
+        runtime,
+        execMode: scope === 'project' ? executionMode : 'inline',
+        ...(scope === 'project' && executionMode === 'repo' && branch.trim() ? { repoBranch: branch.trim() } : {}),
+        ...(machineId && machineId !== AUTO_SCRIPT_MACHINE ? { machineId } : {}),
+        concurrencyPolicy,
+        timeoutSeconds: SCRIPT_TIMEOUT_DEFAULT_SECONDS,
+        cronEnabled: false,
+        code: SCRIPT_STARTER_CODE[runtime],
+      }
+      const res = await api.createScript(payload)
+      onCreated(res.script)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={`新建脚本 · ${scopeLabel}`} close={onClose} preventClose={busy}>
+      <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        <FormField label="脚本名称" htmlFor={`${formId}-name`} required>
+          <input
+            id={`${formId}-name`}
+            autoFocus
+            required
+            maxLength={120}
+            disabled={busy}
+            placeholder="例如：每日报表同步、PR 构建检查"
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value)
+              setError(null)
+            }}
+          />
+        </FormField>
+        <FormField label="说明" htmlFor={`${formId}-desc`}>
+          <input
+            id={`${formId}-desc`}
+            maxLength={240}
+            disabled={busy}
+            placeholder="可选，简述脚本用途"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </FormField>
+        <div className="scripts-form-grid">
+          <FormField label="运行环境" required>
+            <SelectControl label="运行环境" value={runtime} options={runtimeOptions} disabled={busy} onChange={setRuntime} />
+          </FormField>
+          <FormField label="执行模式" required>
+            <SelectControl
+              label="执行模式"
+              value={executionMode}
+              options={modeOptions}
+              disabled={busy}
+              onChange={setExecutionMode}
+            />
+          </FormField>
+        </div>
+        {scope === 'project' && executionMode === 'repo' ? (
+          <FormField label="默认分支（可选）" htmlFor={`${formId}-branch`} hint="留空时使用项目仓库默认分支">
+            <input
+              id={`${formId}-branch`}
+              maxLength={120}
+              disabled={busy}
+              placeholder="例如：main"
+              value={branch}
+              onChange={(event) => setBranch(event.target.value)}
+            />
+          </FormField>
+        ) : null}
+        <div className="scripts-form-grid">
+          <FormField label="目标节点">
+            <SelectControl label="目标节点" value={machineId} options={machineOptions} disabled={busy} onChange={setMachineId} />
+          </FormField>
+          <FormField label="并发策略">
+            <SelectControl
+              label="并发策略"
+              value={concurrencyPolicy}
+              options={concurrencyOptions}
+              disabled={busy}
+              onChange={setConcurrencyPolicy}
+            />
+          </FormField>
+        </div>
+        <div className="dialog-actions">
+          <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
+          <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
+            {busy ? '创建中…' : '创建脚本'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function RunScriptModal({
+  api,
+  script,
+  machineOptions,
+  onClose,
+  onStarted,
+}: {
+  api: PlatformApi
+  script: ScriptDetail
+  machineOptions: ChoiceOption<string>[]
+  onClose: () => void
+  onStarted: (run: ScriptRun) => void
+}) {
+  const formId = useId()
+  const [inputJson, setInputJson] = useState('')
+  const [branch, setBranch] = useState(script.branch ?? '')
+  const [machineId, setMachineId] = useState(script.machineId ?? AUTO_SCRIPT_MACHINE)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    let parsedInput: unknown
+    const trimmed = inputJson.trim()
+    if (trimmed) {
+      try {
+        parsedInput = JSON.parse(trimmed)
+      } catch {
+        setError('测试输入必须为合法 JSON，或留空。')
+        return
+      }
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await api.runScript(script.id, {
+        ...(parsedInput !== undefined ? { input: parsedInput } : {}),
+        ...(script.executionMode === 'repo' && branch.trim() ? { branch: branch.trim() } : {}),
+        ...(machineId && machineId !== AUTO_SCRIPT_MACHINE ? { machineId } : {}),
+      })
+      onStarted(res.run)
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={`运行脚本 · ${script.name}`} close={onClose} preventClose={busy}>
+      <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        <FormField
+          label="测试 JSON 输入（可选）"
+          htmlFor={`${formId}-input`}
+          hint="运行时将注入环境变量 AIB_SCRIPT_INPUT"
+        >
+          <textarea
+            id={`${formId}-input`}
+            className="script-run-modal-textarea"
+            placeholder={'{\n  "dryRun": true\n}'}
+            value={inputJson}
+            disabled={busy}
+            onChange={(event) => {
+              setInputJson(event.target.value)
+              setError(null)
+            }}
+          />
+        </FormField>
+        {script.executionMode === 'repo' ? (
+          <FormField label="运行分支（可选）" htmlFor={`${formId}-branch`}>
+            <input
+              id={`${formId}-branch`}
+              placeholder="默认分支"
+              value={branch}
+              disabled={busy}
+              onChange={(event) => setBranch(event.target.value)}
+            />
+          </FormField>
+        ) : null}
+        <FormField label="目标节点">
+          <SelectControl label="目标节点" value={machineId} options={machineOptions} disabled={busy} onChange={setMachineId} />
+        </FormField>
+        <div className="dialog-actions">
+          <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            <Play size={14} />{busy ? '正在启动…' : '立即运行'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function ScriptsWorkspaceInner({
+  api,
+  active,
+  projects = [],
+  machines = [],
+  hasLegacyCredential = false,
+  onDirtyChange,
+  focusTarget,
+  onOpenRunInWorkspace,
+}: Props) {
+  const toast = useToast()
+  const formId = useId()
+  const tabId = useId()
+  const [selection, setSelection] = useState<ScriptsSelection>(() =>
+    focusTarget?.projectId
+      ? { kind: 'project', projectId: focusTarget.projectId, ...(focusTarget.scriptId ? { scriptId: focusTarget.scriptId } : {}) }
+      : { kind: 'personal', ...(focusTarget?.scriptId ? { scriptId: focusTarget.scriptId } : {}) },
+  )
+  const [activeTab, setActiveTab] = useState<'editor' | 'runs'>(focusTarget?.tab ?? 'editor')
+  const [filter, setFilter] = useState('')
+  const [personalOpen, setPersonalOpen] = useState(true)
+  const [projectsOpen, setProjectsOpen] = useState(true)
+  const [openProjectNodes, setOpenProjectNodes] = useState<Record<string, boolean>>({})
+  const [railCollapsed, setRailCollapsed] = useState(false)
+  const [drawer, setDrawer] = useState(false)
+
+  // Script lists & available event sources
+  const [personalScripts, setPersonalScripts] = useState<ScriptSummary[]>([])
+  const [projectScriptsByProject, setProjectScriptsByProject] = useState<Record<string, ScriptSummary[]>>({})
+  const [scriptsRevision, setScriptsRevision] = useState(0)
+  const [eventSources, setEventSources] = useState<EventSource[]>([])
+
+  // Selected script detail & editor state
+  const [detail, setDetail] = useState<ScriptDetail | null>(null)
+  const [permissions, setPermissions] = useState<ScriptPermissions>({ canEdit: true, canRun: true })
+  const [draft, setDraft] = useState<ScriptEditorDraft | null>(null)
+  const [baselineHash, setBaselineHash] = useState('')
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  // Runs state
+  const [runs, setRuns] = useState<ScriptRun[]>([])
+  const [runsLoading, setRunsLoading] = useState(false)
+  const [runsError, setRunsError] = useState<string | null>(null)
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(focusTarget?.runId ?? null)
+  const [runsRevision, setRunsRevision] = useState(0)
+
+  // Modals
+  const [createTarget, setCreateTarget] = useState<{ scope: ScriptScope; projectId?: string; label: string } | null>(null)
+  const [runModalOpen, setRunModalOpen] = useState(false)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [pendingSelection, setPendingSelection] = useState<ScriptsSelection | null>(null)
+
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const pendingSearchFocusRef = useRef(false)
+  const lastFocusNonceRef = useRef<number | null>(focusTarget?.nonce ?? null)
+
+  const dirty = Boolean(detail && draft && serializeDraftForDirty(draft) !== baselineHash)
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+
+  useEffect(() => {
+    onDirtyChange?.(dirty || saving)
+  }, [dirty, saving, onDirtyChange])
+
+  useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
+
+  useEffect(() => {
+    if (!active) setDrawer(false)
+  }, [active])
+
+  useEffect(() => {
+    if (!railCollapsed && pendingSearchFocusRef.current) {
+      pendingSearchFocusRef.current = false
+      searchInputRef.current?.focus({ preventScroll: true })
+    }
+  }, [railCollapsed])
+
+  // Handle external focusTarget navigation (e.g. from ProjectView)
+  useEffect(() => {
+    if (!focusTarget || focusTarget.nonce === lastFocusNonceRef.current) return
+    lastFocusNonceRef.current = focusTarget.nonce
+    const nextSel: ScriptsSelection = focusTarget.projectId
+      ? { kind: 'project', projectId: focusTarget.projectId, ...(focusTarget.scriptId ? { scriptId: focusTarget.scriptId } : {}) }
+      : { kind: 'personal', ...(focusTarget.scriptId ? { scriptId: focusTarget.scriptId } : {}) }
+    if (nextSel.kind === 'project') {
+      setProjectsOpen(true)
+      if (nextSel.projectId) setOpenProjectNodes((prev) => ({ ...prev, [nextSel.projectId!]: true }))
+    } else {
+      setPersonalOpen(true)
+    }
+    if (dirtyRef.current) {
+      setPendingSelection(nextSel)
+    } else {
+      setSelection(nextSel)
+      setActiveTab(focusTarget.tab ?? 'editor')
+      if (focusTarget.runId) setSelectedRunId(focusTarget.runId)
+    }
+    setScriptsRevision((n) => n + 1)
+  }, [focusTarget])
+
+  // Load script lists
+  const projectIdsKey = projects.map((p) => p.id).join(',')
+  useEffect(() => {
+    if (!api || !active || hasLegacyCredential) return
+    const controller = new AbortController()
+    void api.scripts({ scope: 'personal' }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setPersonalScripts(res.scripts)
+      })
+      .catch(() => {
+        // Ignore gracefully when scripts backend is unavailable.
+      })
+    for (const project of projects) {
+      const pid = project.id
+      void api.scripts({ scope: 'project', projectId: pid }, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setProjectScriptsByProject((prev) => ({ ...prev, [pid]: res.scripts }))
+          }
+        })
+        .catch(() => {
+          // Ignore per-project list failure cleanly.
+        })
+    }
+    return () => controller.abort()
+  }, [api, active, hasLegacyCredential, projectIdsKey, scriptsRevision])
+
+  // Load accessible Event Sources for failure alert binding
+  useEffect(() => {
+    if (!api || !active || hasLegacyCredential) return
+    const controller = new AbortController()
+    const queries = [
+      api.eventSources({ scope: 'personal' }, controller.signal),
+      ...projects.map((project) => api.eventSources({ scope: 'project', projectId: project.id }, controller.signal)),
+    ]
+    void Promise.allSettled(queries).then((results) => {
+      if (controller.signal.aborted) return
+      const collected: EventSource[] = []
+      const seen = new Set<string>()
+      for (const result of results) {
+        if (result.status !== 'fulfilled') continue
+        for (const source of result.value.sources) {
+          if (!seen.has(source.id)) {
+            seen.add(source.id)
+            collected.push(source)
+          }
+        }
+      }
+      setEventSources(collected)
+    })
+    return () => controller.abort()
+  }, [api, active, hasLegacyCredential, projectIdsKey, scriptsRevision])
+
+  const selectedScriptId = selection.scriptId
+
+  // Load selected script detail
+  useEffect(() => {
+    if (!api || !selectedScriptId || hasLegacyCredential) {
+      setDetail(null)
+      setDraft(null)
+      setBaselineHash('')
+      setDetailError(null)
+      setDetailLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    setDetailLoading(true)
+    setDetailError(null)
+    void api.script(selectedScriptId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setDetail(res.script)
+        setPermissions(res.permissions)
+        const nextDraft = draftFromDetail(res.script)
+        setDraft(nextDraft)
+        setBaselineHash(serializeDraftForDirty(nextDraft))
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) setDetailError(errorMessage(caught))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDetailLoading(false)
+      })
+    return () => controller.abort()
+  }, [api, selectedScriptId, hasLegacyCredential])
+
+  // Load runs when Runs tab is open or script changes
+  useEffect(() => {
+    if (!api || !selectedScriptId || activeTab !== 'runs' || hasLegacyCredential) return
+    const controller = new AbortController()
+    setRunsLoading(true)
+    setRunsError(null)
+    void api.scriptRuns(selectedScriptId, { limit: 50 }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setRuns(res.runs)
+        setSelectedRunId((current) => {
+          if (current && res.runs.some((r) => r.id === current)) return current
+          return res.runs[0]?.id ?? null
+        })
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) setRunsError(errorMessage(caught))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRunsLoading(false)
+      })
+    return () => controller.abort()
+  }, [api, selectedScriptId, activeTab, hasLegacyCredential, runsRevision])
+
+  const machineOptions = useMemo(() => buildMachineOptions(machines), [machines])
+
+  const failureSourceOptions = useMemo<ChoiceOption<string>[]>(() => {
+    const projectMap = new Map(projects.map((p) => [p.id, p.name]))
+    const relevant = eventSources.filter(
+      (source) =>
+        source.scope === 'personal' ||
+        (detail?.scope === 'project' && detail.projectId && source.projectId === detail.projectId),
+    )
+    const options: ChoiceOption<string>[] = [
+      { value: NO_FAILURE_SOURCE, label: '不触发事件（默认）' },
+      ...relevant.map((source) => ({
+        value: source.id,
+        label: source.name,
+        description: source.scope === 'personal' ? '个人事件源' : `项目 · ${projectMap.get(source.projectId ?? '') ?? '项目'}`,
+      })),
+    ]
+    const currentId = draft?.onFailureSourceId
+    if (currentId && currentId !== NO_FAILURE_SOURCE && !options.some((opt) => opt.value === currentId)) {
+      options.push({ value: currentId, label: currentId, description: '已绑定事件源' })
+    }
+    return options
+  }, [eventSources, projects, detail?.scope, detail?.projectId, draft?.onFailureSourceId])
+
+  const applySelection = useCallback((next: ScriptsSelection) => {
+    setSelection(next)
+    setDrawer(false)
+    setPendingSelection(null)
+    setRuns([])
+    setSelectedRunId(null)
+    setActiveTab('editor')
+  }, [])
+
+  function requestSelection(next: ScriptsSelection) {
+    const sameTarget =
+      selection.kind === next.kind &&
+      (selection.kind === 'project' ? selection.projectId : undefined) === (next.kind === 'project' ? next.projectId : undefined) &&
+      selection.scriptId === next.scriptId
+    if (sameTarget) {
+      setDrawer(false)
+      return
+    }
+    if (dirty) {
+      setPendingSelection(next)
+      return
+    }
+    applySelection(next)
+  }
+
+  function upsertSummaryInLists(updated: ScriptSummary) {
+    if (updated.scope === 'personal') {
+      setPersonalScripts((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)])
+    } else if (updated.projectId) {
+      const pid = updated.projectId
+      setProjectScriptsByProject((prev) => ({
+        ...prev,
+        [pid]: [updated, ...(prev[pid] ?? []).filter((item) => item.id !== updated.id)],
+      }))
+    }
+  }
+
+  function removeSummaryFromLists(scriptId: string) {
+    setPersonalScripts((prev) => prev.filter((item) => item.id !== scriptId))
+    setProjectScriptsByProject((prev) => {
+      const next: Record<string, ScriptSummary[]> = {}
+      for (const [pid, list] of Object.entries(prev)) {
+        next[pid] = list.filter((item) => item.id !== scriptId)
+      }
+      return next
+    })
+  }
+
+  async function handleSave() {
+    if (!api || !detail || !draft || !permissions.canEdit || saving) return
+    const trimmedName = draft.name.trim()
+    if (!trimmedName) {
+      setDetailError('请填写脚本名称。')
+      return
+    }
+    const trimmedTimeout = draft.timeoutSeconds.trim()
+    const timeoutNum = trimmedTimeout ? Number(trimmedTimeout) : Number.NaN
+    if (!isValidScriptTimeoutSeconds(timeoutNum)) {
+      setDetailError(`超时时间须为 ${SCRIPT_TIMEOUT_MIN_SECONDS} 至 ${SCRIPT_TIMEOUT_MAX_SECONDS} 之间的整数秒。`)
+      return
+    }
+    if (draft.cronEnabled && !draft.cronExpr.trim()) {
+      setDetailError('启用定时计划时请填写 Cron 表达式。')
+      return
+    }
+
+    const envInputs: ScriptEnvVarInput[] = []
+    const seenKeys = new Set<string>()
+    for (const row of draft.envVars) {
+      const key = row.key.trim()
+      if (!key) continue
+      if (!validEnvKey(key)) {
+        setDetailError(`环境变量名「${key}」格式无效，仅允许字母、数字和下划线且不能以数字开头。`)
+        return
+      }
+      if (seenKeys.has(key)) {
+        setDetailError(`环境变量「${key}」重复。`)
+        return
+      }
+      seenKeys.add(key)
+      if (row.isSecret && row.hadSavedSecret && !row.valueEdited) {
+        envInputs.push({ name: key, isSecret: true })
+      } else {
+        envInputs.push({ name: key, value: row.value, isSecret: row.isSecret })
+      }
+    }
+
+    const milestoneInputs: ScriptMilestoneDef[] = []
+    const seenMilestones = new Set<string>()
+    for (const row of draft.milestones) {
+      const id = row.id.trim()
+      const label = row.label.trim()
+      if (!id && !label) continue
+      if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+        setDetailError(`里程碑标识「${id || '(空)'}」无效，仅允许字母、数字、下划线与连字符。`)
+        return
+      }
+      if (!label) {
+        setDetailError(`请为里程碑「${id}」填写显示名称。`)
+        return
+      }
+      if (seenMilestones.has(id)) {
+        setDetailError(`里程碑标识「${id}」重复。`)
+        return
+      }
+      seenMilestones.add(id)
+      milestoneInputs.push({ id, label })
+    }
+
+    setSaving(true)
+    setDetailError(null)
+    try {
+      const res = await api.updateScript(detail.id, {
+        expectedVersion: detail.version,
+        name: trimmedName,
+        description: draft.description.trim(),
+        runtime: draft.runtime,
+        execMode: detail.scope === 'project' ? draft.executionMode : 'inline',
+        repoBranch: detail.scope === 'project' && draft.executionMode === 'repo' ? draft.branch.trim() : '',
+        machineId: draft.machineId === AUTO_SCRIPT_MACHINE ? '' : draft.machineId,
+        concurrencyPolicy: draft.concurrencyPolicy,
+        timeoutSeconds: timeoutNum,
+        onFailureSourceId: draft.onFailureSourceId === NO_FAILURE_SOURCE ? '' : draft.onFailureSourceId,
+        cronEnabled: draft.cronEnabled,
+        cronExpr: draft.cronEnabled ? draft.cronExpr.trim() : '',
+        cronTz: draft.cronTz || 'Asia/Shanghai',
+        code: draft.code,
+        envVars: envInputs,
+        milestones: milestoneInputs,
+      })
+      setDetail(res.script)
+      const nextDraft = draftFromDetail(res.script)
+      setDraft(nextDraft)
+      setBaselineHash(serializeDraftForDirty(nextDraft))
+      upsertSummaryInLists(res.script)
+      toast.success('已保存脚本配置')
+    } catch (caught) {
+      setDetailError(errorMessage(caught))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleDeleteScript() {
+    if (!api || !detail || deleting) return
+    setDeleting(true)
+    try {
+      await api.deleteScript(detail.id)
+      const deletedId = detail.id
+      removeSummaryFromLists(deletedId)
+      setDeleteConfirmOpen(false)
+      setDetail(null)
+      setDraft(null)
+      setBaselineHash('')
+      setSelection((prev) =>
+        prev.kind === 'project'
+          ? { kind: 'project', ...(prev.projectId ? { projectId: prev.projectId } : {}) }
+          : { kind: 'personal' },
+      )
+      toast.success(`已删除脚本「${detail.name}」`)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  function handleRunStarted(run: ScriptRun) {
+    setRunModalOpen(false)
+    setRuns((prev) => [run, ...prev.filter((item) => item.id !== run.id)])
+    setSelectedRunId(run.id)
+    setActiveTab('runs')
+    if (detail) {
+      upsertSummaryInLists({ ...detail, lastRunStatus: run.status, lastRunAt: run.createdAt })
+    }
+    toast.success('已触发脚本运行')
+  }
+
+  function handleRunUpdated(updated: ScriptRun) {
+    setRuns((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+    if (detail && updated.scriptId === detail.id) {
+      upsertSummaryInLists({ ...detail, lastRunStatus: updated.status, lastRunAt: updated.createdAt || detail.lastRunAt })
+    }
+  }
+
+  // Filtering nav tree
+  const query = filter.trim().toLocaleLowerCase()
+  const hasQuery = query.length > 0
+  const personalMatches = hasQuery && '个人脚本'.includes(query)
+  const filteredPersonal = hasQuery && !personalMatches
+    ? personalScripts.filter((s) => s.name.toLocaleLowerCase().includes(query))
+    : personalScripts
+  const showPersonal = !hasQuery || personalMatches || filteredPersonal.length > 0
+
+  const projectsGroupMatches = hasQuery && '项目脚本'.includes(query)
+  const filteredProjectEntries = projects
+    .map((project) => {
+      const list = projectScriptsByProject[project.id] ?? []
+      const projMatches = !hasQuery || projectsGroupMatches || project.name.toLocaleLowerCase().includes(query)
+      const matchedScripts = projMatches ? list : list.filter((s) => s.name.toLocaleLowerCase().includes(query))
+      return { project, scripts: matchedScripts, visible: projMatches || matchedScripts.length > 0 }
+    })
+    .filter((entry) => entry.visible)
+  const showProjectsGroup = !hasQuery || projectsGroupMatches || filteredProjectEntries.length > 0
+  const hasVisible = showPersonal || showProjectsGroup
+
+  const selectedProject = selection.kind === 'project' && selection.projectId
+    ? projects.find((project) => project.id === selection.projectId)
+    : undefined
+  const headingTitle = selection.kind === 'personal'
+    ? '个人脚本'
+    : selectedProject
+      ? `项目脚本 · ${selectedProject.name}`
+      : '项目脚本'
+
+  const scopeScripts = selection.kind === 'personal'
+    ? personalScripts
+    : selection.projectId
+      ? (projectScriptsByProject[selection.projectId] ?? [])
+      : Object.values(projectScriptsByProject).flat()
+
+  const writableProjectForScope = selection.kind === 'project'
+    ? (selectedProject && ['owner', 'admin', 'editor'].includes(selectedProject.myRole)
+        ? selectedProject
+        : !selectedProject
+          ? projects.find((p) => ['owner', 'admin', 'editor'].includes(p.myRole))
+          : undefined)
+    : undefined
+  const canCreateInScope = Boolean(api) && (selection.kind === 'personal' || Boolean(writableProjectForScope))
+
+  const selectedRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null
+
+  const collapsedRail = (
+    <>
+      <Tooltip side="right" content="展开并搜索脚本">
+        <button
+          type="button"
+          className="rail-collapsed-icon"
+          aria-label="展开并搜索脚本"
+          onClick={() => {
+            pendingSearchFocusRef.current = true
+            setRailCollapsed(false)
+          }}
+        >
+          <Search size={16} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <div className="rail-collapsed-divider" aria-hidden="true" />
+      <Tooltip side="right" content="个人脚本">
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'personal' ? ' resource-selected' : ''}`}
+          aria-label="个人脚本"
+          aria-current={selection.kind === 'personal' ? 'page' : undefined}
+          onClick={() => requestSelection({ kind: 'personal' })}
+        >
+          <FileCode2 size={16} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <Tooltip side="right" content="项目脚本">
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'project' ? ' resource-selected' : ''}`}
+          aria-label="项目脚本"
+          aria-current={selection.kind === 'project' ? 'page' : undefined}
+          onClick={() => requestSelection({ kind: 'project', ...(projects[0] ? { projectId: projects[0].id } : {}) })}
+        >
+          <FolderKanban size={16} aria-hidden="true" />
+        </button>
+      </Tooltip>
+    </>
+  )
+
+  const context = (mobile = false) => (
+    <SectionRail
+      ariaLabel="脚本导航"
+      mobile={mobile}
+      collapsed={mobile ? false : railCollapsed}
+      onToggleCollapse={mobile ? undefined : () => setRailCollapsed((current) => !current)}
+      collapseLabel={{ expand: '展开脚本导航', collapse: '收起脚本导航' }}
+      className="scripts-context"
+      header={
+        <>
+          <h2 className="sr-only">脚本</h2>
+          <RailSearch
+            ariaLabel="搜索脚本分类"
+            placeholder="搜索脚本…"
+            clearLabel="清空脚本搜索"
+            value={filter}
+            onChange={setFilter}
+            inputRef={mobile ? undefined : searchInputRef}
+          />
+        </>
+      }
+      collapsedContent={collapsedRail}
+    >
+      <NavTree label="脚本导航">
+        {showPersonal ? (
+          <NavTreeItem
+            nodeKey="scripts:personal"
+            emphasis="root"
+            label="个人脚本"
+            icon={<FileCode2 size={15} aria-hidden="true" />}
+            expandable={filteredPersonal.length > 0}
+            expanded={hasQuery || personalOpen}
+            expandToggleDisabled={hasQuery}
+            onToggle={() => setPersonalOpen((open) => !open)}
+            selected={selection.kind === 'personal' && !selection.scriptId}
+            meta={filteredPersonal.length > 0 ? <span className="nav-tree-count">{filteredPersonal.length}</span> : undefined}
+            actions={
+              api ? (
+                <Button
+                  variant="quiet"
+                  className="icon-button"
+                  aria-label="新建个人脚本"
+                  title="新建个人脚本"
+                  onClick={() => {
+                    setDrawer(false)
+                    setCreateTarget({ scope: 'personal', label: '个人脚本' })
+                  }}
+                >
+                  <Plus size={13} />
+                </Button>
+              ) : undefined
+            }
+            onSelect={() => requestSelection({ kind: 'personal' })}
+          >
+            {filteredPersonal.map((script) => (
+              <NavTreeItem
+                key={script.id}
+                nodeKey={`script:${script.id}`}
+                label={script.name}
+                tooltip={`${script.name} · ${scriptRuntimeLabels[script.runtime]}`}
+                icon={<Terminal size={13} aria-hidden="true" />}
+                selected={selection.scriptId === script.id}
+                meta={
+                  script.lastRunStatus ? (
+                    <span className={`script-nav-dot script-nav-dot-${script.lastRunStatus}`} aria-hidden="true" />
+                  ) : undefined
+                }
+                onSelect={() => requestSelection({ kind: 'personal', scriptId: script.id })}
+              />
+            ))}
+          </NavTreeItem>
+        ) : null}
+
+        {showProjectsGroup ? (
+          <NavTreeItem
+            nodeKey="scripts:projects"
+            emphasis="root"
+            label="项目脚本"
+            icon={<FolderKanban size={15} aria-hidden="true" />}
+            selected={selection.kind === 'project' && !selection.projectId && !selection.scriptId}
+            expandable={filteredProjectEntries.length > 0}
+            expanded={hasQuery || projectsOpen}
+            expandToggleDisabled={hasQuery}
+            onToggle={() => setProjectsOpen((open) => !open)}
+            onSelect={() => {
+              if (filteredProjectEntries.length > 0) setProjectsOpen(true)
+              requestSelection({ kind: 'project' })
+            }}
+            meta={filteredProjectEntries.length > 0 ? <span className="nav-tree-count">{filteredProjectEntries.length}</span> : undefined}
+          >
+            {filteredProjectEntries.map(({ project, scripts: projScripts }) => {
+              const canCreateProj = Boolean(api) && ['owner', 'admin', 'editor'].includes(project.myRole)
+              const expanded = openProjectNodes[project.id] ?? true
+              return (
+                <NavTreeItem
+                  key={project.id}
+                  nodeKey={`scripts:project:${project.id}`}
+                  label={project.name}
+                  tooltip={project.name}
+                  icon={<Terminal size={14} aria-hidden="true" />}
+                  expandable={projScripts.length > 0}
+                  expanded={hasQuery || expanded}
+                  expandToggleDisabled={hasQuery}
+                  onToggle={() => setOpenProjectNodes((prev) => ({ ...prev, [project.id]: !expanded }))}
+                  selected={selection.kind === 'project' && selection.projectId === project.id && !selection.scriptId}
+                  meta={projScripts.length > 0 ? <span className="nav-tree-count">{projScripts.length}</span> : undefined}
+                  actions={
+                    canCreateProj ? (
+                      <Button
+                        variant="quiet"
+                        className="icon-button"
+                        aria-label={`在项目 ${project.name} 新建脚本`}
+                        title={`在「${project.name}」新建脚本`}
+                        onClick={() => {
+                          setDrawer(false)
+                          setCreateTarget({ scope: 'project', projectId: project.id, label: project.name })
+                        }}
+                      >
+                        <Plus size={13} />
+                      </Button>
+                    ) : undefined
+                  }
+                  onSelect={() => requestSelection({ kind: 'project', projectId: project.id })}
+                >
+                  {projScripts.map((script) => (
+                    <NavTreeItem
+                      key={script.id}
+                      nodeKey={`script:${script.id}`}
+                      label={script.name}
+                      tooltip={`${script.name} · ${scriptRuntimeLabels[script.runtime]}`}
+                      icon={<FileCode2 size={13} aria-hidden="true" />}
+                      selected={selection.scriptId === script.id}
+                      meta={
+                        script.lastRunStatus ? (
+                          <span className={`script-nav-dot script-nav-dot-${script.lastRunStatus}`} aria-hidden="true" />
+                        ) : undefined
+                      }
+                      onSelect={() => requestSelection({ kind: 'project', projectId: project.id, scriptId: script.id })}
+                    />
+                  ))}
+                </NavTreeItem>
+              )
+            })}
+          </NavTreeItem>
+        ) : null}
+      </NavTree>
+      {!hasVisible ? <p className="rail-hint">没有匹配的脚本分类</p> : null}
+    </SectionRail>
+  )
+
+  if (hasLegacyCredential) {
+    return (
+      <main className="module-main scripts-main" aria-label="脚本">
+        <div className="module-empty">
+          <FileCode2 size={30} strokeWidth={1.4} aria-hidden="true" />
+          <h2>脚本属于你的账户</h2>
+          <p>请在账户页面使用邮箱登录后访问个人与项目脚本。</p>
+        </div>
+      </main>
+    )
+  }
+
+  return (
+    <>
+      {context()}
+      <main className="module-main scripts-main" aria-label="脚本">
+        {selectedScriptId && api ? (
+          <>
+            <header className="module-toolbar scripts-toolbar">
+              <div className="scripts-toolbar-left">
+                <Button
+                  variant="quiet"
+                  className="icon-button module-context-toggle"
+                  aria-label="打开脚本导航"
+                  onClick={() => setDrawer(true)}
+                >
+                  <Menu size={18} />
+                </Button>
+                <div className="scripts-toolbar-heading">
+                  <h1>{detail?.name ?? '加载脚本…'}</h1>
+                  {detail ? (
+                    <>
+                      <span className="muted-tag">{scriptRuntimeLabels[detail.runtime]}</span>
+                      <span className="muted-tag">
+                        {detail.executionMode === 'repo' ? 'CI/CD 仓库' : '沙箱脚本'}
+                      </span>
+                      {detail.cronEnabled && detail.cronExpr ? (
+                        <span className="role-pill">
+                          <Clock size={11} aria-hidden="true" />
+                          {detail.cronExpr}
+                        </span>
+                      ) : null}
+                      {!permissions.canEdit ? (
+                        <span className="info-readonly-badge">
+                          <Lock size={11} aria-hidden="true" />
+                          只读
+                        </span>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="scripts-toolbar-actions">
+                {detail && permissions.canRun ? (
+                  <Button variant="default" size="sm" disabled={saving} onClick={() => setRunModalOpen(true)}>
+                    <Play size={13} />试运行 / 立即运行
+                  </Button>
+                ) : null}
+                {detail && permissions.canEdit ? (
+                  <>
+                    <Button variant="primary" size="sm" disabled={saving || !dirty} onClick={() => void handleSave()}>
+                      <Save size={13} />{saving ? '保存中…' : '保存'}
+                    </Button>
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      className="icon-button"
+                      aria-label="删除脚本"
+                      title="删除脚本"
+                      disabled={saving || deleting}
+                      onClick={() => setDeleteConfirmOpen(true)}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            </header>
+
+            <div className="scripts-tabs" role="tablist" aria-label="脚本视图切换">
+              <button
+                type="button"
+                role="tab"
+                id={`${tabId}-editor`}
+                aria-selected={activeTab === 'editor'}
+                aria-controls={`${tabId}-panel`}
+                onClick={() => setActiveTab('editor')}
+              >
+                <Code2 size={14} aria-hidden="true" />
+                <span>代码与配置</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id={`${tabId}-runs`}
+                aria-selected={activeTab === 'runs'}
+                aria-controls={`${tabId}-panel`}
+                onClick={() => setActiveTab('runs')}
+              >
+                <History size={14} aria-hidden="true" />
+                <span>运行记录与日志</span>
+              </button>
+            </div>
+
+            <div
+              className="scripts-detail-scroll"
+              role="tabpanel"
+              id={`${tabId}-panel`}
+              aria-labelledby={`${tabId}-${activeTab}`}
+            >
+              <div className="scripts-detail-inner">
+                {detailError ? <Notice tone="error">{detailError}</Notice> : null}
+
+                {detailLoading && !detail ? (
+                  <p className="muted-note" role="status">正在加载脚本详情…</p>
+                ) : activeTab === 'editor' && detail && draft ? (
+                  <>
+                    <section className="scripts-section-card" aria-label="脚本基础信息与运行配置">
+                      <div className="scripts-section-head">
+                        <h2 className="scripts-section-title">
+                          <SlidersHorizontal size={14} aria-hidden="true" />
+                          <span>基础与执行配置</span>
+                        </h2>
+                        <span className="muted-tag">v{detail.version}</span>
+                      </div>
+
+                      <div className="scripts-form-grid">
+                        <FormField label="脚本名称" htmlFor={`${formId}-name`} required>
+                          <input
+                            id={`${formId}-name`}
+                            value={draft.name}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                          />
+                        </FormField>
+                        <FormField label="说明" htmlFor={`${formId}-desc`}>
+                          <input
+                            id={`${formId}-desc`}
+                            placeholder="简述脚本用途"
+                            value={draft.description}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+                          />
+                        </FormField>
+
+                        <FormField label="运行环境">
+                          <SelectControl
+                            label="运行环境"
+                            value={draft.runtime}
+                            options={runtimeOptions}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(runtime) => setDraft({ ...draft, runtime })}
+                          />
+                        </FormField>
+
+                        <FormField
+                          label="执行模式"
+                          hint="repo 模式在项目代码仓库签出目录中执行，适用于构建、测试与 CI/CD"
+                        >
+                          <SelectControl
+                            label="执行模式"
+                            value={draft.executionMode}
+                            options={detail.scope === 'project' ? executionModeOptions : executionModeOptions.filter((o) => o.value === 'inline')}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(executionMode) => setDraft({ ...draft, executionMode })}
+                          />
+                        </FormField>
+
+                        {detail.scope === 'project' && draft.executionMode === 'repo' ? (
+                          <FormField label="默认分支（可选）" htmlFor={`${formId}-branch`}>
+                            <input
+                              id={`${formId}-branch`}
+                              placeholder="留空则使用仓库默认分支"
+                              value={draft.branch}
+                              disabled={!permissions.canEdit || saving}
+                              onChange={(event) => setDraft({ ...draft, branch: event.target.value })}
+                            />
+                          </FormField>
+                        ) : null}
+
+                        <FormField label="目标执行节点">
+                          <SelectControl
+                            label="目标执行节点"
+                            value={draft.machineId}
+                            options={machineOptions}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(machineId) => setDraft({ ...draft, machineId })}
+                          />
+                        </FormField>
+
+                        <FormField
+                          label="并发策略"
+                          hint="定时或事件高频触发时决定同一脚本并发任务的处理方式"
+                        >
+                          <SelectControl
+                            label="并发策略"
+                            value={draft.concurrencyPolicy}
+                            options={concurrencyOptions}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(concurrencyPolicy) => setDraft({ ...draft, concurrencyPolicy })}
+                          />
+                        </FormField>
+
+                        <FormField
+                          label="超时时间（秒）"
+                          htmlFor={`${formId}-timeout`}
+                          hint={`${SCRIPT_TIMEOUT_MIN_SECONDS} 至 ${SCRIPT_TIMEOUT_MAX_SECONDS} 秒`}
+                        >
+                          <input
+                            id={`${formId}-timeout`}
+                            type="number"
+                            min={SCRIPT_TIMEOUT_MIN_SECONDS}
+                            max={SCRIPT_TIMEOUT_MAX_SECONDS}
+                            value={draft.timeoutSeconds}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })}
+                          />
+                        </FormField>
+
+                        <FormField
+                          label="失败时触发事件源"
+                          hint="脚本运行失败或超时时自动向该事件源发布告警事件，便于串联飞书/钉钉通知或自动修复会话"
+                        >
+                          <SelectControl
+                            label="失败时触发事件源"
+                            value={draft.onFailureSourceId}
+                            options={failureSourceOptions}
+                            disabled={!permissions.canEdit || saving}
+                            onChange={(onFailureSourceId) => setDraft({ ...draft, onFailureSourceId })}
+                          />
+                        </FormField>
+                      </div>
+                    </section>
+
+                    <section className="scripts-section-card" aria-label="定时计划">
+                      <div className="scripts-section-head">
+                        <h2 className="scripts-section-title">
+                          <Clock size={14} aria-hidden="true" />
+                          <span>定时计划 (Cron)</span>
+                        </h2>
+                        <SwitchControl
+                          checked={draft.cronEnabled}
+                          disabled={!permissions.canEdit || saving}
+                          onChange={(event) => setDraft({ ...draft, cronEnabled: event.target.checked })}
+                        >
+                          启用定时执行
+                        </SwitchControl>
+                      </div>
+
+                      {draft.cronEnabled ? (
+                        <>
+                          <div className="scripts-form-grid">
+                            <FormField label="Cron 表达式（5 段）" htmlFor={`${formId}-cron`} required>
+                              <input
+                                id={`${formId}-cron`}
+                                className="mono"
+                                placeholder="0 9 * * *"
+                                value={draft.cronExpr}
+                                disabled={!permissions.canEdit || saving}
+                                onChange={(event) => setDraft({ ...draft, cronExpr: event.target.value })}
+                              />
+                            </FormField>
+                            <FormField label="时区">
+                              <SelectControl
+                                label="时区"
+                                value={draft.cronTz}
+                                options={timezoneOptions}
+                                disabled={!permissions.canEdit || saving}
+                                onChange={(cronTz) => setDraft({ ...draft, cronTz })}
+                              />
+                            </FormField>
+                          </div>
+                          <div className="scripts-cron-presets" role="group" aria-label="常用 Cron 预设">
+                            {CRON_PRESETS.map((preset) => (
+                              <button
+                                key={preset.expr}
+                                type="button"
+                                className="scripts-cron-preset-btn"
+                                disabled={!permissions.canEdit || saving}
+                                onClick={() => setDraft({ ...draft, cronExpr: preset.expr })}
+                              >
+                                {preset.label} ({preset.expr})
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : null}
+                    </section>
+
+                    <section className="scripts-section-card" aria-label="加密环境变量">
+                      <div className="scripts-section-head">
+                        <div className="section-title-group">
+                          <h2 className="scripts-section-title">
+                            <KeyRound size={14} aria-hidden="true" />
+                            <span>环境变量</span>
+                          </h2>
+                          <FieldHelpTooltip content="标记为加密的变量仅在服务端密文存储，执行时安全注入进程环境，保存后不回显明文。" />
+                        </div>
+                        {permissions.canEdit ? (
+                          <Button
+                            variant="quiet"
+                            size="sm"
+                            disabled={saving}
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                envVars: [
+                                  ...draft.envVars,
+                                  {
+                                    rowKey: `env-new-${Date.now()}-${draft.envVars.length}`,
+                                    key: '',
+                                    value: '',
+                                    isSecret: false,
+                                    hadSavedSecret: false,
+                                    valueEdited: true,
+                                    revealed: false,
+                                  },
+                                ],
+                              })
+                            }
+                          >
+                            <Plus size={13} />添加变量
+                          </Button>
+                        ) : null}
+                      </div>
+
+                      {draft.envVars.length > 0 ? (
+                        <div className="scripts-env-list">
+                          {draft.envVars.map((row, idx) => (
+                            <div className="scripts-env-row" key={row.rowKey}>
+                              <input
+                                aria-label={`环境变量名 ${idx + 1}`}
+                                className="mono"
+                                placeholder="ENV_KEY"
+                                value={row.key}
+                                disabled={!permissions.canEdit || saving}
+                                onChange={(event) => {
+                                  const key = event.target.value
+                                  setDraft({
+                                    ...draft,
+                                    envVars: draft.envVars.map((item) => (item.rowKey === row.rowKey ? { ...item, key } : item)),
+                                  })
+                                }}
+                              />
+                              <div className="scripts-env-value-wrap">
+                                <input
+                                  aria-label={`环境变量值 ${idx + 1}`}
+                                  type={row.isSecret && !row.revealed ? 'password' : 'text'}
+                                  placeholder={row.hadSavedSecret && !row.valueEdited ? '已加密保存（留空保持不变）' : '变量值'}
+                                  value={row.value}
+                                  disabled={!permissions.canEdit || saving}
+                                  onChange={(event) => {
+                                    const value = event.target.value
+                                    setDraft({
+                                      ...draft,
+                                      envVars: draft.envVars.map((item) =>
+                                        item.rowKey === row.rowKey ? { ...item, value, valueEdited: true } : item,
+                                      ),
+                                    })
+                                  }}
+                                />
+                                {row.isSecret ? (
+                                  <Button
+                                    variant="quiet"
+                                    size="sm"
+                                    className="icon-button"
+                                    aria-label={row.revealed ? `隐藏变量 ${idx + 1} 明文` : `显示变量 ${idx + 1} 明文`}
+                                    title={row.revealed ? '隐藏明文' : '显示明文'}
+                                    onClick={() =>
+                                      setDraft({
+                                        ...draft,
+                                        envVars: draft.envVars.map((item) =>
+                                          item.rowKey === row.rowKey ? { ...item, revealed: !item.revealed } : item,
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    {row.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                  </Button>
+                                ) : null}
+                              </div>
+                              <CheckboxControl
+                                checked={row.isSecret}
+                                disabled={!permissions.canEdit || saving}
+                                onChange={(event) => {
+                                  const isSecret = event.target.checked
+                                  setDraft({
+                                    ...draft,
+                                    envVars: draft.envVars.map((item) =>
+                                      item.rowKey === row.rowKey ? { ...item, isSecret, valueEdited: true } : item,
+                                    ),
+                                  })
+                                }}
+                              >
+                                加密
+                              </CheckboxControl>
+                              {permissions.canEdit ? (
+                                <Button
+                                  variant="quiet"
+                                  size="sm"
+                                  className="icon-button"
+                                  aria-label={`删除变量 ${idx + 1}`}
+                                  disabled={saving}
+                                  onClick={() =>
+                                    setDraft({
+                                      ...draft,
+                                      envVars: draft.envVars.filter((item) => item.rowKey !== row.rowKey),
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={13} />
+                                </Button>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="muted-note">暂无自定义环境变量。</p>
+                      )}
+                    </section>
+
+                    <section className="scripts-section-card" aria-label="执行里程碑">
+                      <div className="scripts-section-head">
+                        <div className="scripts-section-title-group">
+                          <h2 className="scripts-section-title">
+                            <span>执行里程碑</span>
+                          </h2>
+                          <FieldHelpTooltip content="可选：预定义脚本阶段标识与名称。脚本运行时可通过 aib script progress --step <id> 或在标准输出打印 ::aib:progress JSON 实时上报进度，聊天卡片与运行面板将同步展示。" />
+                        </div>
+                        {permissions.canEdit ? (
+                          <Button
+                            variant="quiet"
+                            size="sm"
+                            disabled={saving || draft.milestones.length >= 20}
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                milestones: [
+                                  ...draft.milestones,
+                                  {
+                                    rowKey: `ms-new-${Date.now()}-${draft.milestones.length}`,
+                                    id: '',
+                                    label: '',
+                                  },
+                                ],
+                              })
+                            }
+                          >
+                            <Plus size={13} />添加里程碑
+                          </Button>
+                        ) : null}
+                      </div>
+
+                      {draft.milestones.length > 0 ? (
+                        <div className="scripts-env-list">
+                          {draft.milestones.map((row, idx) => (
+                            <div className="scripts-env-row" key={row.rowKey}>
+                              <input
+                                aria-label={`里程碑标识 ${idx + 1}`}
+                                className="mono"
+                                placeholder="step_id，例如 fetch"
+                                value={row.id}
+                                disabled={!permissions.canEdit || saving}
+                                onChange={(event) => {
+                                  const id = event.target.value
+                                  setDraft({
+                                    ...draft,
+                                    milestones: draft.milestones.map((item) => (item.rowKey === row.rowKey ? { ...item, id } : item)),
+                                  })
+                                }}
+                              />
+                              <input
+                                aria-label={`里程碑名称 ${idx + 1}`}
+                                placeholder="展示名称，例如 拉取数据"
+                                value={row.label}
+                                disabled={!permissions.canEdit || saving}
+                                onChange={(event) => {
+                                  const label = event.target.value
+                                  setDraft({
+                                    ...draft,
+                                    milestones: draft.milestones.map((item) => (item.rowKey === row.rowKey ? { ...item, label } : item)),
+                                  })
+                                }}
+                              />
+                              {permissions.canEdit ? (
+                                <Button
+                                  variant="quiet"
+                                  size="sm"
+                                  className="icon-button"
+                                  aria-label={`删除里程碑 ${idx + 1}`}
+                                  disabled={saving}
+                                  onClick={() =>
+                                    setDraft({
+                                      ...draft,
+                                      milestones: draft.milestones.filter((item) => item.rowKey !== row.rowKey),
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={13} />
+                                </Button>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="muted-note">暂无预定义里程碑（也可在脚本运行中动态上报）。</p>
+                      )}
+                    </section>
+
+                    <section className="scripts-section-card scripts-code-editor" aria-label="脚本代码">
+                      <div className="scripts-section-head">
+                        <h2 className="scripts-section-title" id={`${formId}-code-label`}>
+                          <Code2 size={14} aria-hidden="true" />
+                          <span>脚本代码</span>
+                        </h2>
+                        <span className="muted-tag">{scriptRuntimeLabels[draft.runtime]}</span>
+                      </div>
+                      <ContentEditor
+                        format="text"
+                        aria-label="脚本代码"
+                        aria-labelledby={`${formId}-code-label`}
+                        value={draft.code}
+                        readOnly={!permissions.canEdit}
+                        disabled={saving}
+                        resourceKey={`script:${detail.id}:${detail.version}`}
+                        onSave={() => { if (dirty && permissions.canEdit && !saving) void handleSave() }}
+                        onChange={(code) => setDraft({ ...draft, code })}
+                      />
+                    </section>
+                  </>
+                ) : activeTab === 'runs' && detail ? (
+                  <section className="scripts-section-card" aria-label="运行记录与实时日志">
+                    <div className="scripts-section-head">
+                      <h2 className="scripts-section-title">
+                        <History size={14} aria-hidden="true" />
+                        <span>运行历史（{runs.length}）</span>
+                      </h2>
+                      <div className="scripts-toolbar-actions">
+                        <Button
+                          variant="quiet"
+                          size="sm"
+                          disabled={runsLoading}
+                          onClick={() => setRunsRevision((n) => n + 1)}
+                        >
+                          <RefreshCw size={13} />刷新记录
+                        </Button>
+                        {permissions.canRun ? (
+                          <Button variant="primary" size="sm" onClick={() => setRunModalOpen(true)}>
+                            <Play size={13} />立即运行
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {runsError ? <Notice tone="error">{runsError}</Notice> : null}
+
+                    {runsLoading && runs.length === 0 ? (
+                      <p className="muted-note" role="status">正在加载运行记录…</p>
+                    ) : runs.length === 0 ? (
+                      <p className="muted-note">暂无运行记录。点击右上角「立即运行」触发首次执行。</p>
+                    ) : (
+                      <div className="scripts-runs-layout">
+                        <div className="scripts-runs-list" role="listbox" aria-label="运行记录列表">
+                          {runs.map((run) => {
+                            const selected = selectedRun?.id === run.id
+                            return (
+                              <button
+                                key={run.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                className={`scripts-run-item${selected ? ' is-selected' : ''}`}
+                                onClick={() => setSelectedRunId(run.id)}
+                              >
+                                <div className="scripts-run-item-top">
+                                  <ScriptStatusBadge status={run.status} />
+                                  <span className="muted-tag">{scriptRunTriggerLabels[run.trigger]}</span>
+                                </div>
+                                <div className="scripts-run-item-meta">
+                                  {run.machineName || run.machineId ? (
+                                    <span>
+                                      <Monitor size={11} aria-hidden="true" /> {run.machineName || run.machineId}
+                                    </span>
+                                  ) : null}
+                                  {run.commitSha ? (
+                                    <span className="mono">
+                                      <GitCommitHorizontal size={11} aria-hidden="true" /> {run.commitSha.slice(0, 7)}
+                                    </span>
+                                  ) : run.branch ? (
+                                    <span>
+                                      <GitBranch size={11} aria-hidden="true" /> {run.branch}
+                                    </span>
+                                  ) : null}
+                                  <span>{formatRunDuration(run)}</span>
+                                  {run.createdAt ? <span>{time(run.createdAt)}</span> : null}
+                                </div>
+                              </button>
+                            )
+                          })}
+                        </div>
+
+                        {selectedRun ? (
+                          <ScriptRunLogViewer
+                            api={api}
+                            run={selectedRun}
+                            active={active && activeTab === 'runs'}
+                            canCancel={permissions.canRun}
+                            onRunUpdated={handleRunUpdated}
+                            onOpenInSplitPane={onOpenRunInWorkspace}
+                          />
+                        ) : null}
+                      </div>
+                    )}
+                  </section>
+                ) : null}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <header className="module-toolbar scripts-toolbar">
+              <div className="scripts-toolbar-left">
+                <Button
+                  variant="quiet"
+                  className="icon-button module-context-toggle"
+                  aria-label="打开脚本导航"
+                  onClick={() => setDrawer(true)}
+                >
+                  <Menu size={18} />
+                </Button>
+                <div className="scripts-toolbar-heading">
+                  <h1>{headingTitle}</h1>
+                </div>
+              </div>
+              {canCreateInScope ? (
+                <div className="scripts-toolbar-actions">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      if (selection.kind === 'personal') {
+                        setCreateTarget({ scope: 'personal', label: '个人脚本' })
+                      } else if (writableProjectForScope) {
+                        setCreateTarget({ scope: 'project', projectId: writableProjectForScope.id, label: writableProjectForScope.name })
+                      }
+                    }}
+                  >
+                    <Plus size={14} />新建脚本
+                  </Button>
+                </div>
+              ) : null}
+            </header>
+
+            <div className="scripts-body">
+              <div className="scripts-empty-card">
+                <span className="scripts-empty-icon" aria-hidden="true">
+                  <FileCode2 size={24} strokeWidth={1.5} />
+                </span>
+                <h2>托管脚本</h2>
+                <p>选择或新建托管脚本，用于确定性自动化、定时任务与 CI/CD 执行</p>
+                {scopeScripts.length > 0 ? (
+                  <div className="scripts-empty-quick-list">
+                    {scopeScripts.slice(0, 6).map((script) => (
+                      <Button
+                        key={script.id}
+                        variant="default"
+                        size="sm"
+                        onClick={() =>
+                          requestSelection(
+                            script.scope === 'project'
+                              ? { kind: 'project', projectId: script.projectId, scriptId: script.id }
+                              : { kind: 'personal', scriptId: script.id },
+                          )
+                        }
+                      >
+                        <Terminal size={13} />
+                        {script.name}
+                        {script.lastRunStatus && isScriptRunActive(script.lastRunStatus) ? ' (运行中)' : ''}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
+                {canCreateInScope ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      if (selection.kind === 'personal') {
+                        setCreateTarget({ scope: 'personal', label: '个人脚本' })
+                      } else if (writableProjectForScope) {
+                        setCreateTarget({ scope: 'project', projectId: writableProjectForScope.id, label: writableProjectForScope.name })
+                      }
+                    }}
+                  >
+                    <Plus size={14} />新建脚本
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </>
+        )}
+
+        {drawer && active ? (
+          <Modal title="脚本导航" className="workspace-drawer" dismissOnBackdrop close={() => setDrawer(false)}>
+            {context(true)}
+          </Modal>
+        ) : null}
+
+        {createTarget && api ? (
+          <CreateScriptModal
+            api={api}
+            scope={createTarget.scope}
+            projectId={createTarget.projectId}
+            scopeLabel={createTarget.label}
+            machineOptions={machineOptions}
+            onClose={() => setCreateTarget(null)}
+            onCreated={(created) => {
+              upsertSummaryInLists(created)
+              if (created.scope === 'personal') setPersonalOpen(true)
+              else if (created.projectId) {
+                setProjectsOpen(true)
+                setOpenProjectNodes((prev) => ({ ...prev, [created.projectId!]: true }))
+              }
+              setCreateTarget(null)
+              setDetail(created)
+              const nextDraft = draftFromDetail(created)
+              setDraft(nextDraft)
+              setBaselineHash(serializeDraftForDirty(nextDraft))
+              setPermissions({ canEdit: true, canRun: true })
+              setSelection(
+                created.scope === 'project'
+                  ? { kind: 'project', projectId: created.projectId, scriptId: created.id }
+                  : { kind: 'personal', scriptId: created.id },
+              )
+              setActiveTab('editor')
+              toast.success(`脚本「${created.name}」已创建`)
+            }}
+          />
+        ) : null}
+
+        {runModalOpen && detail && api ? (
+          <RunScriptModal
+            api={api}
+            script={detail}
+            machineOptions={machineOptions}
+            onClose={() => setRunModalOpen(false)}
+            onStarted={handleRunStarted}
+          />
+        ) : null}
+
+        <ConfirmDialog
+          open={deleteConfirmOpen}
+          title={`删除脚本「${detail?.name ?? ''}」？`}
+          description="删除后该脚本及其定时计划、环境变量配置将被移除，此操作无法恢复。"
+          confirmLabel="确认删除"
+          busyLabel="删除中…"
+          variant="danger"
+          busy={deleting}
+          onCancel={() => { if (!deleting) setDeleteConfirmOpen(false) }}
+          onConfirm={() => void handleDeleteScript()}
+        />
+
+        <DiscardConfirmDialog
+          open={Boolean(pendingSelection)}
+          title="放弃未保存的脚本修改？"
+          description="切换后当前尚未保存的代码或配置修改将丢失。"
+          cancelLabel="继续编辑"
+          confirmLabel="放弃并切换"
+          onCancel={() => setPendingSelection(null)}
+          onConfirm={() => { if (pendingSelection) applySelection(pendingSelection) }}
+        />
+      </main>
+    </>
+  )
+}

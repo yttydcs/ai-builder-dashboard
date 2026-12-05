@@ -1,0 +1,753 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseSession, PlatformApi, sessionAttachmentUrl } from './api'
+import type { Session } from './types'
+
+afterEach(() => vi.unstubAllGlobals())
+const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+const user = { id: 'user-1', email: 'owner@example.test', name: 'Owner' }
+const auth = { user, csrfToken: 'csrf-1' }
+const project = { id: 'project-1', name: 'Project', ownerId: user.id, myRole: 'owner', createdAt: '2026-11-28T00:00:00Z', updatedAt: '2026-11-28T00:00:00Z' }
+
+describe('native history wire metadata', () => {
+  it('preserves the Node history timestamp and rejects invalid timestamp types', () => {
+    const capabilities = { models: false, skills: false, commands: false, nativeSessions: true, nativeHistory: true, modelSelection: false }
+    const nativeSession = { id: 'native-1', title: 'History', cwd: 'C:\\Projects', updatedAt: '2026-11-28T00:00:00Z', messages: [{ role: 'assistant', text: 'Preserved history' }] }
+    const result = parseInspectResult({ kind: 'native_session', capabilities, nativeSession })
+    expect(result.nativeSession?.updatedAt).toBe(nativeSession.updatedAt)
+    expect(() => parseInspectResult({ kind: 'native_session', capabilities, nativeSession: { ...nativeSession, updatedAt: 42 } })).toThrow(ApiError)
+  })
+})
+const capabilities = { prompt: true, interrupt: true, permissions: true, resume: true, steer: false }
+const session: Session = { id: 'session-1', machineId: 'machine-1', harnessId: 'codex', cwd: 'C:\\Projects', title: 'Hello', status: 'opening', capabilities, createdAt: '2026-11-28T00:00:00Z', updatedAt: '2026-11-28T00:00:00Z' }
+const catalogCapabilities = { models: true, skills: true, commands: false, nativeSessions: true, nativeHistory: true, modelSelection: true }
+const catalog = { kind: 'catalog', capabilities: catalogCapabilities, models: [{ id: 'model-1', name: 'Model', isDefault: true }], tokens: [{ id: 'skill-1', kind: 'skill', prefix: '$', name: 'explain', insertText: '$explain' }], warnings: ['Commands are not advertised.'] }
+const operation = { id: 'op-1', machineId: 'machine-1', harnessId: 'codex', kind: 'catalog', status: 'pending', createdAt: '2026-11-28T00:00:00Z', expiresAt: '2026-11-28T00:01:00Z' }
+
+describe('optional result sequence compatibility', () => {
+  it('distinguishes old Controllers from a known zero or current result cursor', () => {
+    expect(parseSession(session).lastResultSequence).toBeUndefined()
+    expect(parseSession({ ...session, lastResultSequence: 0 }).lastResultSequence).toBe(0)
+    expect(parseSession({ ...session, lastResultSequence: 42 }).lastResultSequence).toBe(42)
+  })
+  it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '4', null, Infinity])('rejects an invalid summary cursor %s', (lastResultSequence) => {
+    expect(() => parseSession({ ...session, lastResultSequence })).toThrow(ApiError)
+  })
+})
+
+describe('Controller boundary', () => {
+  it('only accepts root HTTP origins without embedded credentials', () => {
+    expect(normalizeOrigin(' https://agents.example.com/ ')).toBe('https://agents.example.com')
+    for (const origin of ['javascript:alert(1)', 'https://user:secret@agents.example.com', 'https://agents.example.com/api', 'https://agents.example.com?token=private', 'invalid']) expect(() => normalizeOrigin(origin)).toThrow()
+  })
+
+  it('keeps bearer credentials in headers and retries with the original idempotency key', async () => {
+    const fetcher = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(response({ commandId: 'command-1' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'private-token')
+    await expect(api.action('session/1', 'messages', { text: '你好' })).rejects.toThrow('无法连接')
+    await api.action('session/1', 'messages', { text: '你好' })
+    const first = fetcher.mock.calls[0]
+    const second = fetcher.mock.calls[1]
+    expect(first[0]).toBe('https://controller.example/api/v1/sessions/session%2F1/messages')
+    expect(first[0]).not.toContain('private-token')
+    expect(first[1].headers.Authorization).toBe('Bearer private-token')
+    expect(second[1].headers['Idempotency-Key']).toBe(first[1].headers['Idempotency-Key'])
+    expect(first[1].credentials).toBe('omit')
+    expect(first[1].redirect).toBe('error')
+  })
+
+  it('starts a fresh idempotency key after a confirmed successful action', async () => {
+    const fetcher = vi.fn().mockImplementation(async () => response({ commandId: 'command' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await api.action('s', 'messages', { text: 'same text' })
+    await api.action('s', 'messages', { text: 'same text' })
+    expect(fetcher.mock.calls[0][1].headers['Idempotency-Key']).not.toBe(fetcher.mock.calls[1][1].headers['Idempotency-Key'])
+  })
+
+  it('retains idempotency keys after server failures with uncertain commit outcomes', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ error: { code: 'PERSISTENCE_FAILED', message: 'Persistence confirmation failed' } }, 500)).mockResolvedValueOnce(response({ commandId: 'already-committed' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await expect(api.action('s', 'messages', { text: 'once' })).rejects.toMatchObject({ status: 500 })
+    await api.action('s', 'messages', { text: 'once' })
+    expect(fetcher.mock.calls[1][1].headers['Idempotency-Key']).toBe(fetcher.mock.calls[0][1].headers['Idempotency-Key'])
+  })
+
+  it('keeps the key when a successful HTTP response lacks its mutation receipt', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({})).mockResolvedValueOnce(response({ commandId: 'existing-command' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await expect(api.action('s', 'messages', { text: 'once' })).rejects.toThrow('命令 ID')
+    await api.action('s', 'messages', { text: 'once' })
+    expect(fetcher.mock.calls[1][1].headers['Idempotency-Key']).toBe(fetcher.mock.calls[0][1].headers['Idempotency-Key'])
+  })
+
+  it('uses a fresh key after an explicit client rejection', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ error: { code: 'BUSY', message: 'busy' } }, 409)).mockResolvedValueOnce(response({ commandId: 'new-command' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await expect(api.action('s', 'messages', { text: 'retry after idle' })).rejects.toMatchObject({ status: 409 })
+    await api.action('s', 'messages', { text: 'retry after idle' })
+    expect(fetcher.mock.calls[1][1].headers['Idempotency-Key']).not.toBe(fetcher.mock.calls[0][1].headers['Idempotency-Key'])
+  })
+
+  it('reports authoritative server errors without fixture fallback', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ error: { code: 'UNAUTHORIZED', message: '令牌已失效' } }, 401)))
+    await expect(new PlatformApi('https://controller.example', 'token').machines()).rejects.toMatchObject({ status: 401, code: 'UNAUTHORIZED', message: '令牌已失效' })
+  })
+
+  it('rejects malformed data and foreign-session event pages', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ machines: [{}] })).mockResolvedValueOnce(response({ events: [{ eventId: 'e', sessionId: 'foreign', sequence: 2, type: 'notice', text: 'wrong', createdAt: '2026-11-27T00:00:00Z' }], nextSequence: 2 }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await expect(api.machines()).rejects.toBeInstanceOf(ApiError)
+    await expect(api.events('session-1', 0)).rejects.toThrow('所属会话')
+  })
+
+  it('rejects backwards event cursors', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ events: [], nextSequence: 2 })))
+    await expect(new PlatformApi('https://controller.example', 'token').events('s', 3)).rejects.toThrow('游标')
+  })
+
+  it('uses same-origin cookies, custom auth headers and memory-only CSRF for account resources', async () => {
+    const persist = vi.fn()
+    vi.stubGlobal('localStorage', { setItem: persist })
+    vi.stubGlobal('sessionStorage', { setItem: persist })
+    const fetcher = vi.fn(async (input: string) => response(input.includes('/auth/') ? auth : project))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await api.login(user.email, 'private-password')
+    expect(api.currentUser).toEqual(user)
+    expect(api.identityVersion).toBe(1)
+    await api.createProject({ name: project.name })
+    const actualCalls = fetcher.mock.calls as unknown as [string, RequestInit][]
+    const login = actualCalls.find(([input]) => input.endsWith('/auth/login'))!, create = actualCalls.find(([input]) => input.endsWith('/projects'))!
+    const loginHeaders = new Headers(login[1].headers), createHeaders = new Headers(create[1].headers)
+    expect(login[0]).toBe(`${location.origin}/api/v1/auth/login`)
+    expect(login[1].credentials).toBe('include')
+    expect(loginHeaders.get('Authorization')).toBeNull()
+    expect(loginHeaders.get('X-AIBuilder-Request')).toBe('1')
+    expect(loginHeaders.get('X-CSRF-Token')).toBeNull()
+    expect(createHeaders.get('X-CSRF-Token')).toBe(auth.csrfToken)
+    expect(createHeaders.get('Idempotency-Key')).toMatch(/^[a-f0-9]{32}$/)
+    expect(persist).not.toHaveBeenCalled()
+  })
+
+  it('does not retain password or bootstrap proof in retry state after an uncertain auth outcome', async () => {
+    const fetcher = vi.fn().mockRejectedValue(new TypeError('offline'))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://workspace.example')
+    const password = 'private-password-that-must-not-stay-in-retry-keys'
+    await expect(api.bootstrap({ name: 'Owner', email: user.email, password }, 'bootstrap-proof')).rejects.toThrow('无法连接')
+    await expect(api.login(user.email, password)).rejects.toThrow('无法连接')
+    expect(fetcher.mock.calls[0][1].headers.Authorization).toBe('Bearer bootstrap-proof')
+    expect(fetcher.mock.calls[1][1].headers.Authorization).toBeUndefined()
+    expect((api as unknown as { pending: Map<string, string> }).pending.size).toBe(0)
+    expect(api.currentUser).toBeUndefined()
+  })
+
+  it('clears identity and outstanding resource retries on logout and ignores late old-account data', async () => {
+    let resolveMachines!: (value: Response) => void
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response(auth))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveMachines = resolve }))
+      .mockResolvedValueOnce(response({ ok: true }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await api.me()
+    const listener = vi.fn()
+    const unsubscribe = api.subscribeIdentity(listener)
+    const machines = api.machines()
+    await api.logout()
+    resolveMachines(response({ machines: [] }))
+    await expect(machines).rejects.toMatchObject({ code: 'AUTH_CONTEXT_CHANGED' })
+    expect(api.currentUser).toBeUndefined()
+    expect(listener).toHaveBeenCalledOnce()
+    expect(fetcher.mock.calls[2][1].headers['X-CSRF-Token']).toBe(auth.csrfToken)
+    unsubscribe()
+  })
+
+  it('locks expired cookie credentials until the user accepts clearing the old account scope', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response(auth)).mockResolvedValueOnce(response({ error: { code: 'UNAUTHORIZED', message: 'Session expired' } }, 401))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await api.me()
+    const before = api.identityVersion
+    await expect(api.machines()).rejects.toMatchObject({ code: 'AUTH_RECHECK_REQUIRED' })
+    expect(api.currentUser).toEqual(user)
+    expect(api.accountBoundary.status).toBe('signed-out')
+    expect(api.identityVersion).toBe(before)
+    await expect(api.machines()).rejects.toMatchObject({ code: 'AUTH_RECHECK_REQUIRED' })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    fetcher.mockResolvedValueOnce(response({ error: { code: 'UNAUTHORIZED', message: 'Session expired' } }, 401))
+    await api.acceptAccountChange()
+    expect(api.currentUser).toBeUndefined()
+    expect(api.identityVersion).toBeGreaterThan(before)
+  })
+
+  it('retains the current identity when logout could not be confirmed', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(auth)).mockRejectedValueOnce(new TypeError('offline')))
+    const api = new PlatformApi()
+    await api.me()
+    await expect(api.logout()).rejects.toThrow('无法连接')
+    expect(api.currentUser).toEqual(user)
+  })
+
+  it('rejects project resources from another project and never moves invitation secrets into URLs', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ project, members: [], locations: [{ id: 'location-1', projectId: 'foreign', machineId: 'm', cwd: 'C:\\Projects', createdAt: project.createdAt }] }))
+      .mockResolvedValueOnce(response({ project: { id: project.id, name: project.name }, role: 'viewer', expiresAt: project.createdAt }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await expect(api.project(project.id)).rejects.toThrow('归属')
+    await expect(api.previewInvitation('private-invite')).resolves.toMatchObject({ role: 'viewer' })
+    expect(fetcher.mock.calls[1][0]).not.toContain('private-invite')
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ inviteToken: 'private-invite' })
+  })
+
+  it('polls a real inspect operation and preserves advertised native syntax and unsupported capabilities', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn().mockResolvedValueOnce(response({ operation })).mockResolvedValueOnce(response({ ...operation, status: 'succeeded', result: catalog }))
+      vi.stubGlobal('fetch', fetcher)
+      const api = new PlatformApi()
+      const result = api.inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })
+      await vi.advanceTimersByTimeAsync(350)
+      await expect(result).resolves.toMatchObject({ capabilities: { commands: false }, tokens: [{ prefix: '$', insertText: '$explain' }], warnings: ['Commands are not advertised.'] })
+      expect(fetcher.mock.calls[1][0]).toBe(`${location.origin}/api/v1/operations/op-1`)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('rejects foreign or malformed inspect receipts instead of pretending an empty catalog', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ operation: { ...operation, machineId: 'foreign' } })).mockResolvedValueOnce(response({ ...operation, status: 'succeeded' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi()
+    await expect(api.inspect('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })).rejects.toThrow('不一致')
+    await expect(api.operation('op-1')).rejects.toThrow('缺少结果')
+  })
+
+  it('waits for explicitly refused inspection capacity without replaying transport failures', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce(response({ error: { code: 'INSPECTION_BUSY', message: 'Pending query' } }, 429))
+        .mockResolvedValueOnce(response({ operation }))
+        .mockResolvedValueOnce(response({ ...operation, status: 'succeeded', result: catalog }))
+      vi.stubGlobal('fetch', fetcher)
+      const result = new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })
+      await vi.advanceTimersByTimeAsync(700)
+      await expect(result).resolves.toMatchObject({ kind: 'catalog' })
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      fetcher.mockReset().mockRejectedValue(new TypeError('offline'))
+      await expect(new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })).rejects.toMatchObject({ code: 'CONNECTION_FAILED' })
+      expect(fetcher).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('cancels and bounds inspection admission retries', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn().mockImplementation(async () => response({ error: { code: 'INSPECTION_BUSY', message: 'Pending query' } }, 429))
+      vi.stubGlobal('fetch', fetcher)
+      const controller = new AbortController()
+      const pending = new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' }, { signal: controller.signal })
+      const cancelled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      await cancelled
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetcher).toHaveBeenCalledOnce()
+      fetcher.mockClear()
+      const bounded = new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })
+      const failed = expect(bounded).rejects.toMatchObject({ status: 429, code: 'INSPECTION_BUSY' })
+      await vi.advanceTimersByTimeAsync(10_500)
+      await failed
+      expect(fetcher.mock.calls.length).toBeLessThan(10)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stops inspection polling immediately when its selection is cancelled', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn().mockResolvedValueOnce(response({ operation }))
+      vi.stubGlobal('fetch', fetcher)
+      const controller = new AbortController()
+      const promise = new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' }, { signal: controller.signal })
+      const rejected = expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      await rejected
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetcher).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('bounds pending inspection polling even when a server never marks the query finished', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn().mockResolvedValueOnce(response({ operation })).mockImplementation(async () => response(operation))
+      vi.stubGlobal('fetch', fetcher)
+      const promise = new PlatformApi().inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: 'C:\\Projects' })
+      const failed = expect(promise).rejects.toMatchObject({ code: 'INSPECT_TIMEOUT' })
+      await vi.advanceTimersByTimeAsync(65_500)
+      await failed
+      expect(fetcher.mock.calls.length).toBeLessThan(190)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('ignores a response body decoded after its caller cancelled the old selection', async () => {
+    let resolveBody!: (value: unknown) => void
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => new Promise(resolve => { resolveBody = resolve }) }))
+    const controller = new AbortController()
+    const result = new PlatformApi().projects(controller.signal)
+    const failed = expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    await Promise.resolve()
+    controller.abort()
+    resolveBody({ projects: [project] })
+    await failed
+  })
+
+  it('creates one conversation, waits for its native open, and sends the first message once', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn().mockResolvedValueOnce(response(session)).mockResolvedValueOnce(response({ ...session, status: 'idle' })).mockResolvedValueOnce(response({ commandId: 'message-1' }))
+      vi.stubGlobal('fetch', fetcher)
+      const created = vi.fn()
+      const api = new PlatformApi()
+      const result = api.startConversation({ machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd, projectId: 'project-1', modelId: 'model-1' }, { text: '解释代码\n第二行', skillIds: ['skill-1'] }, { onCreated: created })
+      await vi.advanceTimersByTimeAsync(250)
+      await expect(result).resolves.toMatchObject({ id: session.id })
+      expect(created).toHaveBeenCalledOnce()
+      expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ title: '解释代码', projectId: 'project-1', modelId: 'model-1' })
+      expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({ text: '解释代码\n第二行', skillIds: ['skill-1'], modelId: 'model-1' })
+      expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/sessions'))).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('preserves the created session when opening fails and never silently opens a replacement', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn().mockResolvedValueOnce(response(session)).mockResolvedValueOnce(response({ ...session, status: 'error', error: 'Harness unavailable' }))
+      vi.stubGlobal('fetch', fetcher)
+      const pending = new PlatformApi().startConversation({ machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd }, 'draft')
+      const failed = expect(pending).rejects.toMatchObject({ name: 'ConversationStartError', session: { id: session.id }, message: 'Harness unavailable' })
+      await vi.advanceTimersByTimeAsync(250)
+      await failed
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(ConversationStartError.prototype).toBeInstanceOf(ApiError)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('retains the latest validated native identity when opening fails after native creation', async () => {
+    vi.useFakeTimers()
+    try {
+      const latest = { ...session, status: 'error', nativeSessionId: 'native-created-before-error', capabilities: { ...session.capabilities, resume: true }, error: 'Native setup failed' }
+      const fetcher = vi.fn().mockResolvedValueOnce(response({ ...session, nativeSessionId: undefined })).mockResolvedValueOnce(response(latest))
+      vi.stubGlobal('fetch', fetcher)
+      const pending = new PlatformApi().startConversation({ machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd }, 'unsent draft')
+      const rejected = expect(pending).rejects.toMatchObject({ name: 'ConversationStartError', session: latest })
+      await vi.advanceTimersByTimeAsync(250)
+      await rejected
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('waits for a slow native cold start and submits the first message exactly once', async () => {
+    vi.useFakeTimers()
+    try {
+      const openedAt = Date.now()
+      const fetcher = vi.fn().mockImplementation(async (url: string, options: RequestInit) => {
+        if (options.method === 'POST' && url.endsWith('/sessions')) return response(session)
+        if (options.method === 'POST' && url.endsWith('/messages')) return response({ commandId: 'slow-start-message' })
+        return response({ ...session, status: Date.now() - openedAt < 70_000 ? 'opening' : 'idle' })
+      })
+      vi.stubGlobal('fetch', fetcher)
+      const pending = new PlatformApi().startConversation({ machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd }, 'first prompt')
+      await vi.advanceTimersByTimeAsync(70_500)
+      await expect(pending).resolves.toMatchObject({ id: session.id, status: 'idle' })
+      expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1)
+      expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/messages'))).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('still bounds a native start which never completes without sending its first message', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn().mockResolvedValueOnce(response(session)).mockImplementation(async () => response(session))
+      vi.stubGlobal('fetch', fetcher)
+      const pending = new PlatformApi().startConversation({ machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd }, 'preserved prompt')
+      const rejected = expect(pending).rejects.toMatchObject({ code: 'SESSION_OPEN_TIMEOUT', session: { id: session.id, status: 'opening' } })
+      await vi.advanceTimersByTimeAsync(210_500)
+      await rejected
+      expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/messages'))).toHaveLength(0)
+      expect(fetcher.mock.calls.length).toBeLessThan(850)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('supports M1 workspace probe, project create/patch, queued messages, inbox cancellation, and session metadata fields', async () => {
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/machines/m-1/workspace-probe')) {
+        return response({
+          roots: ['/srv'],
+          currentCwd: '/srv/ai_builder',
+          entries: [
+            { name: 'ai_builder', path: '/srv/ai_builder', isGitRepo: true, gitBranch: 'main', gitRemoteFingerprint: 'github.com/org/ai_builder', dirtyCount: 3, hasAgentsMd: true, skillCount: 2 },
+          ],
+          workspace: {
+            isGitRepo: true,
+            gitBranch: 'main',
+            gitRemoteUrl: 'https://github.com/org/ai_builder.git',
+            gitRemoteFingerprint: 'github.com/org/ai_builder',
+            dirtyCount: 3,
+            subrepos: [{ relPath: 'repo/ai-builder-dashboard', gitBranch: 'main', dirtyCount: 1 }],
+            worktrees: [{ path: '/srv/ai_builder-wt', branch: 'feat/m1' }],
+            localFiles: { instructionFiles: ['AGENTS.md'], skills: [{ name: 'demo', path: '.agents/skills/demo/SKILL.md' }], mcpFiles: [] },
+          },
+        })
+      }
+      if (url.pathname.endsWith('/projects') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        return response({ ...project, name: body.name, description: body.description, repoManifest: body.repoManifest })
+      }
+      if (url.pathname.endsWith('/projects/project-1') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body))
+        return response({ project: { ...project, ...body } })
+      }
+      if (url.pathname.endsWith('/sessions/s-1/messages') && init?.method === 'POST') {
+        return response({ queued: true, envelopeId: 'env_123' }, 202)
+      }
+      if (url.pathname.endsWith('/sessions/s-1/inbox/env_123') && init?.method === 'DELETE') {
+        return response({ ok: true })
+      }
+      return response({ ok: true })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+
+    const parsed = parseSession({ ...session, role: 'superagent', queuedInboxCount: 2, circuitBroken: true })
+    expect(parsed.role).toBe('superagent')
+    expect(parsed.queuedInboxCount).toBe(2)
+    expect(parsed.circuitBroken).toBe(true)
+
+    const probe = await api.probeMachineWorkspace('m-1', { cwd: '/srv/ai_builder' })
+    expect(probe.entries[0].gitRemoteFingerprint).toBe('github.com/org/ai_builder')
+    expect(probe.workspace?.subrepos?.[0].relPath).toBe('repo/ai-builder-dashboard')
+    expect(probe.workspace?.localFiles?.instructionFiles).toEqual(['AGENTS.md'])
+
+    const created = await api.createProject({
+      name: 'ai_builder',
+      description: '主工作区',
+      repoManifest: { primaryRemoteUrl: 'https://github.com/org/ai_builder.git', defaultBranch: 'main' },
+      initialLocations: [{ machineId: 'm-1', cwd: '/srv/ai_builder', mode: 'attached', gitRemoteFingerprint: 'github.com/org/ai_builder' }],
+    })
+    expect(created.description).toBe('主工作区')
+    expect(created.repoManifest?.defaultBranch).toBe('main')
+
+    const updated = await api.updateProject('project-1', { defaultMachineId: 'm-1', defaultHarnessId: 'codex', defaultModelId: 'gpt-5-codex' })
+    expect(updated.defaultMachineId).toBe('m-1')
+    expect(updated.defaultHarnessId).toBe('codex')
+    expect(updated.defaultModelId).toBe('gpt-5-codex')
+
+    const queued = await api.sendMessage('s-1', { text: '排队追问', queueIfBusy: true, references: [{ kind: 'memory', id: 'mem_1' }] })
+    expect(queued).toEqual({ queued: true, envelopeId: 'env_123' })
+
+    await expect(api.cancelInboxItem('s-1', 'env_123')).resolves.toBeUndefined()
+    const deleteCall = fetcher.mock.calls.find(([, init]) => init?.method === 'DELETE')
+    expect(deleteCall?.[0]).toBe('https://controller.example/api/v1/sessions/s-1/inbox/env_123')
+  })
+
+  it('parses M2 delegation/handoff session fields and forwards handoffFromSessionId in open and startConversation', async () => {
+    const parsed = parseSession({
+      ...session,
+      role: 'delegate',
+      parentSessionId: 'session-parent',
+      delegationDepth: 1,
+      routedCrossMachine: true,
+      handoffFromSessionId: 'session-prev',
+    })
+    expect(parsed.parentSessionId).toBe('session-parent')
+    expect(parsed.delegationDepth).toBe(1)
+    expect(parsed.routedCrossMachine).toBe(true)
+    expect(parsed.handoffFromSessionId).toBe('session-prev')
+    expect(() => parseSession({ ...session, delegationDepth: -1 })).toThrow(ApiError)
+    expect(() => parseSession({ ...session, routedCrossMachine: 'yes' })).toThrow(ApiError)
+
+    vi.useFakeTimers()
+    try {
+      const created: Session = { ...session, id: 'session-handoff', status: 'idle', handoffFromSessionId: 'session-source' }
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce(response(created))
+        .mockResolvedValueOnce(response(created))
+        .mockResolvedValueOnce(response({ commandId: 'cmd-1' }))
+      vi.stubGlobal('fetch', fetcher)
+      const api = new PlatformApi('https://controller.example', 'token')
+
+      await api.open({
+        machineId: session.machineId,
+        harnessId: session.harnessId,
+        cwd: session.cwd,
+        title: '交接对话',
+        handoffFromSessionId: 'session-source',
+      })
+      expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ handoffFromSessionId: 'session-source' })
+
+      const started = await api.startConversation(
+        { machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd, handoffFromSessionId: 'session-source' },
+        { text: '继续上一会话' },
+      )
+      expect(started.handoffFromSessionId).toBe('session-source')
+      expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ handoffFromSessionId: 'session-source' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('parses M3 worktree/managed-repo fields and calls sync, diff, and worktree cleanup endpoints', async () => {
+    const parsedSession = parseSession({ ...session, worktree: true, worktreeBranch: 'aib/session-1' })
+    expect(parsedSession.worktree).toBe(true)
+    expect(parsedSession.worktreeBranch).toBe('aib/session-1')
+    expect(() => parseSession({ ...session, worktree: 'true' })).toThrow(ApiError)
+
+    const diffPayload = {
+      cwd: '/srv/worktrees/session-1',
+      isGitRepo: true,
+      branch: 'aib/session-1',
+      worktree: true,
+      files: [{ path: 'src/app.tsx', status: 'M', additions: 12, deletions: 4 }],
+      diff: 'diff --git a/src/app.tsx b/src/app.tsx\n@@ -1,2 +1,2 @@\n-old\n+new\n',
+      truncated: false,
+    }
+    expect(parseGitDiffResponse(diffPayload)).toEqual(diffPayload)
+    expect(() => parseGitDiffResponse({ cwd: '/srv', isGitRepo: 'yes' })).toThrow(ApiError)
+
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/projects/project-1') && (!init?.method || init.method === 'GET')) {
+        return response({
+          project: { ...project, gitCredentialId: 'cred-1' },
+          members: [],
+          locations: [{
+            id: 'loc-managed',
+            projectId: 'project-1',
+            machineId: 'machine-1',
+            cwd: '/srv/.aib-workspaces/projects/project-1',
+            mode: 'managed',
+            syncStatus: 'ready',
+            lastSyncedAt: '2026-12-01T12:00:00Z',
+            createdAt: '2026-12-01T11:00:00Z',
+          }],
+        })
+      }
+      if (url.pathname.endsWith('/projects/project-1/locations/loc-managed/sync')) {
+        return response({
+          ok: true,
+          commandId: 'cmd-sync-1',
+          location: {
+            id: 'loc-managed',
+            projectId: 'project-1',
+            machineId: 'machine-1',
+            cwd: '/srv/.aib-workspaces/projects/project-1',
+            mode: 'managed',
+            syncStatus: 'syncing',
+            createdAt: '2026-12-01T11:00:00Z',
+          },
+        })
+      }
+      if (url.pathname.endsWith('/sessions/session-1/diff') || url.pathname.endsWith('/projects/project-1/locations/loc-managed/diff')) {
+        return response(diffPayload)
+      }
+      if (url.pathname.endsWith('/sessions/session-1/worktree/cleanup')) {
+        return response({ ok: true, commandId: 'cmd-clean-1' })
+      }
+      if (url.pathname.endsWith('/sessions') && init?.method === 'POST') {
+        return response({ ...session, worktree: true, worktreeBranch: 'aib/session-1' })
+      }
+      return response({ ok: true })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+
+    const detail = await api.project('project-1')
+    expect(detail.project.gitCredentialId).toBe('cred-1')
+    expect(detail.locations[0].syncStatus).toBe('ready')
+    expect(detail.locations[0].lastSyncedAt).toBe('2026-12-01T12:00:00Z')
+
+    const syncRes = await api.syncProjectLocation('project-1', 'loc-managed')
+    expect(syncRes.commandId).toBe('cmd-sync-1')
+    expect(syncRes.location?.syncStatus).toBe('syncing')
+
+    const sessionDiff = await api.getSessionDiff('session-1')
+    expect(sessionDiff.files[0].path).toBe('src/app.tsx')
+
+    const locDiff = await api.getProjectLocationDiff('project-1', 'loc-managed')
+    expect(locDiff.branch).toBe('aib/session-1')
+
+    const cleanupRes = await api.cleanupSessionWorktree('session-1', true)
+    expect(cleanupRes).toEqual({ ok: true, commandId: 'cmd-clean-1' })
+    const cleanupCall = fetcher.mock.calls.find(([url]) => String(url).endsWith('/worktree/cleanup'))
+    expect(JSON.parse(String(cleanupCall?.[1]?.body))).toEqual({ force: true })
+
+    await api.open({ machineId: 'machine-1', harnessId: 'codex', cwd: '/srv/repo', title: 'WT', worktree: true })
+    const openCall = fetcher.mock.calls.find(([url, init]) => String(url).endsWith('/sessions') && init?.method === 'POST')
+    expect(JSON.parse(String(openCall?.[1]?.body))).toMatchObject({ worktree: true })
+  })
+
+  it('handles synchronous cleanupSessionWorktree ok/409/422 responses and devperm action responses without commandId', async () => {
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/sessions/session-clean/worktree/cleanup')) {
+        return response({ ok: true })
+      }
+      if (url.pathname.endsWith('/sessions/session-dirty/worktree/cleanup')) {
+        return response({ error: { code: 'WORKTREE_DIRTY', message: 'Worktree contains uncommitted changes.' } }, 409)
+      }
+      if (url.pathname.endsWith('/sessions/session-422/worktree/cleanup')) {
+        return response({ error: { code: 'INVALID_WORKTREE', message: 'Session has no managed worktree.' } }, 422)
+      }
+      if (url.pathname.endsWith('/sessions/session-devperm/permissions')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        if (body.requestId === 'devperm_1') return response({ ok: true, resolved: true })
+        if (body.requestId === 'perm_bad') return response({ ok: false })
+        return response({ commandId: 'cmd-perm-1' })
+      }
+      return response({ ok: true })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+
+    await expect(api.cleanupSessionWorktree('session-clean')).resolves.toEqual({ ok: true })
+    await expect(api.cleanupSessionWorktree('session-dirty')).rejects.toMatchObject({
+      status: 409,
+      code: 'WORKTREE_DIRTY',
+      message: 'Worktree contains uncommitted changes.',
+    })
+    await expect(api.cleanupSessionWorktree('session-422')).rejects.toMatchObject({
+      status: 422,
+      code: 'INVALID_WORKTREE',
+      message: 'Session has no managed worktree.',
+    })
+
+    // Controller-managed devperm_ resolution returns { ok: true, resolved: true } without commandId
+    await expect(api.action('session-devperm', 'permissions', { requestId: 'devperm_1', optionId: 'allow' })).resolves.toBeUndefined()
+    // Standard Node-forwarded permission returns { commandId }
+    await expect(api.action('session-devperm', 'permissions', { requestId: 'perm_2', optionId: 'allow' })).resolves.toBeUndefined()
+    // Rejects unconfirmed response lacking both ok: true and commandId
+    await expect(api.action('session-devperm', 'permissions', { requestId: 'perm_bad', optionId: 'allow' })).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    })
+  })
+
+  it('parses session autoApprove, project defaultAutoApprove, and calls setSessionAutoApprove endpoint', async () => {
+    const baseSession = {
+      id: 'session-auto',
+      machineId: 'machine-1',
+      harnessId: 'codex',
+      cwd: '/srv/app',
+      title: '自动审批测试',
+      status: 'waiting_permission',
+      capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: false },
+      createdAt: '2026-12-02T00:00:00Z',
+      updatedAt: '2026-12-02T00:00:00Z',
+    }
+    const fetcher = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/sessions/session-auto/auto-approve')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        return response({ session: { ...baseSession, autoApprove: body.autoApprove } })
+      }
+      if (url.pathname.endsWith('/projects')) {
+        return response({
+          projects: [
+            {
+              id: 'proj-auto',
+              name: '自动审批项目',
+              defaultAutoApprove: true,
+              ownerId: 'u-1',
+              createdAt: '2026-12-02T00:00:00Z',
+              updatedAt: '2026-12-02T00:00:00Z',
+              myRole: 'owner',
+            },
+          ],
+        })
+      }
+      return response({ ok: true })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+
+    const updated = await api.setSessionAutoApprove('session-auto', true)
+    expect(updated.autoApprove).toBe(true)
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://controller.example/api/v1/sessions/session-auto/auto-approve',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ autoApprove: true }) }),
+    )
+
+    const projectList = await api.projects()
+    expect(projectList[0]?.defaultAutoApprove).toBe(true)
+  })
+
+  it('calls workspaceFiles contract endpoint, builds sessionAttachmentUrl, and allows attachment-only startConversation', async () => {
+    expect(sessionAttachmentUrl('https://controller.example/', 'sess/1', 'res_a', true))
+      .toBe('https://controller.example/api/v1/sessions/sess%2F1/attachments/res_a?preview=1')
+    expect(sessionAttachmentUrl('https://controller.example', 'sess_1', 'res_a', false))
+      .toBe('https://controller.example/api/v1/sessions/sess_1/attachments/res_a')
+
+    const idleSession = { ...session, status: 'idle' as const }
+    const fetcher = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/machines/machine%2F1/workspace-files')) {
+        expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+          cwd: 'D:\\repo',
+          projectId: 'proj_1',
+          query: 'comp',
+          limit: 100,
+        })
+        return response({
+          cwd: 'D:\\repo',
+          files: [
+            { path: 'src', isDir: true },
+            { path: 'src/composer.tsx', isDir: false },
+          ],
+          truncated: true,
+        })
+      }
+      if (url.pathname.endsWith('/machines/machine-bad/workspace-files')) {
+        return response({ cwd: 'D:\\repo', files: [{ path: 'src/a.ts', isDir: 'yes' }] })
+      }
+      if (url.pathname.endsWith('/sessions')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        expect(body.title).toBe('附件：screenshot.png')
+        return response({ ...idleSession, title: body.title })
+      }
+      if (url.pathname.endsWith('/sessions/session-1/messages')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        expect(body.text).toBe('')
+        expect(body.attachments).toEqual([{ assetId: 'res_img', name: 'screenshot.png', mediaType: 'image/png', size: 100, previewable: true }])
+        return response({ commandId: 'cmd_att_start' })
+      }
+      return response({ ok: true })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+
+    const filesRes = await api.workspaceFiles('machine/1', { cwd: 'D:\\repo', projectId: 'proj_1', query: 'comp', limit: 100 })
+    expect(filesRes).toEqual({
+      cwd: 'D:\\repo',
+      files: [
+        { path: 'src', isDir: true },
+        { path: 'src/composer.tsx', isDir: false },
+      ],
+      truncated: true,
+    })
+
+    await expect(api.workspaceFiles('machine-bad', { cwd: 'D:\\repo' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+
+    const started = await api.startConversation(
+      { machineId: 'machine-1', harnessId: 'codex', cwd: 'D:\\repo' },
+      { text: '', attachments: [{ assetId: 'res_img', name: 'screenshot.png', mediaType: 'image/png', size: 100, previewable: true }] },
+    )
+    expect(started.title).toBe('附件：screenshot.png')
+  })
+})

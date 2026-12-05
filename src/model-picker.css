@@ -1,0 +1,20 @@
+.model-picker-popup { width: 350px; min-width: 240px; z-index: 1000; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 25px #00000014; overflow: hidden; color: var(--foreground) }
+.model-picker .choice-picker-trigger > svg { flex-shrink: 0 }
+.model-picker-search { padding: 9px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; color: var(--muted-foreground) }
+.model-picker-search input { min-width: 0; width: 100%; padding: 5px 0; background: transparent; border: 0; font: inherit; font-size: 12px; outline: none }
+.model-picker-results { overflow: auto; min-height: 0; padding: 4px; max-height: 370px; overscroll-behavior: contain }
+.model-picker-row { display: flex; align-items: stretch; min-width: 0; border-radius: 6px }
+.model-picker-row:hover, .model-picker-row:focus-within { background: var(--chrome-subtle) }
+.model-picker-choice { min-width: 0; flex: 1; min-height: 44px; padding: 7px 9px; border: 0; background: transparent; color: inherit; text-align: left; display: flex; align-items: center; gap: 10px; cursor: pointer }
+.model-picker-choice > span { flex: 1; min-width: 0; display: grid; gap: 3px }
+.model-picker-choice strong { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.model-picker-choice small { color: var(--muted-foreground); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.model-picker-choice > svg { flex-shrink: 0 }
+.model-picker-choice[data-return-candidate=true] { background: var(--chrome-subtle) }
+.model-pin-button { flex: 0 0 40px; width: 40px; min-height: 44px; padding: 8px; border: 0; background: transparent; color: var(--muted-foreground); cursor: pointer; display: grid; place-items: center }
+.model-pin-button[aria-pressed=true] { color: var(--foreground) }
+.model-pin-button:disabled { opacity: .4; cursor: wait }
+.model-picker-group-label { font-size: 10px; margin: 8px 9px 4px; color: var(--muted-foreground) }
+.model-picker-empty, .model-picker-warning { font-size: 11px; line-height: 1.7; padding: 9px 12px; margin: 0; color: var(--muted-foreground) }
+.model-picker-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); color: var(--destructive) }
+@media (pointer: coarse) { .model-pin-button { flex-basis: 44px; width: 44px } }

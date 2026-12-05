@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ApiError } from './api'
+import type { PlatformApi } from './api'
+import { sessionStatuses } from './types'
+import type { Machine, Session, SessionEvent, SessionStatus } from './types'
+
+export function errorMessage(error: unknown): string { return error instanceof Error ? error.message : '操作失败，请重试。' }
+
+export function mergeEvents(current: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
+  if (!incoming.length) return current
+  const events = new Map(current.map((event) => [event.sequence, event]))
+  for (const event of incoming) events.set(event.sequence, event)
+  return [...events.values()].sort((a, b) => a.sequence - b.sequence)
+}
+
+type Scope = { api: PlatformApi | null; epoch: number }
+type OverviewState = Scope & { machines: Machine[]; sessions: Session[]; error: string | null; loaded: boolean }
+type EventState = Scope & { events: Record<string, SessionEvent[]>; errors: Record<string, string | null>; ready: Record<string, boolean> }
+type ActionState = Scope & { busy: Record<string, boolean>; errors: Record<string, string | null> }
+type EventWorker = { controller: AbortController; timer?: number; wake?: (submitted?: boolean) => void; status?: SessionStatus; statusOverviewRequest?: number }
+type EventRuntime = Scope & { workers: Map<string, EventWorker>; cursors: Map<string, number> }
+type OverviewConnection = Scope & { controller: AbortController; issued: number; confirmed: number; sessions: Session[] }
+const noSubscription = () => () => {}
+
+export function retainMachineMetadata(current: readonly Machine[], incoming: Machine[]): Machine[] {
+  const known = new Map(current.map(machine => [machine.id, machine]))
+  return incoming.map(machine => {
+    const saved = known.get(machine.id)
+    const sameOwner = saved?.ownerId === machine.ownerId
+    const metadata = sameOwner && (saved?.metadataVersion ?? 0) > (machine.metadataVersion ?? 0)
+      ? { ...machine, description: saved!.description, metadataVersion: saved!.metadataVersion } : machine
+    // A late heartbeat response must not undo a setting already confirmed by
+    // this instance. A replacement instance always takes its own reported state.
+    return sameOwner && saved?.instanceId === machine.instanceId && (saved?.settingsVersion ?? 0) > (machine.settingsVersion ?? 0)
+      ? { ...metadata, capacity: saved!.capacity, settingsVersion: saved!.settingsVersion } : metadata
+  })
+}
+
+export function sessionEventPollDelay(count: number, foreground: boolean, live: boolean, quietMs: number, focused = true): number {
+  if (count >= 100) return 20
+  if (!foreground) return 3000
+  if (!live) return 1000
+  return quietMs >= 3000 ? 750 : focused ? 250 : 500
+}
+
+export function usePlatform(
+  api: PlatformApi | null,
+  selectedId: string | null,
+  visibleSessionIds: readonly string[] = [],
+  paused = false,
+  foregroundSessionIds?: readonly string[],
+  options?: {
+    readySharedSessionIds?: readonly string[]
+    onShareExpired?: (sessionId: string) => void
+  },
+) {
+  const epoch = useSyncExternalStore(api?.subscribeIdentity ?? noSubscription, () => api?.identityVersion ?? 0, () => 0)
+  const [overview, setOverview] = useState<OverviewState>({ api: null, epoch: 0, machines: [], sessions: [], error: null, loaded: false })
+  const [eventState, setEventState] = useState<EventState>({ api: null, epoch: 0, events: {}, errors: {}, ready: {} })
+  const [actionState, setActionState] = useState<ActionState>({ api: null, epoch: 0, busy: {}, errors: {} })
+  const connection = useRef<OverviewConnection | null>(null)
+  const eventRuntime = useRef<EventRuntime>({ api: null, epoch: 0, workers: new Map(), cursors: new Map() })
+  const actionRuntime = useRef<Scope & { locks: Set<string> }>({ api: null, epoch: 0, locks: new Set() })
+  const onShareExpiredRef = useRef(options?.onShareExpired)
+  onShareExpiredRef.current = options?.onShareExpired
+  const readySharedSet = new Set(options?.readySharedSessionIds ?? [])
+  const rawSubscribed = [...new Set(selectedId ? [...visibleSessionIds, selectedId] : visibleSessionIds)].sort()
+  const needsShareGate = Boolean(api && !api.hasLegacyCredential && api.currentUser?.id)
+  const overviewReady = overview.api === api && overview.epoch === epoch && overview.loaded
+  const collaboratorSessionIds = new Set(
+    needsShareGate && overviewReady
+      ? overview.sessions
+          .filter((session) => Boolean(session.ownerId && session.ownerId !== api!.currentUser!.id))
+          .map((session) => session.id)
+      : [],
+  )
+  const subscribedIds = JSON.stringify(
+    needsShareGate
+      ? rawSubscribed.filter((id) => {
+          if (!overviewReady) return readySharedSet.has(id)
+          return !collaboratorSessionIds.has(id) || readySharedSet.has(id)
+        })
+      : rawSubscribed,
+  )
+  const foregroundIds = JSON.stringify([...new Set(foregroundSessionIds ?? JSON.parse(subscribedIds) as string[])].sort())
+  const liveIds = JSON.stringify(overview.api === api && overview.epoch === epoch ? overview.sessions.filter(session => ['running', 'opening'].includes(session.status)).map(session => session.id).sort() : [])
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden')
+  const polling = useRef({ foreground: new Set<string>(), visible: pageVisible, selectedId, ready: eventState.ready })
+  polling.current = { foreground: new Set<string>(JSON.parse(foregroundIds)), visible: pageVisible, selectedId, ready: eventState.api === api && eventState.epoch === epoch ? eventState.ready : {} }
+
+  useEffect(() => {
+    const change = () => setPageVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', change)
+    return () => document.removeEventListener('visibilitychange', change)
+  }, [])
+
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const activeConnection = connection.current
+    if (!api || paused || activeConnection?.api !== api || activeConnection.epoch !== epoch) return
+    const requestSignal = signal ?? activeConnection.controller.signal
+    const request = ++activeConnection.issued
+    const [machines, sessions] = await Promise.all([api.machines(requestSignal), api.sessions(requestSignal)])
+    if (requestSignal.aborted || connection.current !== activeConnection) return
+    if (request < activeConnection.confirmed) return machines
+    activeConnection.confirmed = request
+    activeConnection.sessions = sessions
+    setOverview(current => ({ api, epoch, machines: retainMachineMetadata(current.api === api && current.epoch === epoch ? current.machines : [], machines), sessions: sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), error: null, loaded: true }))
+    return machines
+  }, [api, epoch, paused])
+
+  const updateMachineMetadata = useCallback((machine: Machine) => {
+    if (!api?.accountVerified || api.identityVersion !== epoch) return
+    setOverview(current => current.api === api && current.epoch === epoch ? {
+      ...current,
+      machines: current.machines.map(item => item.id === machine.id && item.ownerId === machine.ownerId && (machine.metadataVersion ?? 0) >= (item.metadataVersion ?? 0)
+        ? { ...item, description: machine.description, metadataVersion: machine.metadataVersion }
+        : item),
+    } : current)
+  }, [api, epoch])
+
+  const updateSession = useCallback((session: Session) => {
+    if (!api?.accountVerified || api.identityVersion !== epoch) return
+    setOverview(current => current.api === api && current.epoch === epoch ? {
+      ...current,
+      sessions: current.sessions.some(item => item.id === session.id)
+        ? current.sessions.map(item => item.id === session.id ? session : item)
+        : [session, ...current.sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    } : current)
+  }, [api, epoch])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const activeConnection: OverviewConnection = { api, epoch, controller, issued: 0, confirmed: 0, sessions: [] }
+    connection.current = activeConnection
+    if (paused) return () => controller.abort()
+    actionRuntime.current = { api, epoch, locks: new Set() }
+    setOverview(current => current.api === api && current.epoch === epoch ? current : { api, epoch, machines: [], sessions: [], error: null, loaded: false })
+    setEventState(current => current.api === api && current.epoch === epoch ? current : { api, epoch, events: {}, errors: {}, ready: {} })
+    setActionState(current => current.api === api && current.epoch === epoch ? current : { api, epoch, busy: {}, errors: {} })
+    if (!api) return () => controller.abort()
+    let timer: number | undefined
+    const poll = async () => {
+      try { await refresh(controller.signal) } catch (error) {
+        if (!controller.signal.aborted) setOverview((current) => current.api === api && current.epoch === epoch ? { ...current, error: errorMessage(error) } : current)
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 3000)
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [api, epoch, refresh, paused])
+
+  useEffect(() => {
+    let runtime = eventRuntime.current
+    if (runtime.api !== api || runtime.epoch !== epoch) {
+      for (const worker of runtime.workers.values()) { worker.controller.abort(); clearTimeout(worker.timer) }
+      runtime = { api, epoch, workers: new Map(), cursors: new Map() }
+      eventRuntime.current = runtime
+    }
+    if (paused) {
+      for (const worker of runtime.workers.values()) { worker.controller.abort(); clearTimeout(worker.timer) }
+      runtime.workers.clear()
+      return
+    }
+    const ids = new Set<string>(JSON.parse(subscribedIds))
+    for (const [id, worker] of runtime.workers) {
+      if (!ids.has(id)) { worker.controller.abort(); clearTimeout(worker.timer); runtime.workers.delete(id) }
+    }
+    if (!api) return
+    for (const id of ids) {
+      if (runtime.workers.has(id)) continue
+      const worker: EventWorker = { controller: new AbortController() }
+      runtime.workers.set(id, worker)
+      const active = () => !worker.controller.signal.aborted && eventRuntime.current === runtime && runtime.workers.get(id) === worker
+      let inFlight = false, expedite = false, stopped = false, failures = 0, lastActivity = Date.now()
+      let caughtUp = Boolean(polling.current.ready[id]), refreshAfterCatchup = false
+      const poll = async () => {
+        if (!active() || inFlight || stopped) return
+        inFlight = true
+        worker.timer = undefined
+        let delay = 3000
+        try {
+          const hadCursor = runtime.cursors.has(id)
+          const page = await api.events(id, runtime.cursors.get(id) ?? 0, worker.controller.signal)
+          if (!active()) return
+          runtime.cursors.set(id, page.nextSequence)
+          failures = 0
+          if (page.events.some(event => event.type !== 'status' || event.data?.status !== worker.status)) lastActivity = Date.now()
+          if (caughtUp) for (const event of page.events) {
+            if (event.type === 'status' && sessionStatuses.includes(event.data?.status as SessionStatus)) {
+              worker.status = event.data!.status as SessionStatus
+              worker.statusOverviewRequest = connection.current?.issued ?? 0
+            }
+          }
+          caughtUp ||= page.events.length < 100
+          setEventState((current) => {
+            if (current.api !== api || current.epoch !== epoch) return current
+            const ready = current.ready[id] || page.events.length < 100
+            if (!page.events.length && current.ready[id] === ready && current.errors[id] === null) return current
+            return { api, epoch, events: { ...current.events, [id]: mergeEvents(current.events[id] ?? [], page.events) }, errors: { ...current.errors, [id]: null }, ready: { ...current.ready, [id]: ready } }
+          })
+          // Publish the final event batch first, then re-read its authoritative
+          // session state rather than waiting for the independent 3s overview.
+          refreshAfterCatchup ||= hadCursor && page.events.some(event => event.type === 'status' && ['idle', 'error', 'interrupted', 'closed', 'disconnected'].includes(String(event.data?.status)))
+          if (caughtUp && refreshAfterCatchup) {
+            refreshAfterCatchup = false
+            void refresh(worker.controller.signal).catch(error => {
+              if (active()) setOverview(current => current.api === api && current.epoch === epoch ? { ...current, error: errorMessage(error) } : current)
+            })
+          }
+          const confirmed = connection.current
+          // Only a GET started after observing this event can supersede it.
+          // Local request order avoids comparing clocks on different machines.
+          const freshOverview = confirmed && (worker.status === undefined || confirmed.confirmed > (worker.statusOverviewRequest ?? 0))
+          const status = freshOverview ? confirmed.sessions.find(session => session.id === id)?.status : worker.status
+          delay = sessionEventPollDelay(page.events.length, polling.current.visible && polling.current.foreground.has(id), status === 'running' || status === 'opening', Date.now() - lastActivity, polling.current.selectedId === id)
+        } catch (error) {
+          if (!active()) return
+          expedite = false
+          const shareExpired = error instanceof ApiError && (error.status === 410 || error.code === 'SHARE_EXPIRED')
+          const accessLost = shareExpired || (error instanceof ApiError && [403, 404].includes(error.status))
+          if (accessLost) { runtime.cursors.delete(id); worker.status = undefined; caughtUp = false }
+          setEventState((current) => {
+            if (current.api !== api || current.epoch !== epoch) return current
+            if (!accessLost) return { ...current, errors: { ...current.errors, [id]: errorMessage(error) } }
+            const events = { ...current.events }
+            const ready = { ...current.ready }
+            delete events[id]
+            delete ready[id]
+            return { ...current, events, ready, errors: { ...current.errors, [id]: errorMessage(error) } }
+          })
+          if (shareExpired) {
+            stopped = true
+            onShareExpiredRef.current?.(id)
+            return
+          }
+          failures++
+          delay = accessLost ? 3000 : Math.min(3000 * 2 ** (failures - 1), 15000)
+        } finally {
+          inFlight = false
+          if (active() && !stopped) worker.timer = window.setTimeout(poll, expedite ? 0 : delay)
+          expedite = false
+        }
+      }
+      worker.wake = (submitted = false) => {
+        if (!active()) return
+        if (submitted) { worker.status = undefined; worker.statusOverviewRequest = undefined }
+        lastActivity = Date.now()
+        if (inFlight) { expedite = true; return }
+        clearTimeout(worker.timer)
+        void poll()
+      }
+      void poll()
+    }
+  }, [api, epoch, subscribedIds, paused, refresh])
+
+  useEffect(() => {
+    if (!pageVisible || paused) return
+    const live = new Set<string>(JSON.parse(liveIds))
+    for (const id of JSON.parse(foregroundIds) as string[]) {
+      if (!live.has(id)) continue
+      const worker = eventRuntime.current.workers.get(id)
+      worker?.wake?.()
+    }
+  }, [foregroundIds, liveIds, pageVisible, paused])
+
+  useEffect(() => () => {
+    for (const worker of eventRuntime.current.workers.values()) { worker.controller.abort(); clearTimeout(worker.timer) }
+    eventRuntime.current.workers.clear()
+  }, [])
+
+  const runSession = useCallback(async (id: string, operation: () => Promise<unknown>): Promise<boolean> => {
+    if (!api) return false
+    const runtime = actionRuntime.current
+    if (runtime.api !== api || runtime.epoch !== epoch || runtime.locks.has(id)) return false
+    runtime.locks.add(id)
+    setActionState((current) => current.api === api && current.epoch === epoch ? { api, epoch, busy: { ...current.busy, [id]: true }, errors: { ...current.errors, [id]: null } } : current)
+    const report = (message: string) => setActionState((current) => current.api === api && current.epoch === epoch && actionRuntime.current === runtime ? { ...current, errors: { ...current.errors, [id]: message } } : current)
+    try {
+      await operation()
+      if (actionRuntime.current !== runtime) return false
+      eventRuntime.current.workers.get(id)?.wake?.(true)
+      try { await refresh() } catch (error) { report(`操作已提交，状态刷新失败：${errorMessage(error)}`) }
+      return actionRuntime.current === runtime
+    } catch (error) { report(errorMessage(error)); return false } finally {
+      runtime.locks.delete(id)
+      setActionState((current) => current.api === api && current.epoch === epoch && actionRuntime.current === runtime ? { ...current, busy: { ...current.busy, [id]: false } } : current)
+    }
+  }, [api, epoch, refresh])
+
+  const eventsBySession = eventState.api === api && eventState.epoch === epoch ? eventState.events : {}
+  const eventErrors = eventState.api === api && eventState.epoch === epoch ? eventState.errors : {}
+  return {
+    updateMachineMetadata,
+    updateSession,
+    machines: overview.api === api && overview.epoch === epoch ? overview.machines : [],
+    sessions: overview.api === api && overview.epoch === epoch ? overview.sessions : [],
+    sessionsLoaded: overview.api === api && overview.epoch === epoch && overview.loaded,
+    error: overview.api === api && overview.epoch === epoch ? overview.error : null,
+    events: selectedId ? eventsBySession[selectedId] ?? [] : [],
+    eventError: selectedId ? eventErrors[selectedId] ?? null : null,
+    eventsBySession,
+    eventHistoryReady: eventState.api === api && eventState.epoch === epoch ? eventState.ready : {},
+    eventErrors,
+    busyBySession: actionState.api === api && actionState.epoch === epoch ? actionState.busy : {},
+    sessionErrors: actionState.api === api && actionState.epoch === epoch ? actionState.errors : {},
+    identityVersion: epoch,
+    runSession,
+    refresh,
+  }
+}

@@ -1,0 +1,239 @@
+.nav-tree {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nav-tree-node {
+  display: grid;
+  min-width: 0;
+}
+
+.nav-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 4px 0 3px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--foreground);
+  transition: background 110ms;
+}
+
+.nav-tree-row:hover:not(.is-selected):not(.is-disabled) {
+  background: var(--chrome-subtle);
+}
+
+.nav-tree-row.is-selected {
+  background: var(--accent-soft);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.nav-tree-row.is-selected .nav-tree-icon,
+.nav-tree-row.is-selected .nav-tree-icon svg {
+  color: var(--foreground);
+}
+
+.nav-tree-row.is-root .nav-tree-label {
+  font-weight: 600;
+}
+
+.nav-tree-row.is-muted .nav-tree-main {
+  color: var(--muted-foreground);
+}
+
+.nav-tree-row.is-muted:hover .nav-tree-main,
+.nav-tree-row.is-muted.is-selected .nav-tree-main {
+  color: var(--foreground);
+}
+
+.nav-tree-row.is-disabled {
+  opacity: 0.55;
+}
+
+.nav-tree-twistie {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-foreground);
+  transition: background 110ms, color 110ms;
+}
+
+button.nav-tree-twistie:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+}
+
+button.nav-tree-twistie:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+button.nav-tree-twistie:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.nav-tree-twistie.is-decorative,
+.nav-tree-twistie.is-leaf {
+  pointer-events: none;
+}
+
+.nav-tree-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-tree-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nav-tree-main:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+/* Pure toggle row keeps decorative chevron at x = 12px and icon at x = 25px, matching split-hotspot rows */
+.nav-tree-main.is-toggle-row {
+  padding-left: 0;
+}
+
+.nav-tree-main.is-toggle-row > .nav-tree-twistie {
+  margin-right: -2px;
+}
+
+.nav-tree-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+
+.nav-tree-icon > svg {
+  flex-shrink: 0;
+}
+
+.nav-tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-tree-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 4px;
+}
+
+.nav-tree-count {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-tree-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.nav-tree-actions .icon-button,
+.nav-tree-actions .action-menu-trigger {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 5px;
+}
+
+.nav-tree-inline-action {
+  justify-self: start;
+  margin: 2px 0 2px 24px;
+}
+
+.nav-tree-group {
+  margin: 1px 0 2px 11.5px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nav-tree-group:empty {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-tree-actions {
+    opacity: 0;
+    transition: opacity 110ms;
+  }
+
+  .nav-tree-row:hover > .nav-tree-actions,
+  .nav-tree-row:focus-within > .nav-tree-actions,
+  .nav-tree-actions:has([aria-expanded='true']) {
+    opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .nav-tree-row,
+  .nav-tree-main {
+    min-height: 40px;
+  }
+
+  button.nav-tree-twistie {
+    position: relative;
+  }
+
+  button.nav-tree-twistie::before {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+
+  .nav-tree-actions .icon-button,
+  .nav-tree-actions .action-menu-trigger {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
