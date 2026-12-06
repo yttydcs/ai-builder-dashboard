@@ -2,8 +2,9 @@
 
 # AI Builder Dashboard
 
-**One control plane. Every coding agent. Every machine.**<br/>
-不同机器上的 Agent 会话，在同一块画布里并排协作。
+**English** · [简体中文](README.zh-CN.md)
+
+**One control plane. Every coding agent. Every machine.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/yttydcs/ai-builder-dashboard/ci.yml?branch=main&label=CI&logo=githubactions)](https://github.com/yttydcs/ai-builder-dashboard/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yttydcs/ai-builder-dashboard?sort=date&logo=github)](https://github.com/yttydcs/ai-builder-dashboard/releases/latest) [![TypeScript 6](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](package.json) [![GHCR](https://img.shields.io/badge/GHCR-dashboard-2496ED?logo=docker&logoColor=white)](https://github.com/yttydcs/ai-builder-dashboard/releases/tag/v0.0.0) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
