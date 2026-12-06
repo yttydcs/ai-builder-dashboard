@@ -5,8 +5,16 @@ RUN npm ci
 COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
 COPY src ./src
 ARG VITE_CONTROLLER_URL=""
+ARG VITE_APP_VERSION="dev"
+ARG VITE_APP_CHANNEL="dev"
+ARG VITE_APP_COMMIT=""
+ARG BUILD_TIME=""
 ENV VITE_CONTROLLER_URL=${VITE_CONTROLLER_URL}
-RUN npm run build
+ENV VITE_APP_VERSION=${VITE_APP_VERSION}
+ENV VITE_APP_CHANNEL=${VITE_APP_CHANNEL}
+ENV VITE_APP_COMMIT=${VITE_APP_COMMIT}
+RUN npm run build && printf '{"version":"%s","channel":"%s","commit":"%s","buildTime":"%s"}\n' \
+    "${VITE_APP_VERSION}" "${VITE_APP_CHANNEL}" "${VITE_APP_COMMIT}" "${BUILD_TIME}" > /app/dist/version.json
 
 FROM nginx:alpine AS runtime
 COPY nginx.conf /etc/nginx/nginx.conf

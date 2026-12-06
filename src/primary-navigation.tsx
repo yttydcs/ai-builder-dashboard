@@ -59,9 +59,15 @@ export function PrimaryNavigation({
     return undefined
   }
 
+  const appVersion = import.meta.env.VITE_APP_VERSION?.trim() || ''
+  const appChannel = import.meta.env.VITE_APP_CHANNEL?.trim() || ''
+  const brandTooltip = appVersion
+    ? `AI Builder · ${appVersion}${appChannel ? ` (${appChannel})` : ''}`
+    : 'AI Builder · Agent Workspace'
+
   return (
-    <nav className="primary-navigation" aria-label="主导航">
-      <Tooltip side="below" align="start" content="AI Builder · Agent Workspace">
+    <nav className="primary-navigation" aria-label="主导航" data-app-version={appVersion || 'dev'} data-app-channel={appChannel || 'dev'}>
+      <Tooltip side="below" align="start" content={brandTooltip}>
         <span className="primary-mark"><BrandMark size={30} /></span>
       </Tooltip>
       {primarySections.map(({ id, label, icon: Icon }, index) => (
