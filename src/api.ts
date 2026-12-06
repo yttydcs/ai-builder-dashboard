@@ -102,27 +102,56 @@ import type {
 import { parseSyncOperation } from './resource-sync-contract'
 import {
   MessageContractError,
+  parseChannelSendRecord,
+  parseEmailActionConfirmResult,
+  parseEmailActionPreview,
   parseEventDelivery,
   parseEventSource,
   parseEventSubscription,
+  parseEventTrace,
+  parseIdentityBinding,
+  parseIdentityBindingChallenge,
+  parseMessageBatchRun,
   parseMessageChannel,
+  parseMessageInteraction,
+  parseMessageRoute,
+  parseMessageTopology,
+  parseMessageWorkItem,
   parsePlatformEvent,
+  parseRespondInteractionResult,
   parseStandardTableResult,
 } from './message-contract'
 import type {
   ChannelCreateInput,
+  ChannelSendRecord,
   ChannelTestInput,
   ChannelUpdateInput,
   CreateEventSourceInput,
   CreateEventSubscriptionInput,
+  CreateIdentityBindingChallengeInput,
+  CreateIdentityBindingInput,
+  CreateMessageRunInput,
+  EmailActionConfirmResult,
+  EmailActionPreview,
   EmitEventInput,
   EventDelivery,
   EventSource,
   EventSourcePermissions,
   EventSubscription,
+  EventTraceResponse,
+  IdentityBinding,
+  IdentityBindingChallenge,
+  InteractionListResponse,
+  MessageBatchRun,
   MessageChannel,
+  MessageRoute,
+  MessageRouteInput,
   MessageScope,
+  MessageTopologyResponse,
+  MessageWorkItem,
   PlatformEvent,
+  RespondInteractionInput,
+  RespondInteractionResult,
   UpdateEventSourceInput,
   UpdateEventSubscriptionInput,
 } from './message-contract'
@@ -799,7 +828,7 @@ function requestId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; public?: boolean; bearer?: string; sensitive?: boolean; credentials?: RequestCredentials; guardIdentity?: boolean; fingerprint?: string; accountTransition?: boolean; headers?: Record<string, string>; timeoutMs?: number; compressBody?: boolean; idempotencyKey?: string }
+type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; public?: boolean; bearer?: string; sensitive?: boolean; credentials?: RequestCredentials; guardIdentity?: boolean; fingerprint?: string; accountTransition?: boolean; headers?: Record<string, string>; timeoutMs?: number; compressBody?: boolean; idempotencyKey?: string; allowStatuses?: readonly number[] }
 
 async function maybeGzipJsonBody(serialized: string): Promise<{ body: BodyInit; compressed: boolean }> {
   if (serialized.length < 32 * 1024 || typeof CompressionStream !== 'function' || typeof Response !== 'function') {
@@ -1250,14 +1279,32 @@ export class PlatformApi {
       if (accountRequest) this.assertRequestScope(expectedIdentity, expectedFence)
       if (!response.ok) {
         if (fingerprint !== undefined && response.status >= 400 && response.status < 500 && response.status !== 408) this.pending.delete(fingerprint)
-        const error = object(object(data, '错误').error, '错误详情')
-        const errorCode = string(error.code, '错误代码')
+        const obj = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null
+        const nestedErr = obj && obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)
+          ? (obj.error as Record<string, unknown>)
+          : null
+        const topLevelCode = typeof obj?.code === 'string' && obj.code.trim() ? obj.code.trim() : undefined
+        const maybeCode = typeof nestedErr?.code === 'string' ? nestedErr.code : topLevelCode
         if (response.status === 401 && accountRequest) { this.suspendAccount('登录状态已失效。'); this.stagedAuth = undefined; this.setBoundary('signed-out', '当前浏览器已退出登录。本页编辑仍保留。'); throw this.boundaryError() }
-        if (response.status === 409 && errorCode === 'AUTH_ACTOR_MISMATCH' && accountRequest && expectedUser) {
+        if (response.status === 409 && maybeCode === 'AUTH_ACTOR_MISMATCH' && accountRequest && expectedUser) {
           void this.recheckAccount()
           throw this.boundaryError()
         }
-        throw new ApiError(string(error.message, '错误说明'), response.status, errorCode)
+        const hasGenericErrorEnvelope = Boolean(nestedErr) || Boolean(topLevelCode)
+        const hasBusinessOutcome = Boolean(obj && typeof obj.outcome === 'string' && obj.outcome.trim())
+        const statusAllowed = Boolean(options.allowStatuses?.includes(response.status)) && !hasGenericErrorEnvelope && hasBusinessOutcome
+        if (!statusAllowed) {
+          if (nestedErr) {
+            const errorCode = string(nestedErr.code, '错误代码')
+            throw new ApiError(string(nestedErr.message, '错误说明'), response.status, errorCode)
+          }
+          if (obj && topLevelCode && typeof obj.message === 'string') {
+            throw new ApiError(obj.message, response.status, topLevelCode)
+          }
+          const error = object(object(data, '错误').error, '错误详情')
+          const errorCode = string(error.code, '错误代码')
+          throw new ApiError(string(error.message, '错误说明'), response.status, errorCode)
+        }
       }
       if (accountRequest && expectedUser) {
         if (responseActor) {
@@ -2700,6 +2747,210 @@ export class PlatformApi {
         messageId: optionalString(data.messageId, '消息 ID'),
       }
     })
+  }
+  async listChannelSends(id: string, params: { limit?: number } = {}, signal?: AbortSignal): Promise<{ sends: ChannelSendRecord[] }> {
+    const query = new URLSearchParams()
+    query.set('limit', String(params.limit ?? 50))
+    return this.request(`/channels/${encodeURIComponent(id)}/sends?${query.toString()}`, undefined, signal, (value) => this.messageContract(() => {
+      const data = object(value, '渠道发送历史')
+      const raw = data.sends ?? []
+      return { sends: raw === null ? [] : array(raw, '渠道发送历史').map(parseChannelSendRecord) }
+    }))
+  }
+  async listMessageRoutes(params: { scope?: MessageScope; projectId?: string } = {}, signal?: AbortSignal): Promise<{ routes: MessageRoute[] }> {
+    const query = new URLSearchParams()
+    if (params.scope) query.set('scope', params.scope)
+    if (params.projectId) query.set('projectId', params.projectId)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request(`/messages/routes${suffix}`, undefined, signal, (value) => this.messageContract(() => {
+      const data = object(value, '消息路由列表')
+      const raw = data.routes ?? []
+      return { routes: raw === null ? [] : array(raw, '消息路由列表').map(parseMessageRoute) }
+    }))
+  }
+  async createMessageRoute(input: MessageRouteInput, signal?: AbortSignal): Promise<{ route: MessageRoute }> {
+    return this.request('/messages/routes', input, signal, (value) => this.messageContract(() => {
+      const data = object(value, '新建消息路由结果')
+      return { route: parseMessageRoute(data.route ?? data) }
+    }))
+  }
+  async getMessageRoute(id: string, signal?: AbortSignal): Promise<{ route: MessageRoute; permissions: { canEdit: boolean } }> {
+    return this.request(`/messages/routes/${encodeURIComponent(id)}`, undefined, signal, (value) => this.messageContract(() => {
+      const data = object(value, '消息路由详情')
+      const permsObj = data.permissions && typeof data.permissions === 'object' && !Array.isArray(data.permissions)
+        ? (data.permissions as Record<string, unknown>)
+        : undefined
+      return {
+        route: parseMessageRoute(data.route ?? data),
+        permissions: permsObj ? { canEdit: Boolean(permsObj.canEdit) } : { canEdit: true },
+      }
+    }))
+  }
+  async updateMessageRoute(id: string, input: MessageRouteInput, signal?: AbortSignal): Promise<{ route: MessageRoute }> {
+    return this.request(`/messages/routes/${encodeURIComponent(id)}`, input, signal, (value) => this.messageContract(() => {
+      const data = object(value, '更新消息路由结果')
+      return { route: parseMessageRoute(data.route ?? data) }
+    }))
+  }
+  async deleteMessageRoute(id: string, signal?: AbortSignal): Promise<{ ok: boolean }> {
+    return this.request(`/messages/routes/${encodeURIComponent(id)}/delete`, {}, signal, (value) => {
+      const data = object(value, '删除消息路由结果')
+      return { ok: data.ok === undefined ? true : boolean(data.ok, '删除状态') }
+    })
+  }
+  async getMessageTopology(params: { scope?: MessageScope; projectId?: string } = {}, signal?: AbortSignal): Promise<MessageTopologyResponse> {
+    const query = new URLSearchParams()
+    if (params.scope) query.set('scope', params.scope)
+    if (params.projectId) query.set('projectId', params.projectId)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request(`/messages/topology${suffix}`, undefined, signal, (value) => this.messageContract(() => parseMessageTopology(value)))
+  }
+  async getMessageEventTrace(eventId: string, signal?: AbortSignal): Promise<EventTraceResponse> {
+    return this.request(`/messages/events/${encodeURIComponent(eventId)}/trace`, undefined, signal, (value) => this.messageContract(() => parseEventTrace(value)))
+  }
+  async listMessageInteractions(
+    params: { status?: 'open' | 'resolved' | 'all'; projectId?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<InteractionListResponse> {
+    const query = new URLSearchParams()
+    if (params.status) query.set('status', params.status)
+    if (params.projectId) query.set('projectId', params.projectId)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request(`/messages/interactions${suffix}`, undefined, signal, (value) => this.messageContract(() => {
+      const data = object(value, '待处理交互列表')
+      const raw = data.interactions ?? []
+      const interactions = raw === null ? [] : array(raw, '待处理交互列表').map(parseMessageInteraction)
+      const openCount = typeof data.openCount === 'number' && Number.isFinite(data.openCount)
+        ? data.openCount
+        : interactions.filter((item) => item.status === 'open').length
+      return { openCount, interactions }
+    }))
+  }
+  async respondMessageInteraction(
+    id: string,
+    input: RespondInteractionInput,
+    signal?: AbortSignal,
+  ): Promise<RespondInteractionResult> {
+    return this.request(
+      `/messages/interactions/${encodeURIComponent(id)}/respond`,
+      {
+        ...(input.optionId ? { optionId: input.optionId } : {}),
+        ...(input.answerText !== undefined ? { answerText: input.answerText } : {}),
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+        via: input.via ?? 'web',
+      },
+      signal,
+      (value) => this.messageContract(() => parseRespondInteractionResult(value)),
+      {
+        allowStatuses: [409],
+        ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+      },
+    )
+  }
+  async createIdentityBindingChallenge(
+    input: CreateIdentityBindingChallengeInput,
+    signal?: AbortSignal,
+  ): Promise<{ challenge: IdentityBindingChallenge }> {
+    return this.request('/messages/identity-bindings/challenge', input, signal, (value) => this.messageContract(() => {
+      const data = object(value, '身份绑定验证码挑战')
+      return { challenge: parseIdentityBindingChallenge(data.challenge ?? data) }
+    }))
+  }
+  async listIdentityBindings(signal?: AbortSignal): Promise<{ bindings: IdentityBinding[] }> {
+    return this.request('/messages/identity-bindings', undefined, signal, (value) => this.messageContract(() => {
+      const data = object(value, '外部身份绑定列表')
+      const raw = data.bindings ?? []
+      return { bindings: raw === null ? [] : array(raw, '外部身份绑定列表').map(parseIdentityBinding) }
+    }))
+  }
+  async createIdentityBinding(input: CreateIdentityBindingInput, signal?: AbortSignal): Promise<{ binding: IdentityBinding }> {
+    return this.request('/messages/identity-bindings', input, signal, (value) => this.messageContract(() => {
+      const data = object(value, '新建外部身份绑定结果')
+      return { binding: parseIdentityBinding(data.binding ?? data) }
+    }))
+  }
+  async deleteIdentityBinding(id: string, signal?: AbortSignal): Promise<{ ok: boolean }> {
+    return this.request(`/messages/identity-bindings/${encodeURIComponent(id)}/delete`, {}, signal, (value) => {
+      const data = object(value, '删除外部身份绑定结果')
+      return { ok: data.ok === undefined ? true : boolean(data.ok, '删除状态') }
+    })
+  }
+  async listMessageRuns(
+    params: { scope?: MessageScope; projectId?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<{ runs: MessageBatchRun[] }> {
+    const query = new URLSearchParams()
+    if (params.scope) query.set('scope', params.scope)
+    if (params.projectId) query.set('projectId', params.projectId)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request(`/messages/runs${suffix}`, undefined, signal, (value) => this.messageContract(() => {
+      const data = object(value, '批量运行列表')
+      const raw = data.runs ?? []
+      return { runs: raw === null ? [] : array(raw, '批量运行列表').map(parseMessageBatchRun) }
+    }))
+  }
+  async createMessageRun(input: CreateMessageRunInput, signal?: AbortSignal): Promise<{ run: MessageBatchRun }> {
+    return this.request('/messages/runs', input, signal, (value) => this.messageContract(() => {
+      const data = object(value, '新建批量运行结果')
+      return { run: parseMessageBatchRun(data.run ?? data) }
+    }))
+  }
+  async getMessageRun(id: string, signal?: AbortSignal): Promise<{ run: MessageBatchRun; items: MessageWorkItem[] }> {
+    return this.request(`/messages/runs/${encodeURIComponent(id)}`, undefined, signal, (value) => this.messageContract(() => {
+      const data = object(value, '批量运行详情')
+      const rawItems = data.items ?? []
+      return {
+        run: parseMessageBatchRun(data.run ?? data),
+        items: rawItems === null ? [] : array(rawItems, '批量执行项').map(parseMessageWorkItem),
+      }
+    }))
+  }
+  async pauseMessageRun(id: string, signal?: AbortSignal): Promise<{ run: MessageBatchRun }> {
+    return this.request(`/messages/runs/${encodeURIComponent(id)}/pause`, {}, signal, (value) => this.messageContract(() => {
+      const data = object(value, '暂停批量运行结果')
+      return { run: parseMessageBatchRun(data.run ?? data) }
+    }))
+  }
+  async resumeMessageRun(id: string, signal?: AbortSignal): Promise<{ run: MessageBatchRun }> {
+    return this.request(`/messages/runs/${encodeURIComponent(id)}/resume`, {}, signal, (value) => this.messageContract(() => {
+      const data = object(value, '恢复批量运行结果')
+      return { run: parseMessageBatchRun(data.run ?? data) }
+    }))
+  }
+  async cancelMessageRun(id: string, signal?: AbortSignal): Promise<{ run: MessageBatchRun }> {
+    return this.request(`/messages/runs/${encodeURIComponent(id)}/cancel`, {}, signal, (value) => this.messageContract(() => {
+      const data = object(value, '取消批量运行结果')
+      return { run: parseMessageBatchRun(data.run ?? data) }
+    }))
+  }
+  async retryFailedMessageRun(id: string, signal?: AbortSignal): Promise<{ run: MessageBatchRun; retried: number }> {
+    return this.request(`/messages/runs/${encodeURIComponent(id)}/retry-failed`, {}, signal, (value) => this.messageContract(() => {
+      const data = object(value, '重试失败项结果')
+      return {
+        run: parseMessageBatchRun(data.run ?? data),
+        retried: typeof data.retried === 'number' && Number.isFinite(data.retried) ? data.retried : 0,
+      }
+    }))
+  }
+  async previewEmailAction(token: string, signal?: AbortSignal): Promise<EmailActionPreview> {
+    return this.request(
+      `/messages/email-actions/${encodeURIComponent(token)}`,
+      undefined,
+      signal,
+      (value) => this.messageContract(() => parseEmailActionPreview(value)),
+      { public: true, credentials: 'include', guardIdentity: false },
+    )
+  }
+  async confirmEmailAction(token: string, signal?: AbortSignal): Promise<EmailActionConfirmResult> {
+    return this.request(
+      `/messages/email-actions/${encodeURIComponent(token)}`,
+      {},
+      signal,
+      (value) => this.messageContract(() => parseEmailActionConfirmResult(value)),
+      { public: true, credentials: 'include', guardIdentity: false, allowStatuses: [409] },
+    )
   }
   private async ok(path: string): Promise<void> { return this.request(path, {}, undefined, (value) => { if (object(value, '操作结果').ok !== true) throw new ApiError('服务未确认操作。', 0, 'INVALID_RESPONSE') }) }
   async previewInvitation(inviteToken: string, signal?: AbortSignal): Promise<InvitationPreview> {

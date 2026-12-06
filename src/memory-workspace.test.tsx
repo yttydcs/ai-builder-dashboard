@@ -65,6 +65,13 @@ function stubWorkspace(value: PlatformApi) {
   const search = vi.spyOn(value, 'memorySearch').mockResolvedValue({ hits: [], totalMatched: 0, truncated: false })
   const history = vi.spyOn(value, 'memoryHistory').mockResolvedValue({ revisions: [] })
   const assets = vi.spyOn(value, 'assets').mockResolvedValue({ assets: [], limits: assetLimits })
+  vi.spyOn(value, 'listMessageRoutes').mockResolvedValue({ routes: [] })
+  vi.spyOn(value, 'getMessageTopology').mockResolvedValue({ routes: [], legacyEdges: [] })
+  vi.spyOn(value, 'eventSources').mockResolvedValue({ sources: [] })
+  vi.spyOn(value, 'channels').mockResolvedValue({ channels: [] })
+  vi.spyOn(value, 'scripts').mockResolvedValue({ scripts: [] })
+  vi.spyOn(value, 'listMessageRuns').mockResolvedValue({ runs: [] })
+  vi.spyOn(value, 'listMessageInteractions').mockResolvedValue({ openCount: 0, interactions: [] })
   return { items, detail, search, history, assets }
 }
 
@@ -82,6 +89,7 @@ function deferred<T>() {
 function nav() { return within(screen.getByRole('complementary', { name: '信息导航' })) }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/')
   configure({ asyncUtilTimeout: 5000 })
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
@@ -108,8 +116,11 @@ describe('information workspace (memory, tables, messages, files)', () => {
     // Sub-items for Data Tables, Messages, and Files are present
     expect(rail.getByRole('button', { name: '个人表格' })).toBeTruthy()
     expect(rail.getByRole('button', { name: '项目表格' })).toBeTruthy()
+    expect(rail.getByRole('button', { name: '待处理' })).toBeTruthy()
+    expect(rail.getByRole('button', { name: '路由' })).toBeTruthy()
     expect(rail.getByRole('button', { name: '事件源' })).toBeTruthy()
     expect(rail.getByRole('button', { name: '收发渠道' })).toBeTruthy()
+    expect(rail.getByRole('button', { name: '批量运行' })).toBeTruthy()
     expect(rail.getByRole('button', { name: '个人文件' })).toBeTruthy()
     expect(rail.getByRole('button', { name: '项目文件 · 测试项目' })).toBeTruthy()
 
@@ -120,7 +131,7 @@ describe('information workspace (memory, tables, messages, files)', () => {
 
     fireEvent.click(rail.getByRole('button', { name: '收发渠道' }))
     expect(screen.getByRole('heading', { level: 1, name: '收发渠道' })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: '收发渠道' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: '新建收发渠道' })).toBeTruthy()
 
     // Collapse the rail -> 4 section icons + search icon with Tooltip
     fireEvent.click(rail.getByRole('button', { name: '收起信息导航' }))

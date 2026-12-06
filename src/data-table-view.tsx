@@ -45,6 +45,7 @@ import {
   Type,
   Upload,
   X,
+  Zap,
 } from 'lucide-react'
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
@@ -378,6 +379,7 @@ export function DataTableView({
   onTableDeleted,
   onOpenDrawer,
   onNavigateToTable,
+  onBatchRun,
 }: {
   api: PlatformApi
   table: TableSummary
@@ -392,6 +394,7 @@ export function DataTableView({
   onTableDeleted?: (tableId: string) => void
   onOpenDrawer?: () => void
   onNavigateToTable?: (tableId: string) => void
+  onBatchRun?: (table: TableSummary) => void
 }) {
   const toast = useToast()
   const isPublic = Boolean(publicShare)
@@ -3717,6 +3720,11 @@ export function DataTableView({
           <Button variant="quiet" size="sm" disabled={cachedRows.length === 0} onClick={handleExportCsv}>
             <Download size={13} />导出 CSV
           </Button>
+          {onBatchRun && !isPublic && !isSnapshot ? (
+            <Button variant="quiet" size="sm" onClick={() => onBatchRun(table)}>
+              <Zap size={13} />批量运行
+            </Button>
+          ) : null}
           {tableActionItems.length > 0 ? (
             <ActionMenu label="表格操作" title="表格操作" icon={<MoreHorizontal size={15} />} items={tableActionItems} />
           ) : null}

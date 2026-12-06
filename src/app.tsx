@@ -51,6 +51,8 @@ import { AuthEntryPage } from './auth-page'
 import { Conversation, HandoffSessionModal, SaveMemoryDialog } from './conversation'
 import { PublicShareView } from './public-share-view'
 import { PublicTableShareView } from './public-table-share-view'
+import { EmailActionConfirmView } from './email-action-confirm-view'
+import { parseEmailActionTokenFromLocation, parseMessageSelectionFromSearch } from './message-contract'
 import { useSessionPresence, useShareReadingPosition } from './session-presence'
 import { SessionShareModal } from './session-share-modal'
 import { ConnectionDialog, EnrollmentDialog, MachineDialog } from './dialogs'
@@ -246,6 +248,26 @@ export function App({ initialApi }: { initialApi?: PlatformApi } = {}) {
 
 const EMPTY_SESSION_ATTACHMENTS: ComposerAttachmentItem[] = []
 const EMPTY_CLOUD_SKILLS: readonly CloudSkillSummary[] = []
+const EMAIL_ACTION_SESSION_KEY = 'aibuilder.pendingEmailActionToken'
+
+function readPendingEmailActionToken(): string | null {
+  const fromLoc = parseEmailActionTokenFromLocation(window.location.pathname, window.location.search)
+  if (fromLoc) return fromLoc
+  try {
+    return window.sessionStorage.getItem(EMAIL_ACTION_SESSION_KEY)?.trim() || null
+  } catch {
+    return null
+  }
+}
+
+function writePendingEmailActionToken(token: string | null) {
+  try {
+    if (token) window.sessionStorage.setItem(EMAIL_ACTION_SESSION_KEY, token)
+    else window.sessionStorage.removeItem(EMAIL_ACTION_SESSION_KEY)
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
 
 function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const toast = useToast()
@@ -294,14 +316,16 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() => consumeInviteFragment())
   const [publicShareToken, setPublicShareToken] = useState<string | null>(() => new URLSearchParams(window.location.search).get('share')?.trim() || null)
   const [publicTableShareToken, setPublicTableShareToken] = useState<string | null>(() => new URLSearchParams(window.location.search).get('tableShare')?.trim() || null)
+  const [emailActionToken, setEmailActionToken] = useState<string | null>(() => readPendingEmailActionToken())
+  const [emailActionAwaitingLogin, setEmailActionAwaitingLogin] = useState(false)
   const [authCheckRevision, setAuthCheckRevision] = useState(0)
   const [popoutLaunch, setPopoutLaunch] = useState<ParsedPopoutLaunch>(() => parsePopoutLaunchParams(window.location.search))
   const [managedWindowSessionId] = useState(() => { const route = parsePopoutLaunchParams(window.location.search); return route.mode === 'session' || route.mode === 'workspace' ? route.sessionId : null })
 
   const [view, setView] = useState<ModalView>(null)
   const [enrollInitialMode, setEnrollInitialMode] = useState<'node' | 'k8s-node' | 'cluster'>('node')
-  const [section, setSection] = useState<PrimarySection>('workspace')
-  const [visitedSections, setVisitedSections] = useState<ReadonlySet<PrimarySection>>(() => new Set(['workspace']))
+  const [section, setSection] = useState<PrimarySection>(() => (parseMessageSelectionFromSearch(window.location.search) ? 'information' : 'workspace'))
+  const [visitedSections, setVisitedSections] = useState<ReadonlySet<PrimarySection>>(() => new Set(parseMessageSelectionFromSearch(window.location.search) ? ['workspace', 'information'] : ['workspace']))
   const [deviceResource, setDeviceResource] = useState<DeviceResource>({ kind: 'machines' })
   const [configurationDirty, setConfigurationDirty] = useState(false)
   const [scriptsDirty, setScriptsDirty] = useState(false)
@@ -702,7 +726,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     }))
   }, [api])
 
-  const liveApi = !publicShareToken && !publicTableShareToken && authPhase === 'authenticated' ? api : null
+  const liveApi = !publicShareToken && !publicTableShareToken && !emailActionToken && authPhase === 'authenticated' ? api : null
   const platform = usePlatform(
     liveApi,
     pollableSelectedSessionId,
@@ -2512,6 +2536,51 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     return [...sessionRefs, ...memoryRefs, ...tableRefs, ...deviceRefs, ...machineRefs, ...fileRefs, ...driveRefs]
   }, [allSessions, platform.machines, projects, referenceMemories, referenceTables, referenceDriveFiles, remote.devices, referenceDevices, workspaceFilesCache, workspaceFilesKeyFor])
 
+  // After user signs in from the email-action confirmation flow, automatically return to preview
+  useEffect(() => {
+    if (authPhase !== 'authenticated') return
+    if (!emailActionAwaitingLogin) return
+    const restored = emailActionToken || readPendingEmailActionToken()
+    if (restored) {
+      setEmailActionToken(restored)
+      setEmailActionAwaitingLogin(false)
+    }
+  }, [authPhase, emailActionAwaitingLogin, emailActionToken])
+
+  if (emailActionToken && !emailActionAwaitingLogin) {
+    return (
+      <EmailActionConfirmView
+        key={`${emailActionToken}:${activeUser?.id ?? 'anon'}`}
+        api={api}
+        token={emailActionToken}
+        currentUser={activeUser}
+        authChecking={authPhase === 'checking'}
+        onRequireLogin={() => {
+          writePendingEmailActionToken(emailActionToken)
+          try {
+            const url = new URL(window.location.href)
+            if (!url.pathname.startsWith('/email-action/')) {
+              url.searchParams.set('emailActionToken', emailActionToken)
+              window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+            }
+          } catch {
+            // Ignore URL history errors.
+          }
+          setEmailActionAwaitingLogin(true)
+        }}
+        onEnterWorkspace={() => {
+          writePendingEmailActionToken(null)
+          const url = new URL(window.location.href)
+          if (url.pathname.startsWith('/email-action/')) url.pathname = '/'
+          url.searchParams.delete('emailActionToken')
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+          setEmailActionAwaitingLogin(false)
+          setEmailActionToken(null)
+        }}
+      />
+    )
+  }
+
   if (publicTableShareToken) {
     return (
       <PublicTableShareView
@@ -3994,7 +4063,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         </div>
       ) : null}
       {visitedSections.has('configuration') ? <div className="primary-section" id="section-configuration" tabIndex={-1} hidden={section !== 'configuration'} key={`${identityKey}:configuration`}><ConfigurationWorkspace api={api} enableCloudSkills={cloudSkillsEnabled} projects={projects} onCloudSkillsChanged={setCloudSkills} onDirtyChange={markConfigurationDirty} active={section === 'configuration'} machines={platform.machines} sessions={allSessions} events={platform.eventsBySession} /></div> : null}
-      {visitedSections.has('information') ? <div className="primary-section" id="section-information" tabIndex={-1} hidden={section !== 'information'} key={`${identityKey}:information`}><MemoryWorkspace api={api} active={section === 'information'} enableUnifiedDrive={true} machines={platform.machines} onDirtyChange={markMemoryDirty} sessions={allSessions} projects={projects} projectDetails={projectDetails} currentUserId={activeUser?.id} events={platform.eventsBySession} focusTarget={memoryFocusTarget} tableFocusTarget={tableFocusTarget} driveFocusTarget={driveFocusTarget} onCloudSkillsChanged={refreshCloudSkills} onTablesChanged={() => {
+      {visitedSections.has('information') ? <div className="primary-section" id="section-information" tabIndex={-1} hidden={section !== 'information'} key={`${identityKey}:information`}><MemoryWorkspace api={api} active={section === 'information'} enableUnifiedDrive={true} machines={platform.machines} onDirtyChange={markMemoryDirty} sessions={allSessions} projects={projects} projectDetails={projectDetails} currentUserId={activeUser?.id} events={platform.eventsBySession} focusTarget={memoryFocusTarget} tableFocusTarget={tableFocusTarget} driveFocusTarget={driveFocusTarget} onOpenSession={(sessionId) => open({ kind: 'session', sessionId })} onCloudSkillsChanged={refreshCloudSkills} onTablesChanged={() => {
         for (const key of [...referenceFetchedRef.current]) {
           if (key.startsWith('__tables__:')) referenceFetchedRef.current.delete(key)
         }

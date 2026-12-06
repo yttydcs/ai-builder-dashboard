@@ -7,32 +7,50 @@ import {
   File,
   FolderKanban,
   FolderOpen,
+  GitBranch,
   Globe,
   HardDrive,
   History,
   Home,
+  Inbox,
   Layers,
   Lock,
   Menu,
   Pin,
+  Plug,
   Plus,
   Radio,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
-  Send,
   Table2,
   Tag,
   Trash2,
   Undo2,
   X,
+  Zap,
 } from 'lucide-react'
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import { DataTableView } from './data-table-view'
 import { InformationFilesPanel } from './information-files-panel'
+import {
+  applyMessageSelectionToUrl,
+  batchRunStatusLabels,
+  parseMessageSelectionFromSearch,
+} from './message-contract'
+import type {
+  EventSource,
+  MessageBatchRun,
+  MessageChannel,
+  MessageRoute,
+  MessageScope,
+  MessageSelection,
+} from './message-contract'
+import { ProviderIcon, StatusDot, channelStatusDotTitle, channelVisualTone } from './messages-icons'
 import { MessagesView } from './messages-view'
+import type { MessagesTreeSnapshot } from './messages-view'
 import type { StorageOverview, StorageVolume } from './storage-contract'
 import { StorageExplorerView } from './storage-explorer-view'
 import type { StorageManagementTab } from './storage-helpers'
@@ -89,7 +107,7 @@ type MemorySelection =
 type Selection =
   | MemorySelection
   | { kind: 'tables'; scope: 'personal' | 'project'; projectId?: string; tableId?: string }
-  | { kind: 'messages'; tab: 'sources' | 'channels' }
+  | ({ kind: 'messages' } & MessageSelection)
   | { kind: 'files'; projectId?: string }
   | { kind: 'storage-volume'; volumeId: string }
   | { kind: 'storage-admin'; tab?: StorageManagementTab }
@@ -114,6 +132,7 @@ type Props = {
   focusTarget?: MemoryFocusTarget | null
   tableFocusTarget?: TableFocusTarget | null
   driveFocusTarget?: DriveFocusTarget | null
+  onOpenSession?: (sessionId: string) => void
   onLibrariesChanged?: () => void
   onTablesChanged?: () => void
   onCloudSkillsChanged?: () => void
@@ -392,6 +411,7 @@ function InformationWorkspaceInner({
   focusTarget,
   tableFocusTarget,
   driveFocusTarget,
+  onOpenSession,
   onLibrariesChanged,
   onTablesChanged,
   onCloudSkillsChanged,
@@ -400,18 +420,22 @@ function InformationWorkspaceInner({
   const [scopes, setScopes] = useState<MemoryScopeInfo[]>([])
   const [limits, setLimits] = useState<{ maxContentBytes: number; maxItemsPerScope: number; maxTotalItems: number; maxHistoryPerItem: number; maxTokensPerUser: number } | null>(null)
   const [revision, setRevision] = useState(0)
-  const [selection, setSelection] = useState<Selection>(() =>
-    tableFocusTarget
-      ? { kind: 'tables', scope: 'personal', tableId: tableFocusTarget.tableId }
-      : focusTarget
-        ? {
-            kind: 'scope',
-            scope: focusTarget.scope,
-            ...(focusTarget.projectId ? { projectId: focusTarget.projectId } : {}),
-            ...(focusTarget.libraryId ? { libraryId: focusTarget.libraryId } : {}),
-          }
-        : { kind: 'scope', scope: 'global' },
-  )
+  const [selection, setSelection] = useState<Selection>(() => {
+    if (tableFocusTarget) return { kind: 'tables', scope: 'personal', tableId: tableFocusTarget.tableId }
+    if (focusTarget) {
+      return {
+        kind: 'scope',
+        scope: focusTarget.scope,
+        ...(focusTarget.projectId ? { projectId: focusTarget.projectId } : {}),
+        ...(focusTarget.libraryId ? { libraryId: focusTarget.libraryId } : {}),
+      }
+    }
+    if (typeof window !== 'undefined') {
+      const fromUrl = parseMessageSelectionFromSearch(window.location.search)
+      if (fromUrl) return { kind: 'messages', ...fromUrl }
+    }
+    return { kind: 'scope', scope: 'global' }
+  })
   const lastMemorySelectionRef = useRef<MemorySelection>({ kind: 'scope', scope: 'global' })
   if (isMemorySelection(selection)) lastMemorySelectionRef.current = selection
 
@@ -449,6 +473,15 @@ function InformationWorkspaceInner({
   const [tablesRevision, setTablesRevision] = useState(0)
   const [createTableTarget, setCreateTableTarget] = useState<{ scope: TableScope; projectId?: string; label: string } | null>(null)
   const [messagesGroupOpen, setMessagesGroupOpen] = useState(true)
+  const [msgRoutesOpen, setMsgRoutesOpen] = useState(true)
+  const [msgSourcesOpen, setMsgSourcesOpen] = useState(true)
+  const [msgChannelsOpen, setMsgChannelsOpen] = useState(true)
+  const [msgRunsOpen, setMsgRunsOpen] = useState(true)
+  const [msgRoutes, setMsgRoutes] = useState<MessageRoute[]>([])
+  const [msgSources, setMsgSources] = useState<EventSource[]>([])
+  const [msgChannels, setMsgChannels] = useState<MessageChannel[]>([])
+  const [msgRuns, setMsgRuns] = useState<MessageBatchRun[]>([])
+  const [msgOpenCount, setMsgOpenCount] = useState(0)
   const [filesGroupOpen, setFilesGroupOpen] = useState(true)
   const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null)
   const [storageLoading, setStorageLoading] = useState(false)
@@ -645,6 +678,129 @@ function InformationWorkspaceInner({
     return () => controller.abort()
   }, [api, active, projectIdsKey, tablesRevision])
 
+  // Sync message selection with URL query parameters for deep linking
+  useEffect(() => {
+    if (!active) return
+    if (selection.kind === 'messages') {
+      applyMessageSelectionToUrl({
+        view: selection.view,
+        routeId: selection.routeId,
+        sourceId: selection.sourceId,
+        channelId: selection.channelId,
+        runId: selection.runId,
+      })
+    } else if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('msgView')) {
+      applyMessageSelectionToUrl(null)
+    }
+  }, [active, selection])
+
+  const msgTreeSeqRef = useRef(0)
+  const msgOpenCountSeqRef = useRef(0)
+
+  // Single authoritative monotonic-sequenced loader for shared global openCount
+  const refreshMsgOpenCount = useCallback(
+    (signal?: AbortSignal) => {
+      if (!active || api.hasLegacyCredential) return
+      const openSeq = ++msgOpenCountSeqRef.current
+      void api
+        .listMessageInteractions({ status: 'open', limit: 1 }, signal)
+        .then((res) => {
+          if (signal?.aborted) return
+          if (alive.current && openSeq === msgOpenCountSeqRef.current) {
+            setMsgOpenCount(res.openCount)
+          }
+        })
+        .catch(() => {})
+    },
+    [api, active],
+  )
+
+  const triggerRefreshMsgOpenCount = useCallback(() => {
+    refreshMsgOpenCount()
+  }, [refreshMsgOpenCount])
+
+  // Load lightweight tree summary for the left 消息 navigation tree (guarded by monotonic sequence)
+  useEffect(() => {
+    if (!active || api.hasLegacyCredential) return
+    const controller = new AbortController()
+    const seq = ++msgTreeSeqRef.current
+    refreshMsgOpenCount(controller.signal)
+    const scopePairs: Array<{ scope: MessageScope; projectId?: string }> = [
+      { scope: 'personal' },
+      ...projects.map((p) => ({ scope: 'project' as const, projectId: p.id })),
+    ]
+    const dedupe = <T extends { id: string }>(arr: T[]) => {
+      const seen = new Set<string>()
+      return arr.filter((item) => {
+        if (seen.has(item.id)) return false
+        seen.add(item.id)
+        return true
+      })
+    }
+    void Promise.all([
+      Promise.allSettled(scopePairs.map((pair) => api.listMessageRoutes(pair, controller.signal))),
+      Promise.allSettled(scopePairs.map((pair) => api.eventSources(pair, controller.signal))),
+      Promise.allSettled(scopePairs.map((pair) => api.channels(pair, controller.signal))),
+      Promise.allSettled(scopePairs.map((pair) => api.listMessageRuns({ ...pair, limit: 10 }, controller.signal))),
+    ]).then(([routeRes, srcRes, chanRes, runRes]) => {
+      if (controller.signal.aborted) return
+      if (seq === msgTreeSeqRef.current) {
+        const routesAll: MessageRoute[] = []
+        for (const r of routeRes) if (r.status === 'fulfilled') routesAll.push(...r.value.routes)
+        if (routeRes.some((r) => r.status === 'fulfilled')) setMsgRoutes(dedupe(routesAll))
+
+        const sourcesAll: EventSource[] = []
+        for (const r of srcRes) if (r.status === 'fulfilled') sourcesAll.push(...r.value.sources)
+        if (srcRes.some((r) => r.status === 'fulfilled')) setMsgSources(dedupe(sourcesAll))
+
+        const channelsAll: MessageChannel[] = []
+        for (const r of chanRes) if (r.status === 'fulfilled') channelsAll.push(...r.value.channels)
+        if (chanRes.some((r) => r.status === 'fulfilled')) setMsgChannels(dedupe(channelsAll))
+
+        const runsAll: MessageBatchRun[] = []
+        for (const r of runRes) if (r.status === 'fulfilled') runsAll.push(...r.value.runs)
+        if (runRes.some((r) => r.status === 'fulfilled')) setMsgRuns(dedupe(runsAll))
+      }
+    })
+    return () => controller.abort()
+  }, [api, active, projectIdsKey, refreshMsgOpenCount])
+
+  // Lightweight global openCount auto-refresh on focus/visibility and every 15s while visible
+  useEffect(() => {
+    if (!active || api.hasLegacyCredential) return
+    const refreshIfVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      refreshMsgOpenCount()
+    }
+    const timer = window.setInterval(refreshIfVisible, 15_000)
+    window.addEventListener('focus', refreshIfVisible)
+    document.addEventListener('visibilitychange', refreshIfVisible)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshIfVisible)
+      document.removeEventListener('visibilitychange', refreshIfVisible)
+    }
+  }, [api, active, refreshMsgOpenCount])
+
+  const handleMessagesTreeDataChanged = useCallback((snapshot: Partial<MessagesTreeSnapshot>) => {
+    if (
+      snapshot.routes !== undefined ||
+      snapshot.sources !== undefined ||
+      snapshot.channels !== undefined ||
+      snapshot.runs !== undefined
+    ) {
+      msgTreeSeqRef.current += 1
+    }
+    if (snapshot.routes !== undefined) setMsgRoutes(snapshot.routes)
+    if (snapshot.sources !== undefined) setMsgSources(snapshot.sources)
+    if (snapshot.channels !== undefined) setMsgChannels(snapshot.channels)
+    if (snapshot.runs !== undefined) setMsgRuns(snapshot.runs)
+    if (snapshot.openInteractionCount !== undefined) {
+      msgOpenCountSeqRef.current += 1
+      setMsgOpenCount(snapshot.openInteractionCount)
+    }
+  }, [])
+
   useEffect(() => {
     const trimmed = query.trim()
     if (!trimmed) {
@@ -763,7 +919,19 @@ function InformationWorkspaceInner({
       : selection.kind === 'tables'
         ? (selection.scope === 'personal' ? '个人表格' : '项目表格')
         : selection.kind === 'messages'
-          ? (selection.tab === 'sources' ? '事件源' : '收发渠道')
+          ? (
+              selection.view === 'overview'
+                ? '消息流向全景'
+                : selection.view === 'inbox'
+                  ? '待处理'
+                  : selection.view === 'routes'
+                    ? '路由'
+                    : selection.view === 'sources'
+                      ? '事件源'
+                      : selection.view === 'channels'
+                        ? '收发渠道'
+                        : '批量运行'
+            )
           : '文件'
   const listed = items.find((item) => item.id === selectedId)
   const versionChanged = Boolean(detailReady && listed && draftVersion !== null && listed.version !== draftVersion)
@@ -1186,10 +1354,33 @@ function InformationWorkspaceInner({
   const showProjectTables = !hasScopeQuery || projectTablesGroupMatches || filteredTableProjects.length > 0
   const showTablesGroup = showPersonalTables || showProjectTables
 
-  const messagesRootMatches = hasScopeQuery && '消息'.includes(scopeQuery)
-  const showMessageSources = !hasScopeQuery || messagesRootMatches || '事件源'.includes(scopeQuery)
-  const showMessageChannels = !hasScopeQuery || messagesRootMatches || '收发渠道'.includes(scopeQuery)
-  const showMessagesGroup = showMessageSources || showMessageChannels
+  const messagesRootMatches = hasScopeQuery && ('消息'.includes(scopeQuery) || '流向'.includes(scopeQuery))
+  const showMessageInbox = !hasScopeQuery || messagesRootMatches || '待处理'.includes(scopeQuery) || '审批'.includes(scopeQuery)
+  const msgRoutesGroupMatches = hasScopeQuery && (messagesRootMatches || '路由'.includes(scopeQuery))
+  const filteredMsgRoutes = hasScopeQuery && !msgRoutesGroupMatches
+    ? msgRoutes.filter((r) => r.name.toLocaleLowerCase().includes(scopeQuery))
+    : msgRoutes
+  const showMessageRoutes = !hasScopeQuery || msgRoutesGroupMatches || filteredMsgRoutes.length > 0
+
+  const msgSourcesGroupMatches = hasScopeQuery && (messagesRootMatches || '事件源'.includes(scopeQuery))
+  const filteredMsgSources = hasScopeQuery && !msgSourcesGroupMatches
+    ? msgSources.filter((s) => s.name.toLocaleLowerCase().includes(scopeQuery))
+    : msgSources
+  const showMessageSources = !hasScopeQuery || msgSourcesGroupMatches || filteredMsgSources.length > 0
+
+  const msgChannelsGroupMatches = hasScopeQuery && (messagesRootMatches || '收发渠道'.includes(scopeQuery) || '渠道'.includes(scopeQuery))
+  const filteredMsgChannels = hasScopeQuery && !msgChannelsGroupMatches
+    ? msgChannels.filter((c) => `${c.name} ${c.provider}`.toLocaleLowerCase().includes(scopeQuery))
+    : msgChannels
+  const showMessageChannels = !hasScopeQuery || msgChannelsGroupMatches || filteredMsgChannels.length > 0
+
+  const msgRunsGroupMatches = hasScopeQuery && (messagesRootMatches || '批量运行'.includes(scopeQuery) || '批量'.includes(scopeQuery))
+  const filteredMsgRuns = hasScopeQuery && !msgRunsGroupMatches
+    ? msgRuns.filter((r) => r.name.toLocaleLowerCase().includes(scopeQuery))
+    : msgRuns
+  const showMessageRuns = !hasScopeQuery || msgRunsGroupMatches || filteredMsgRuns.length > 0
+
+  const showMessagesGroup = showMessageInbox || showMessageRoutes || showMessageSources || showMessageChannels || showMessageRuns
 
   const filesRootMatches = hasScopeQuery && ('文件'.includes(scopeQuery) || '网盘'.includes(scopeQuery) || '存储'.includes(scopeQuery))
   const showPersonalFiles = !hasScopeQuery || filesRootMatches || '个人文件'.includes(scopeQuery)
@@ -1283,7 +1474,7 @@ function InformationWorkspaceInner({
           aria-label="消息"
           aria-current={selection.kind === 'messages' ? 'page' : undefined}
           disabled={navBusy}
-          onClick={() => requestSelection({ kind: 'messages', tab: 'sources' })}
+          onClick={() => requestSelection({ kind: 'messages', view: 'overview' })}
         >
           <Bell size={16} aria-hidden="true" />
         </button>
@@ -1596,35 +1787,237 @@ function InformationWorkspaceInner({
             nodeKey="group:messages"
             emphasis="root"
             label="消息"
+            tooltip="消息流向全景"
             icon={<Bell size={15} aria-hidden="true" />}
+            selected={selection.kind === 'messages' && selection.view === 'overview'}
+            meta={!messagesGroupOpen && msgOpenCount > 0 ? <span className="msg-tree-badge">{msgOpenCount}</span> : undefined}
             expandable
             expanded={hasScopeQuery || messagesGroupOpen}
             expandToggleDisabled={hasScopeQuery}
             onToggle={() => setMessagesGroupOpen((open) => !open)}
             onSelect={() => {
               setMessagesGroupOpen(true)
-              if (selection.kind !== 'messages') requestSelection({ kind: 'messages', tab: 'sources' })
+              requestSelection({ kind: 'messages', view: 'overview' })
             }}
           >
+            {showMessageInbox ? (
+              <NavTreeItem
+                nodeKey="messages:inbox"
+                label="待处理"
+                icon={<Inbox size={14} aria-hidden="true" />}
+                selected={selection.kind === 'messages' && selection.view === 'inbox'}
+                disabled={navBusy}
+                meta={
+                  msgOpenCount > 0 ? (
+                    <span className="msg-tree-badge" aria-label={`${msgOpenCount} 项待处理`}>
+                      {msgOpenCount}
+                    </span>
+                  ) : undefined
+                }
+                onSelect={() => requestSelection({ kind: 'messages', view: 'inbox' })}
+              />
+            ) : null}
+
+            {showMessageRoutes ? (
+              <NavTreeItem
+                nodeKey="messages:routes"
+                label="路由"
+                tooltip="新增路由与路由总览"
+                icon={<GitBranch size={14} aria-hidden="true" />}
+                expandable={filteredMsgRoutes.length > 0}
+                expanded={hasScopeQuery || msgRoutesOpen}
+                expandToggleDisabled={hasScopeQuery}
+                onToggle={() => setMsgRoutesOpen((open) => !open)}
+                selected={selection.kind === 'messages' && selection.view === 'routes' && !selection.routeId}
+                disabled={navBusy}
+                meta={filteredMsgRoutes.length > 0 ? <span className="nav-tree-count">{filteredMsgRoutes.length}</span> : undefined}
+                actions={
+                  <Button
+                    variant="quiet"
+                    className="icon-button"
+                    disabled={navBusy}
+                    aria-label="新建路由"
+                    title="新建路由"
+                    onClick={() => {
+                      setDrawer(false)
+                      setMsgRoutesOpen(true)
+                      requestSelection({ kind: 'messages', view: 'routes' })
+                    }}
+                  >
+                    <Plus size={13} />
+                  </Button>
+                }
+                onSelect={() => requestSelection({ kind: 'messages', view: 'routes' })}
+              >
+                {filteredMsgRoutes.map((route) => (
+                  <NavTreeItem
+                    key={route.id}
+                    nodeKey={`route:${route.id}`}
+                    label={route.name}
+                    tooltip={`${route.name} · ${route.sources.length} 源 → ${route.targets.length} 目标`}
+                    icon={<StatusDot tone={route.enabled ? 'online' : 'idle'} label={route.enabled ? '已启用' : '已停用'} />}
+                    meta={<span className="nav-tree-count">{route.sources.length}→{route.targets.length}</span>}
+                    selected={selection.kind === 'messages' && selection.view === 'routes' && selection.routeId === route.id}
+                    disabled={navBusy}
+                    onSelect={() => requestSelection({ kind: 'messages', view: 'routes', routeId: route.id })}
+                  />
+                ))}
+              </NavTreeItem>
+            ) : null}
+
             {showMessageSources ? (
               <NavTreeItem
                 nodeKey="messages:sources"
                 label="事件源"
+                tooltip="新建事件源与总览"
                 icon={<Radio size={14} aria-hidden="true" />}
-                selected={selection.kind === 'messages' && selection.tab === 'sources'}
+                expandable={filteredMsgSources.length > 0}
+                expanded={hasScopeQuery || msgSourcesOpen}
+                expandToggleDisabled={hasScopeQuery}
+                onToggle={() => setMsgSourcesOpen((open) => !open)}
+                selected={selection.kind === 'messages' && selection.view === 'sources' && !selection.sourceId}
                 disabled={navBusy}
-                onSelect={() => requestSelection({ kind: 'messages', tab: 'sources' })}
-              />
+                meta={filteredMsgSources.length > 0 ? <span className="nav-tree-count">{filteredMsgSources.length}</span> : undefined}
+                actions={
+                  <Button
+                    variant="quiet"
+                    className="icon-button"
+                    disabled={navBusy}
+                    aria-label="新建事件源"
+                    title="新建事件源"
+                    onClick={() => {
+                      setDrawer(false)
+                      setMsgSourcesOpen(true)
+                      requestSelection({ kind: 'messages', view: 'sources' })
+                    }}
+                  >
+                    <Plus size={13} />
+                  </Button>
+                }
+                onSelect={() => requestSelection({ kind: 'messages', view: 'sources' })}
+              >
+                {filteredMsgSources.map((src) => (
+                  <NavTreeItem
+                    key={src.id}
+                    nodeKey={`source:${src.id}`}
+                    label={src.name}
+                    tooltip={src.description ? `${src.name} · ${src.description}` : src.name}
+                    icon={src.channelProvider ? <ProviderIcon provider={src.channelProvider} size={13} /> : <Radio size={13} aria-hidden="true" />}
+                    selected={selection.kind === 'messages' && selection.view === 'sources' && selection.sourceId === src.id}
+                    disabled={navBusy}
+                    onSelect={() => requestSelection({ kind: 'messages', view: 'sources', sourceId: src.id })}
+                  />
+                ))}
+              </NavTreeItem>
             ) : null}
+
             {showMessageChannels ? (
               <NavTreeItem
                 nodeKey="messages:channels"
                 label="收发渠道"
-                icon={<Send size={14} aria-hidden="true" />}
-                selected={selection.kind === 'messages' && selection.tab === 'channels'}
+                tooltip="新建收发渠道与状态总览"
+                icon={<Plug size={14} aria-hidden="true" />}
+                expandable={filteredMsgChannels.length > 0}
+                expanded={hasScopeQuery || msgChannelsOpen}
+                expandToggleDisabled={hasScopeQuery}
+                onToggle={() => setMsgChannelsOpen((open) => !open)}
+                selected={selection.kind === 'messages' && selection.view === 'channels' && !selection.channelId}
                 disabled={navBusy}
-                onSelect={() => requestSelection({ kind: 'messages', tab: 'channels' })}
-              />
+                meta={filteredMsgChannels.length > 0 ? <span className="nav-tree-count">{filteredMsgChannels.length}</span> : undefined}
+                actions={
+                  <Button
+                    variant="quiet"
+                    className="icon-button"
+                    disabled={navBusy}
+                    aria-label="新建收发渠道"
+                    title="新建收发渠道"
+                    onClick={() => {
+                      setDrawer(false)
+                      setMsgChannelsOpen(true)
+                      requestSelection({ kind: 'messages', view: 'channels' })
+                    }}
+                  >
+                    <Plus size={13} />
+                  </Button>
+                }
+                onSelect={() => requestSelection({ kind: 'messages', view: 'channels' })}
+              >
+                {filteredMsgChannels.map((ch) => (
+                  <NavTreeItem
+                    key={ch.id}
+                    nodeKey={`channel:${ch.id}`}
+                    label={ch.name}
+                    tooltip={`${ch.name} · ${channelStatusDotTitle(ch)}`}
+                    icon={<ProviderIcon provider={ch.provider} size={13} />}
+                    meta={<StatusDot tone={channelVisualTone(ch)} label={channelStatusDotTitle(ch)} />}
+                    selected={selection.kind === 'messages' && selection.view === 'channels' && selection.channelId === ch.id}
+                    disabled={navBusy}
+                    onSelect={() => requestSelection({ kind: 'messages', view: 'channels', channelId: ch.id })}
+                  />
+                ))}
+              </NavTreeItem>
+            ) : null}
+
+            {showMessageRuns ? (
+              <NavTreeItem
+                nodeKey="messages:runs"
+                label="批量运行"
+                tooltip="新建批量运行与最近批次"
+                icon={<Zap size={14} aria-hidden="true" />}
+                expandable={filteredMsgRuns.length > 0}
+                expanded={hasScopeQuery || msgRunsOpen}
+                expandToggleDisabled={hasScopeQuery}
+                onToggle={() => setMsgRunsOpen((open) => !open)}
+                selected={selection.kind === 'messages' && selection.view === 'runs' && !selection.runId}
+                disabled={navBusy}
+                meta={filteredMsgRuns.length > 0 ? <span className="nav-tree-count">{filteredMsgRuns.length}</span> : undefined}
+                actions={
+                  <Button
+                    variant="quiet"
+                    className="icon-button"
+                    disabled={navBusy}
+                    aria-label="新建批量运行"
+                    title="新建批量运行"
+                    onClick={() => {
+                      setDrawer(false)
+                      setMsgRunsOpen(true)
+                      requestSelection({ kind: 'messages', view: 'runs' })
+                    }}
+                  >
+                    <Plus size={13} />
+                  </Button>
+                }
+                onSelect={() => requestSelection({ kind: 'messages', view: 'runs' })}
+              >
+                {filteredMsgRuns.slice(0, 8).map((run) => (
+                  <NavTreeItem
+                    key={run.id}
+                    nodeKey={`run:${run.id}`}
+                    label={run.name}
+                    tooltip={`${run.name} · ${batchRunStatusLabels[run.status]}`}
+                    icon={<Zap size={13} aria-hidden="true" />}
+                    meta={
+                      <StatusDot
+                        tone={
+                          run.status === 'running'
+                            ? 'running'
+                            : run.status === 'paused'
+                              ? 'warning'
+                              : run.status === 'completed'
+                                ? 'online'
+                                : run.status === 'completed_with_errors'
+                                  ? 'error'
+                                  : 'idle'
+                        }
+                        label={batchRunStatusLabels[run.status]}
+                      />
+                    }
+                    selected={selection.kind === 'messages' && selection.view === 'runs' && selection.runId === run.id}
+                    disabled={navBusy}
+                    onSelect={() => requestSelection({ kind: 'messages', view: 'runs', runId: run.id })}
+                  />
+                ))}
+              </NavTreeItem>
             ) : null}
           </NavTreeItem>
         ) : null}
@@ -2031,6 +2424,11 @@ function InformationWorkspaceInner({
                   })
                 }
               }}
+              onBatchRun={(targetTable) => {
+                setMessagesGroupOpen(true)
+                setMsgRunsOpen(true)
+                requestSelection({ kind: 'messages', view: 'runs', prefillTableId: targetTable.id })
+              }}
             />
           ) : (() => {
             const selectedProject = selection.projectId ? projects.find((p) => p.id === selection.projectId) : undefined
@@ -2124,15 +2522,27 @@ function InformationWorkspaceInner({
           <MessagesView
             api={api}
             active={active}
-            tab={selection.tab}
+            selection={{
+              view: selection.view,
+              ...(selection.routeId ? { routeId: selection.routeId } : {}),
+              ...(selection.sourceId ? { sourceId: selection.sourceId } : {}),
+              ...(selection.channelId ? { channelId: selection.channelId } : {}),
+              ...(selection.runId ? { runId: selection.runId } : {}),
+              ...(selection.prefillTableId ? { prefillTableId: selection.prefillTableId } : {}),
+            }}
             projects={projects}
             sessions={sessions}
             tables={allTables}
+            openInteractionCount={msgOpenCount}
+            onRefreshOpenCount={triggerRefreshMsgOpenCount}
+            onSelect={(next) => requestSelection({ kind: 'messages', ...next })}
             onOpenDrawer={() => setDrawer(true)}
+            onOpenSession={onOpenSession}
             onTablesChanged={() => {
               setTablesRevision((n) => n + 1)
               onTablesChanged?.()
             }}
+            onTreeDataChanged={handleMessagesTreeDataChanged}
           />
         ) : (
           <>
