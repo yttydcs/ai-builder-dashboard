@@ -82,6 +82,8 @@ import type {
   MemoryScopeInfo,
   MemorySearchHit,
   MemorySearchInput,
+  MemorySourceKind,
+  MemorySourceRef,
   MemoryStatus,
   MemoryTreeNode,
 } from './memory-contract'
@@ -185,6 +187,15 @@ const linkKindLabels: Record<MemoryLinkKind, string> = {
   script_run: '运行',
   session: '会话',
 }
+const sourceKindLabels: Record<MemorySourceKind, string> = {
+  code: '代码',
+  doc: '文档',
+  url: '链接',
+  session: '会话',
+  table: '表格',
+  other: '其他',
+}
+const sourceKindOrder: MemorySourceKind[] = ['code', 'doc', 'url', 'session', 'table', 'other']
 
 function MemoryLinkKindIcon({ kind }: { kind: MemoryLinkKind }) {
   if (kind === 'table') return <Table2 size={13} aria-hidden="true" />
@@ -612,6 +623,11 @@ function InformationWorkspaceInner({
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit')
   const [insertRefOpen, setInsertRefOpen] = useState(false)
   const [insertRefFilter, setInsertRefFilter] = useState('')
+  const [sourcesOpen, setSourcesOpen] = useState(false)
+  const [sourcesLoading, setSourcesLoading] = useState(false)
+  const [sourcesLoadedId, setSourcesLoadedId] = useState<string | null>(null)
+  const [draftSources, setDraftSources] = useState<MemorySourceRef[]>([])
+  const [sourcesTouched, setSourcesTouched] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [busy, setBusy] = useState(false)
   const [filesDirty, setFilesDirty] = useState(false)
@@ -1057,6 +1073,11 @@ function InformationWorkspaceInner({
       setDirty(false)
       setConflict(false)
       setInsertRefOpen(false)
+      setSourcesOpen(false)
+      setSourcesLoading(false)
+      setSourcesLoadedId(loaded.sources !== undefined ? loaded.id : null)
+      setDraftSources(loaded.sources ?? [])
+      setSourcesTouched(false)
       if (detailFetch.syncScope) {
         setSelection((current) => {
           if (loaded.status === 'archived') {
@@ -1378,6 +1399,23 @@ function InformationWorkspaceInner({
     }
   }
 
+  async function loadDetailSources(targetId: string) {
+    if (sourcesLoading) return
+    setSourcesLoading(true)
+    try {
+      const result = await api.memoryItem(targetId, undefined, { includeSources: true })
+      if (!alive.current || api.identityKey !== identity) return
+      const loaded = result.item
+      setDetail((current) => (current && current.id === loaded.id ? { ...current, sources: loaded.sources ?? [], sourceCount: loaded.sourceCount ?? loaded.sources?.length ?? 0 } : current))
+      setSourcesLoadedId(loaded.id)
+      setDraftSources((current) => (sourcesTouched ? current : (loaded.sources ?? [])))
+    } catch (caught) {
+      if (alive.current) setError(errorMessage(caught))
+    } finally {
+      if (alive.current) setSourcesLoading(false)
+    }
+  }
+
   async function save() {
     if (busy || detailLoading || readOnly || detail?.status === 'archived' || !dirty) return
     const current = assertCurrentDetail()
@@ -1391,6 +1429,15 @@ function InformationWorkspaceInner({
         aliasesTouched &&
         (values.aliases.length !== prevAliases.length ||
           values.aliases.some((entry, idx) => entry !== prevAliases[idx]))
+      const cleanedSources = sourcesTouched
+        ? draftSources
+            .map((entry) => ({
+              kind: entry.kind,
+              path: entry.path.trim(),
+              ...(entry.label?.trim() ? { label: entry.label.trim() } : {}),
+            }))
+            .filter((entry) => entry.path.length > 0)
+        : undefined
       const result = await api.updateMemoryItem(current.id, {
         expectedVersion: draftVersion ?? current.version,
         title: values.title,
@@ -1398,6 +1445,7 @@ function InformationWorkspaceInner({
         tags: values.tags,
         ...(parentChanged ? { parentId: draft.parentId } : {}),
         ...(aliasesChanged ? { aliases: values.aliases } : {}),
+        ...(cleanedSources !== undefined ? { sources: cleanedSources } : {}),
         content: values.content,
         status: current.status,
         pinned: draft.pinned,
@@ -1406,6 +1454,9 @@ function InformationWorkspaceInner({
       setDetail(result.item)
       setDraft(draftOf(result.item))
       setDraftVersion(result.item.version)
+      setSourcesLoadedId(result.item.id)
+      setDraftSources(result.item.sources ?? [])
+      setSourcesTouched(false)
       setDirty(false)
       setConflict(false)
       setRevision((currentRevision) => currentRevision + 1)
@@ -2892,6 +2943,43 @@ function InformationWorkspaceInner({
                 ) : null}
               </article>
               {relationStripNode}
+              {(detail.sourceCount ?? detail.sources?.length ?? 0) > 0 ? (
+                <details
+                  className="memory-sources-disclosure"
+                  open={sourcesOpen}
+                  onToggle={(event) => {
+                    const next = event.currentTarget.open
+                    setSourcesOpen(next)
+                    if (next && sourcesLoadedId !== detail.id && detail.sources === undefined) {
+                      void loadDetailSources(detail.id)
+                    }
+                  }}
+                >
+                  <summary>
+                    <span>溯源出处（{detail.sourceCount ?? detail.sources?.length ?? 0}）</span>
+                    <span className="memory-sources-hint">默认隐藏 · 仅溯源核对时展开</span>
+                  </summary>
+                  {sourcesLoading ? (
+                    <p className="memory-sources-empty">正在加载溯源出处…</p>
+                  ) : (detail.sources ?? []).length > 0 ? (
+                    <ul className="memory-sources-list">
+                      {(detail.sources ?? []).map((src, idx) => (
+                        <li key={`${src.kind}:${src.path}:${idx}`} className="memory-sources-item">
+                          <span className="memory-source-kind">{sourceKindLabels[src.kind]}</span>
+                          {src.kind === 'url' && /^https?:\/\//i.test(src.path) ? (
+                            <a className="memory-source-path" href={src.path} target="_blank" rel="noreferrer">{src.path}</a>
+                          ) : (
+                            <code className="memory-source-path">{src.path}</code>
+                          )}
+                          {src.label ? <span className="memory-source-label">{src.label}</span> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="memory-sources-empty">暂无溯源出处。</p>
+                  )}
+                </details>
+              ) : null}
             </div>
             {previewHeadings.length > 0 ? (
               <nav className="memory-toc-rail" aria-label="章节大纲">
@@ -2986,6 +3074,106 @@ function InformationWorkspaceInner({
                   </div>
                 </div>
               </div>
+              <details
+                className="memory-sources-disclosure memory-sources-editor"
+                open={sourcesOpen}
+                onToggle={(event) => {
+                  const next = event.currentTarget.open
+                  setSourcesOpen(next)
+                  if (next && sourcesLoadedId !== detail.id && (detail.sourceCount ?? 0) > 0 && detail.sources === undefined) {
+                    void loadDetailSources(detail.id)
+                  }
+                }}
+              >
+                <summary>
+                  <span>溯源出处（{sourcesTouched ? draftSources.length : (detail.sourceCount ?? draftSources.length)}）</span>
+                  <span className="memory-sources-hint">平时不暴露 · Agent 按需 --with-sources 读取</span>
+                </summary>
+                <div className="memory-sources-editor-body">
+                  {sourcesLoading ? (
+                    <p className="memory-sources-empty">正在加载溯源出处…</p>
+                  ) : (
+                    <>
+                      {draftSources.map((src, idx) => (
+                        <div key={`edit-src:${idx}`} className="memory-source-edit-row">
+                          <select
+                            aria-label="出处类型"
+                            className="memory-source-kind-select"
+                            value={src.kind}
+                            disabled={busy || detailLoading || editorReadOnly}
+                            onChange={(event) => {
+                              const nextKind = event.target.value as MemorySourceKind
+                              setDraftSources((rows) => rows.map((row, i) => (i === idx ? { ...row, kind: nextKind } : row)))
+                              setSourcesTouched(true)
+                              setDirty(true)
+                            }}
+                          >
+                            {sourceKindOrder.map((kind) => (
+                              <option key={kind} value={kind}>{sourceKindLabels[kind]}</option>
+                            ))}
+                          </select>
+                          <input
+                            aria-label="出处路径"
+                            className="memory-prop-input memory-source-path-input"
+                            placeholder="代码目录、文档路径或 URL…"
+                            value={src.path}
+                            disabled={busy || detailLoading || editorReadOnly}
+                            onChange={(event) => {
+                              const nextPath = event.target.value
+                              setDraftSources((rows) => rows.map((row, i) => (i === idx ? { ...row, path: nextPath } : row)))
+                              setSourcesTouched(true)
+                              setDirty(true)
+                            }}
+                          />
+                          <input
+                            aria-label="出处说明"
+                            className="memory-prop-input memory-source-label-input"
+                            placeholder="简短说明（可选）"
+                            value={src.label ?? ''}
+                            disabled={busy || detailLoading || editorReadOnly}
+                            onChange={(event) => {
+                              const nextLabel = event.target.value
+                              setDraftSources((rows) => rows.map((row, i) => (i === idx ? { ...row, label: nextLabel } : row)))
+                              setSourcesTouched(true)
+                              setDirty(true)
+                            }}
+                          />
+                          {!editorReadOnly ? (
+                            <Button
+                              type="button"
+                              variant="quiet"
+                              size="sm"
+                              disabled={busy || detailLoading}
+                              onClick={() => {
+                                setDraftSources((rows) => rows.filter((_, i) => i !== idx))
+                                setSourcesTouched(true)
+                                setDirty(true)
+                              }}
+                            >
+                              移除
+                            </Button>
+                          ) : null}
+                        </div>
+                      ))}
+                      {!editorReadOnly ? (
+                        <Button
+                          type="button"
+                          variant="quiet"
+                          size="sm"
+                          disabled={busy || detailLoading || draftSources.length >= 32}
+                          onClick={() => {
+                            setDraftSources((rows) => [...rows, { kind: 'code', path: '', label: '' }])
+                            setSourcesTouched(true)
+                            setDirty(true)
+                          }}
+                        >
+                          <Plus size={12} aria-hidden="true" />添加溯源出处
+                        </Button>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              </details>
             </fieldset>
             <div className="memory-content-field">
               <div className="memory-content-header">

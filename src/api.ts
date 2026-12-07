@@ -1905,8 +1905,9 @@ export class PlatformApi {
   async memoryIndex(input: MemoryIndexInput = {}, signal?: AbortSignal) { return this.request('/memory/index' + this.memoryQuery(input), undefined, signal, parseMemoryIndexResponse) }
   async memoryTree(input: MemoryTreeInput = {}, signal?: AbortSignal) { return this.request('/memory/tree' + this.memoryQuery(input), undefined, signal, parseMemoryTreeResponse) }
   async memorySearch(input: MemorySearchInput, signal?: AbortSignal) { return this.request('/memory/search', input, signal, parseMemorySearchResponse) }
-  async memoryItem(id: string, signal?: AbortSignal) {
-    const result = await this.request(`/memory/items/${encodeURIComponent(id)}`, undefined, signal, parseMemoryItemResponse)
+  async memoryItem(id: string, signal?: AbortSignal, options?: { includeSources?: boolean }) {
+    const query = options?.includeSources ? '?includeSources=true' : ''
+    const result = await this.request(`/memory/items/${encodeURIComponent(id)}${query}`, undefined, signal, parseMemoryItemResponse)
     if (result.item.id !== id) throw new ApiError('返回的记忆与请求不一致。', 0, 'INVALID_RESPONSE')
     return result
   }

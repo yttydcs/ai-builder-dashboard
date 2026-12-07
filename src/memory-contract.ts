@@ -44,6 +44,13 @@ export type MemoryHeading = {
 }
 
 export type MemoryLinkKind = 'memory' | 'table' | 'file' | 'drive_file' | 'script' | 'script_run' | 'session'
+export type MemorySourceKind = 'code' | 'doc' | 'url' | 'session' | 'table' | 'other'
+
+export type MemorySourceRef = {
+  kind: MemorySourceKind
+  path: string
+  label?: string
+}
 
 export type MemoryLinkRef = {
   kind: MemoryLinkKind
@@ -74,6 +81,7 @@ export type MemoryItemSummary = {
   parentId?: string
   sortOrder?: number
   aliases?: string[]
+  sourceCount?: number
   childCount?: number
   linkCount?: number
   backlinkCount?: number
@@ -100,6 +108,7 @@ export type MemoryTreeNode = MemoryItemSummary & {
 
 export type MemoryItemDetail = MemoryItemSummary & {
   content: string
+  sources?: MemorySourceRef[]
   ancestors?: MemoryNodeRef[]
   children?: MemoryNodeRef[]
   links?: MemoryLinkRef[]
@@ -141,6 +150,7 @@ export type MemoryRevision = {
   title: string
   summary: string
   tags: string[]
+  sources?: MemorySourceRef[]
   content: string
   size: number
   updatedBy: string
@@ -199,6 +209,7 @@ export type MemoryCreateInput = {
   content: string
   status?: MemoryStatus
   pinned?: boolean
+  sources?: MemorySourceRef[]
   sourceSessionId?: string
 }
 
@@ -210,6 +221,7 @@ export type MemoryUpdateInput = {
   parentId?: string
   sortOrder?: number
   aliases?: string[]
+  sources?: MemorySourceRef[]
   content: string
   status: MemoryStatus
   pinned: boolean
@@ -313,6 +325,22 @@ function optionalItemId(value: unknown): string | undefined {
   return value === undefined || value === null || value === '' ? undefined : itemId(value)
 }
 const memoryLinkKinds = new Set<MemoryLinkKind>(['memory', 'table', 'file', 'drive_file', 'script', 'script_run', 'session'])
+const memorySourceKinds = new Set<MemorySourceKind>(['code', 'doc', 'url', 'session', 'table', 'other'])
+function sourceKindValue(value: unknown): MemorySourceKind {
+  if (typeof value !== 'string' || !memorySourceKinds.has(value as MemorySourceKind)) {
+    throw new MemoryContractError('记忆服务返回了未知溯源类型。')
+  }
+  return value as MemorySourceKind
+}
+function parseMemorySourceRef(value: unknown): MemorySourceRef {
+  const data = record(value, '溯源出处')
+  const label = optionalText(data.label, '出处说明')
+  return {
+    kind: sourceKindValue(data.kind),
+    path: filled(data.path, '出处路径'),
+    ...(label ? { label } : {}),
+  }
+}
 function linkKindValue(value: unknown): MemoryLinkKind {
   if (typeof value !== 'string' || !memoryLinkKinds.has(value as MemoryLinkKind)) {
     throw new MemoryContractError('记忆服务返回了未知引用类型。')
@@ -446,6 +474,7 @@ export function parseMemoryItemSummary(value: unknown): MemoryItemSummary {
   const parentId = optionalItemId(data.parentId)
   const sortOrder = data.sortOrder === undefined || data.sortOrder === null ? undefined : signedInteger(data.sortOrder, '排序权重')
   const aliases = data.aliases === undefined || data.aliases === null ? undefined : strings(data.aliases, '别名')
+  const sourceCount = data.sourceCount === undefined || data.sourceCount === null ? undefined : integer(data.sourceCount, '溯源出处数', 0)
   const childCount = data.childCount === undefined || data.childCount === null ? undefined : integer(data.childCount, '子文档数', 0)
   const linkCount = data.linkCount === undefined || data.linkCount === null ? undefined : integer(data.linkCount, '引用数', 0)
   const backlinkCount = data.backlinkCount === undefined || data.backlinkCount === null ? undefined : integer(data.backlinkCount, '被引用数', 0)
@@ -459,6 +488,7 @@ export function parseMemoryItemSummary(value: unknown): MemoryItemSummary {
     ...(parentId ? { parentId } : {}),
     ...(sortOrder !== undefined ? { sortOrder } : {}),
     ...(aliases !== undefined ? { aliases } : {}),
+    ...(sourceCount !== undefined ? { sourceCount } : {}),
     ...(childCount !== undefined ? { childCount } : {}),
     ...(linkCount !== undefined ? { linkCount } : {}),
     ...(backlinkCount !== undefined ? { backlinkCount } : {}),
@@ -482,6 +512,7 @@ export function parseMemoryItemSummary(value: unknown): MemoryItemSummary {
 
 export function parseMemoryItemDetail(value: unknown): MemoryItemDetail {
   const data = record(value, '记忆详情')
+  const sources = data.sources === undefined || data.sources === null ? undefined : list(data.sources, '溯源出处').map(parseMemorySourceRef)
   const ancestors = data.ancestors === undefined || data.ancestors === null ? undefined : list(data.ancestors, '祖先路径').map(parseMemoryNodeRef)
   const children = data.children === undefined || data.children === null ? undefined : list(data.children, '子文档').map(parseMemoryNodeRef)
   const links = data.links === undefined || data.links === null ? undefined : list(data.links, '引用列表').map(parseMemoryLinkRef)
@@ -489,6 +520,7 @@ export function parseMemoryItemDetail(value: unknown): MemoryItemDetail {
   return {
     ...parseMemoryItemSummary(data),
     content: text(data.content, '正文'),
+    ...(sources !== undefined ? { sources } : {}),
     ...(ancestors !== undefined ? { ancestors } : {}),
     ...(children !== undefined ? { children } : {}),
     ...(links !== undefined ? { links } : {}),
@@ -516,11 +548,13 @@ export function parseMemoryTreeResponse(value: unknown): MemoryTreeResponse {
 
 export function parseMemoryRevision(value: unknown): MemoryRevision {
   const data = record(value, '记忆修订')
+  const sources = data.sources === undefined || data.sources === null ? undefined : list(data.sources, '修订溯源').map(parseMemorySourceRef)
   return {
     version: integer(data.version, '修订版本', 1),
     title: filled(data.title, '修订标题'),
     summary: filled(data.summary, '修订简介'),
     tags: tags(data.tags),
+    ...(sources !== undefined ? { sources } : {}),
     content: text(data.content, '修订正文'),
     size: integer(data.size, '修订大小'),
     updatedBy: filled(data.updatedBy, '修订者'),

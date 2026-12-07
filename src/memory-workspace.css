@@ -297,3 +297,102 @@
 .memory-save-form .configuration-content-editor { --configuration-editor-min-height: 220px }
 .memory-save-reply { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0 }
 .memory-save-reply .rail-hint { padding: 0 }
+
+.memory-sources-disclosure {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-muted, rgba(127, 127, 127, 0.04));
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.memory-sources-disclosure > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  user-select: none;
+  list-style: none;
+}
+
+.memory-sources-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.memory-sources-hint {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.memory-sources-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memory-sources-item {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 1.4;
+}
+
+.memory-source-kind {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.memory-source-path {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  word-break: break-all;
+  color: var(--text);
+}
+
+.memory-source-label {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.memory-sources-empty {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+.memory-sources-editor-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memory-source-edit-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1.5fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.memory-source-kind-select {
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 6px;
+}

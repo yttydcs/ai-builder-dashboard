@@ -394,4 +394,45 @@ describe('shared memory contract', () => {
       ].join('\n'),
     )
   })
+
+  it('parses hidden provenance sources and passes includeSources only when explicitly requested', async () => {
+    const parsedSummary = parseMemoryItemSummary({ ...summary, sourceCount: 2 })
+    expect(parsedSummary.sourceCount).toBe(2)
+
+    const parsedDetail = parseMemoryItemDetail({
+      ...summary,
+      sourceCount: 2,
+      content: '# Clean body',
+      sources: [
+        { kind: 'code', path: 'repo/server/internal/a.go', label: '核心实现' },
+        { kind: 'doc', path: 'docs/specs/a.md' },
+      ],
+    })
+    expect(parsedDetail.sources).toEqual([
+      { kind: 'code', path: 'repo/server/internal/a.go', label: '核心实现' },
+      { kind: 'doc', path: 'docs/specs/a.md' },
+    ])
+    expect(() =>
+      parseMemoryItemDetail({ ...summary, content: 'x', sources: [{ kind: 'bad', path: 'a' }] }),
+    ).toThrow(MemoryContractError)
+
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        urls.push(input)
+        return new Response(
+          JSON.stringify({ item: { ...summary, sourceCount: 1, content: 'clean' } }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }),
+    )
+    const api = new PlatformApi('https://controller.example')
+    await api.memoryItem(summary.id)
+    await api.memoryItem(summary.id, undefined, { includeSources: true })
+    expect(urls).toEqual([
+      `https://controller.example/api/v1/memory/items/${summary.id}`,
+      `https://controller.example/api/v1/memory/items/${summary.id}?includeSources=true`,
+    ])
+  })
 })
