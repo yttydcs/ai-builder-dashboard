@@ -584,6 +584,14 @@ function parseProject(value: unknown): Project {
           string(poolId, '账号池 ID'),
         ]),
       )
+  const gitCredentialIds = data.gitCredentialIds === undefined || data.gitCredentialIds === null
+    ? undefined
+    : Object.fromEntries(
+        Object.entries(object(data.gitCredentialIds, '按域名 Git 凭据')).map(([host, credId]) => [
+          host,
+          string(credId, 'Git 凭据 ID'),
+        ]),
+      )
   return {
     id: identifier(data.id, '项目 ID'),
     name: string(data.name, '项目名称'),
@@ -595,6 +603,7 @@ function parseProject(value: unknown): Project {
     ...(data.defaultWorktree === undefined ? {} : { defaultWorktree: boolean(data.defaultWorktree, '默认启用 Worktree') }),
     superAgentSessionId: optionalString(data.superAgentSessionId, '常驻总控会话'),
     gitCredentialId: optionalString(data.gitCredentialId, 'Git 凭据'),
+    ...(gitCredentialIds === undefined ? {} : { gitCredentialIds }),
     ...(data.repoManifest === undefined || data.repoManifest === null ? {} : { repoManifest: parseRepoManifest(data.repoManifest) }),
     ...(memoryLibraryIds === undefined ? {} : { memoryLibraryIds }),
     ...(accountPoolIds === undefined ? {} : { accountPoolIds }),

@@ -424,6 +424,7 @@ export type Project = {
   defaultWorktree?: boolean
   superAgentSessionId?: string
   gitCredentialId?: string
+  gitCredentialIds?: Record<string, string>
   repoManifest?: RepoManifest
   memoryLibraryIds?: string[]
   accountPoolIds?: Record<string, string>
@@ -461,6 +462,7 @@ export type CreateProjectInput = {
   name: string
   description?: string
   gitCredentialId?: string
+  gitCredentialIds?: Record<string, string>
   repoManifest?: RepoManifest
   memoryLibraryIds?: string[]
   initialLocations?: ProjectLocationInput[]
@@ -475,6 +477,7 @@ export type UpdateProjectInput = {
   defaultWorktree?: boolean
   superAgentSessionId?: string
   gitCredentialId?: string
+  gitCredentialIds?: Record<string, string>
   repoManifest?: RepoManifest
   memoryLibraryIds?: string[]
   boundDevices?: ProjectBoundDevice[]

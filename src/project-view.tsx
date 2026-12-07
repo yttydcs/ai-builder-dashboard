@@ -95,6 +95,81 @@ type PendingConfirm =
   | { kind: 'leave' }
   | { kind: 'invitation'; id: string; role: InvitationRole; email?: string }
 
+function extractGitRemoteHost(remote?: string): { hostPort: string; hostname: string } | null {
+  const trimmed = (remote ?? '').trim()
+  if (!trimmed) return null
+  if (trimmed.includes('://')) {
+    try {
+      const parsed = new URL(trimmed)
+      if (!parsed.host || parsed.protocol === 'file:') return null
+      return { hostPort: parsed.host.toLowerCase(), hostname: parsed.hostname.toLowerCase() }
+    } catch {
+      return null
+    }
+  }
+  const colonIdx = trimmed.indexOf(':')
+  if (colonIdx > 4 && trimmed.startsWith('git@')) {
+    const host = trimmed.slice(4, colonIdx).trim().toLowerCase()
+    if (host && !host.includes('/') && !host.includes('\\')) {
+      return { hostPort: host, hostname: host }
+    }
+  }
+  return null
+}
+
+function resolveRepoGitCredentialId(
+  remote: string | undefined,
+  defaultCredId: string | undefined,
+  hostCreds: Record<string, string> | undefined,
+): string {
+  if (hostCreds) {
+    const extracted = extractGitRemoteHost(remote)
+    if (extracted) {
+      const exact = hostCreds[extracted.hostPort]
+      if (exact) return exact
+      if (extracted.hostname !== extracted.hostPort) {
+        const bare = hostCreds[extracted.hostname]
+        if (bare) return bare
+      }
+    }
+  }
+  return defaultCredId ?? ''
+}
+
+function collectManifestGitHosts(
+  primaryUrl: string | undefined,
+  subrepos: ReadonlyArray<{ remoteUrl?: string }> | undefined,
+  hostCreds: Record<string, string> | undefined,
+  extraHosts?: readonly string[],
+): string[] {
+  const set = new Set<string>()
+  const addRemote = (remote?: string) => {
+    const extracted = extractGitRemoteHost(remote)
+    if (extracted?.hostPort) set.add(extracted.hostPort)
+  }
+  addRemote(primaryUrl)
+  for (const sr of subrepos ?? []) addRemote(sr.remoteUrl)
+  for (const [host, credId] of Object.entries(hostCreds ?? {})) {
+    const clean = host.trim().toLowerCase()
+    if (clean && credId) set.add(clean)
+  }
+  for (const host of extraHosts ?? []) {
+    const clean = host.trim().toLowerCase()
+    if (clean) set.add(clean)
+  }
+  return [...set].sort((a, b) => a.localeCompare(b))
+}
+
+function normalizeGitCredentialMap(input: Record<string, string>): Record<string, string> {
+  const cleaned: Record<string, string> = {}
+  for (const [host, credId] of Object.entries(input)) {
+    const cleanHost = host.trim().toLowerCase()
+    const cleanCred = credId.trim()
+    if (cleanHost && cleanCred) cleaned[cleanHost] = cleanCred
+  }
+  return cleaned
+}
+
 const inviteRoleOptions: ChoiceOption<InvitationRole>[] = [
   { value: 'viewer', label: '可查看 (viewer)', description: roleDescriptions.viewer },
   { value: 'editor', label: '可新建 (editor)', description: roleDescriptions.editor },
@@ -419,6 +494,7 @@ function ProjectViewInner({
   const [repoPrimaryBranch, setRepoPrimaryBranch] = useState('')
   const [repoSubrepos, setRepoSubrepos] = useState<Array<{ relPath: string; remoteUrl: string; defaultBranch: string }>>([])
   const [repoCredId, setRepoCredId] = useState('')
+  const [repoHostCreds, setRepoHostCreds] = useState<Array<{ host: string; credentialId: string }>>([])
   const [repoBusy, setRepoBusy] = useState(false)
   const [repoError, setRepoError] = useState<string | null>(null)
   const [runningScriptId, setRunningScriptId] = useState<string | null>(null)
@@ -477,6 +553,11 @@ function ProjectViewInner({
   const [defaultWorktree, setDefaultWorktree] = useState(Boolean(effectiveProject.defaultWorktree))
   const [superAgentSessionId, setSuperAgentSessionId] = useState(effectiveProject.superAgentSessionId ?? '')
   const [gitCredentialId, setGitCredentialId] = useState(effectiveProject.gitCredentialId ?? '')
+  const [gitCredentialIds, setGitCredentialIds] = useState<Record<string, string>>(
+    () => ({ ...(effectiveProject.gitCredentialIds ?? {}) }),
+  )
+  const [customGitHostInput, setCustomGitHostInput] = useState('')
+  const [extraGitHosts, setExtraGitHosts] = useState<string[]>([])
   const [projectAccountPoolIds, setProjectAccountPoolIds] = useState<Record<string, string>>(
     () => ({ ...(effectiveProject.accountPoolIds ?? {}) }),
   )
@@ -564,6 +645,11 @@ function ProjectViewInner({
       .filter(([, poolId]) => Boolean(poolId))
       .sort(([a], [b]) => a.localeCompare(b)),
   )
+  const effectiveGitCredentialIdsKey = JSON.stringify(
+    Object.entries(effectiveProject.gitCredentialIds ?? {})
+      .filter(([host, credId]) => Boolean(host.trim() && credId.trim()))
+      .sort(([a], [b]) => a.localeCompare(b)),
+  )
 
   useEffect(() => {
     setDefaultMachineId(effectiveProject.defaultMachineId ?? '')
@@ -573,9 +659,12 @@ function ProjectViewInner({
     setDefaultWorktree(Boolean(effectiveProject.defaultWorktree))
     setSuperAgentSessionId(effectiveProject.superAgentSessionId ?? '')
     setGitCredentialId(effectiveProject.gitCredentialId ?? '')
+    setGitCredentialIds({ ...(effectiveProject.gitCredentialIds ?? {}) })
+    setExtraGitHosts([])
+    setCustomGitHostInput('')
     setProjectAccountPoolIds({ ...(effectiveProject.accountPoolIds ?? {}) })
     setDefaultsError(null)
-  }, [effectiveProject.id, effectiveProject.defaultMachineId, effectiveProject.defaultHarnessId, effectiveProject.defaultModelId, effectiveProject.defaultAutoApprove, effectiveProject.defaultWorktree, effectiveProject.superAgentSessionId, effectiveProject.gitCredentialId, effectiveAccountPoolIdsKey])
+  }, [effectiveProject.id, effectiveProject.defaultMachineId, effectiveProject.defaultHarnessId, effectiveProject.defaultModelId, effectiveProject.defaultAutoApprove, effectiveProject.defaultWorktree, effectiveProject.superAgentSessionId, effectiveProject.gitCredentialId, effectiveGitCredentialIdsKey, effectiveAccountPoolIdsKey])
 
   const effectiveLocMachineId = useMemo(() => {
     if (locMachineId && ownedMachines.some((m) => m.id === locMachineId)) return locMachineId
@@ -1026,18 +1115,57 @@ function ProjectViewInner({
         icon: <KeyRound size={13} />,
       })),
     ]
-    if (gitCredentialId && !eligible.some((cred) => cred.id === gitCredentialId)) {
-      list.push({
-        value: gitCredentialId,
-        label: gitCredentialId,
-        description: '已绑定凭据',
-        icon: <KeyRound size={13} />,
-      })
+    const referencedIds = new Set<string>()
+    if (gitCredentialId) referencedIds.add(gitCredentialId)
+    for (const id of Object.values(gitCredentialIds)) if (id) referencedIds.add(id)
+    for (const row of repoHostCreds) if (row.credentialId) referencedIds.add(row.credentialId)
+    for (const id of referencedIds) {
+      if (!eligible.some((cred) => cred.id === id)) {
+        list.push({
+          value: id,
+          label: id,
+          description: '已绑定凭据',
+          icon: <KeyRound size={13} />,
+        })
+      }
     }
     return list
-  }, [credentials, gitCredentialId])
+  }, [credentials, gitCredentialId, gitCredentialIds, repoHostCreds])
 
-  const showGitCredentialField = isOwner && Boolean((credentials && credentials.length > 0) || effectiveProject.gitCredentialId || locations.some((loc) => loc.mode === 'managed'))
+  const hostGitCredentialOptions: ChoiceOption<string>[] = useMemo(
+    () => [
+      { value: NONE_OPTION, label: '跟随默认 Git 凭据' },
+      ...gitCredentialOptions.slice(1),
+    ],
+    [gitCredentialOptions],
+  )
+
+  const hasBoundGitCredentials = Boolean(
+    effectiveProject.gitCredentialId ||
+    Object.values(effectiveProject.gitCredentialIds ?? {}).some((id) => Boolean(id)),
+  )
+
+  const showGitCredentialField = isOwner && Boolean((credentials && credentials.length > 0) || hasBoundGitCredentials || locations.some((loc) => loc.mode === 'managed'))
+
+  const settingsGitHosts = useMemo(
+    () =>
+      collectManifestGitHosts(
+        effectiveProject.repoManifest?.primaryRemoteUrl,
+        effectiveProject.repoManifest?.subrepos,
+        gitCredentialIds,
+        extraGitHosts,
+      ),
+    [effectiveProject.repoManifest, gitCredentialIds, extraGitHosts],
+  )
+
+  const normalizedDraftGitCredentialIds = useMemo(
+    () => normalizeGitCredentialMap(gitCredentialIds),
+    [gitCredentialIds],
+  )
+  const normalizedDraftGitCredentialIdsKey = JSON.stringify(
+    Object.entries(normalizedDraftGitCredentialIds).sort(([a], [b]) => a.localeCompare(b)),
+  )
+  const gitCredentialIdsDirty = isOwner && normalizedDraftGitCredentialIdsKey !== effectiveGitCredentialIdsKey
 
   const accountPoolProvidersList = useMemo(() => {
     const map = new Map<string, AccountPool[]>()
@@ -1080,6 +1208,7 @@ function ProjectViewInner({
     defaultWorktree !== Boolean(effectiveProject.defaultWorktree) ||
     superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '') ||
     (isOwner && gitCredentialId !== (effectiveProject.gitCredentialId ?? '')) ||
+    gitCredentialIdsDirty ||
     accountPoolIdsDirty
 
   async function saveProjectDefaults(event: FormEvent) {
@@ -1097,6 +1226,7 @@ function ProjectViewInner({
         ...(defaultWorktree !== Boolean(effectiveProject.defaultWorktree) ? { defaultWorktree } : {}),
         ...(superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '') ? { superAgentSessionId } : {}),
         ...(isOwner && gitCredentialId !== (effectiveProject.gitCredentialId ?? '') ? { gitCredentialId } : {}),
+        ...(gitCredentialIdsDirty ? { gitCredentialIds: normalizedDraftGitCredentialIds } : {}),
         ...(accountPoolIdsDirty ? { accountPoolIds: normalizedDraftAccountPoolIds } : {}),
       }
       await onUpdateProject(targetProjectId, patch)
@@ -1148,7 +1278,7 @@ function ProjectViewInner({
     effectiveProject.repoManifest?.primaryRemoteUrl?.trim() ||
     effectiveProject.repoManifest?.subrepos?.length,
   )
-  const repoManifestLockedByCredential = Boolean(effectiveProject.gitCredentialId && !isOwner)
+  const repoManifestLockedByCredential = Boolean(hasBoundGitCredentials && !isOwner)
 
   const probedManifestCandidate = useMemo(() => {
     for (const loc of locations) {
@@ -1174,6 +1304,14 @@ function ProjectViewInner({
       })),
     )
     setRepoCredId(effectiveProject.gitCredentialId ?? '')
+    const existingHostMap = effectiveProject.gitCredentialIds ?? {}
+    const detectedHosts = collectManifestGitHosts(source?.primaryRemoteUrl, source?.subrepos, existingHostMap)
+    setRepoHostCreds(
+      detectedHosts.map((host) => ({
+        host,
+        credentialId: existingHostMap[host] ?? '',
+      })),
+    )
     setRepoError(null)
     setRepoModalOpen(true)
   }
@@ -1194,6 +1332,26 @@ function ProjectViewInner({
         return
       }
     }
+    const nextHostCreds: Record<string, string> = {}
+    for (const row of repoHostCreds) {
+      const host = row.host.trim().toLowerCase()
+      const credId = row.credentialId.trim()
+      if (!host && !credId) continue
+      if (!host && credId) {
+        setRepoError('按域名匹配 Git 凭据时需填写域名（如 github.com 或 git.example.com:20443）。')
+        return
+      }
+      if (host && credId) {
+        if (nextHostCreds[host]) {
+          setRepoError(`存在重复的 Git 域名规则：${host}`)
+          return
+        }
+        nextHostCreds[host] = credId
+      }
+    }
+    const nextHostCredsKey = JSON.stringify(
+      Object.entries(nextHostCreds).sort(([a], [b]) => a.localeCompare(b)),
+    )
     const primaryUrl = repoPrimaryUrl.trim()
     const primaryBranch = repoPrimaryBranch.trim()
     const nextManifest: RepoManifest = {
@@ -1208,10 +1366,12 @@ function ProjectViewInner({
       await onUpdateProject(targetProjectId, {
         repoManifest: nextManifest,
         ...(isOwner && repoCredId !== (effectiveProject.gitCredentialId ?? '') ? { gitCredentialId: repoCredId } : {}),
+        ...(isOwner && nextHostCredsKey !== effectiveGitCredentialIdsKey ? { gitCredentialIds: nextHostCreds } : {}),
       })
       if (activeProjectIdRef.current !== targetProjectId) return
       setRepoModalOpen(false)
       setGitCredentialId(repoCredId)
+      setGitCredentialIds(nextHostCreds)
       toast.success('已保存项目代码仓库配置')
     } catch (caught) {
       if (activeProjectIdRef.current === targetProjectId) {
@@ -1904,12 +2064,20 @@ function ProjectViewInner({
                                 <span>{effectiveProject.repoManifest.defaultBranch}</span>
                               </span>
                             ) : null}
-                            {effectiveProject.gitCredentialId ? (
-                              <span className="muted-tag">
-                                <KeyRound size={11} aria-hidden="true" />
-                                <span>{(credentials ?? []).find((c) => c.id === effectiveProject.gitCredentialId)?.name ?? '已绑定凭据'}</span>
-                              </span>
-                            ) : null}
+                            {(() => {
+                              const matchedId = resolveRepoGitCredentialId(
+                                effectiveProject.repoManifest?.primaryRemoteUrl,
+                                effectiveProject.gitCredentialId,
+                                effectiveProject.gitCredentialIds,
+                              )
+                              if (!matchedId) return null
+                              return (
+                                <span className="muted-tag">
+                                  <KeyRound size={11} aria-hidden="true" />
+                                  <span>{(credentials ?? []).find((c) => c.id === matchedId)?.name ?? '已绑定凭据'}</span>
+                                </span>
+                              )
+                            })()}
                           </div>
                           <Tooltip content={effectiveProject.repoManifest.primaryRemoteUrl}>
                             <span className="mono flat-row-sub repo-remote-url">
@@ -1919,25 +2087,38 @@ function ProjectViewInner({
                         </div>
                       </div>
                     ) : null}
-                    {(effectiveProject.repoManifest?.subrepos ?? []).map((sr) => (
-                      <div className="flat-row repo-manifest-row" key={sr.relPath}>
-                        <div className="flat-row-main">
-                          <div className="flat-row-title">
-                            <Layers size={14} aria-hidden="true" />
-                            <strong className="mono">{sr.relPath}</strong>
-                            {sr.defaultBranch ? (
-                              <span className="dir-meta-tag">
-                                <GitBranch size={11} aria-hidden="true" />
-                                <span>{sr.defaultBranch}</span>
-                              </span>
-                            ) : null}
+                    {(effectiveProject.repoManifest?.subrepos ?? []).map((sr) => {
+                      const matchedCredId = resolveRepoGitCredentialId(
+                        sr.remoteUrl,
+                        effectiveProject.gitCredentialId,
+                        effectiveProject.gitCredentialIds,
+                      )
+                      return (
+                        <div className="flat-row repo-manifest-row" key={sr.relPath}>
+                          <div className="flat-row-main">
+                            <div className="flat-row-title">
+                              <Layers size={14} aria-hidden="true" />
+                              <strong className="mono">{sr.relPath}</strong>
+                              {sr.defaultBranch ? (
+                                <span className="dir-meta-tag">
+                                  <GitBranch size={11} aria-hidden="true" />
+                                  <span>{sr.defaultBranch}</span>
+                                </span>
+                              ) : null}
+                              {matchedCredId ? (
+                                <span className="muted-tag">
+                                  <KeyRound size={11} aria-hidden="true" />
+                                  <span>{(credentials ?? []).find((c) => c.id === matchedCredId)?.name ?? '已绑定凭据'}</span>
+                                </span>
+                              ) : null}
+                            </div>
+                            <Tooltip content={sr.remoteUrl}>
+                              <span className="mono flat-row-sub repo-remote-url">{sr.remoteUrl}</span>
+                            </Tooltip>
                           </div>
-                          <Tooltip content={sr.remoteUrl}>
-                            <span className="mono flat-row-sub repo-remote-url">{sr.remoteUrl}</span>
-                          </Tooltip>
                         </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 ) : probedManifestCandidate && canManage && onUpdateProject && !repoManifestLockedByCredential ? (
                   <div className="flat-list">
@@ -2355,18 +2536,82 @@ function ProjectViewInner({
                       </FormField>
                     ) : null}
                     {showGitCredentialField ? (
-                      <FormField className="field-block" label="Git 凭据" hint="托管节点拉取私有仓库时使用，凭据绝不写入仓库配置。">
-                        <SelectControl
-                          label="Git 凭据"
-                          value={gitCredentialId || NONE_OPTION}
-                          options={gitCredentialOptions}
-                          disabled={defaultsBusy}
-                          onChange={(next) => {
-                            setGitCredentialId(next === NONE_OPTION ? '' : next)
-                            setDefaultsError(null)
-                          }}
-                        />
-                      </FormField>
+                      <>
+                        <FormField className="field-block" label="Git 凭据" hint="托管节点拉取私有仓库时默认使用，凭据绝不写入仓库配置。">
+                          <SelectControl
+                            label="Git 凭据"
+                            value={gitCredentialId || NONE_OPTION}
+                            options={gitCredentialOptions}
+                            disabled={defaultsBusy}
+                            onChange={(next) => {
+                              setGitCredentialId(next === NONE_OPTION ? '' : next)
+                              setDefaultsError(null)
+                            }}
+                          />
+                        </FormField>
+                        <div className="project-account-pools-block" aria-label="按域名匹配 Git 凭据（可选）">
+                          <div className="project-account-pools-head">
+                            <span className="project-account-pools-title">按域名匹配 Git 凭据（可选）</span>
+                            <FieldHelpTooltip content="多仓库跨 GitHub / 自建 GitLab 等平台时，按 host 或 host:port 指定专属凭据；未配置时自动回退到上方默认 Git 凭据。" />
+                          </div>
+                          {settingsGitHosts.length > 0 ? (
+                            <div className="project-account-pools-grid">
+                              {settingsGitHosts.map((host) => {
+                                const currentVal = gitCredentialIds[host] ?? ''
+                                return (
+                                  <div className="project-account-pool-row" key={host}>
+                                    <span className="project-account-pool-provider mono">{host}</span>
+                                    <SelectControl
+                                      label={`${host} Git 凭据`}
+                                      value={currentVal || NONE_OPTION}
+                                      options={hostGitCredentialOptions}
+                                      disabled={defaultsBusy}
+                                      onChange={(next) => {
+                                        setGitCredentialIds((prev) => {
+                                          const copy = { ...prev }
+                                          if (next === NONE_OPTION) {
+                                            delete copy[host]
+                                          } else {
+                                            copy[host] = next
+                                          }
+                                          return copy
+                                        })
+                                        setDefaultsError(null)
+                                      }}
+                                    />
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          ) : null}
+                          <div className="repo-subrepo-row">
+                            <input
+                              type="text"
+                              className="mono"
+                              value={customGitHostInput}
+                              disabled={defaultsBusy}
+                              placeholder="添加域名，如 github.com 或 git.example.com:20443"
+                              aria-label="新增 Git 凭据匹配域名"
+                              onChange={(event) => setCustomGitHostInput(event.target.value)}
+                            />
+                            <Button
+                              size="sm"
+                              variant="quiet"
+                              disabled={defaultsBusy || !customGitHostInput.trim()}
+                              onClick={() => {
+                                const clean = customGitHostInput.trim().toLowerCase()
+                                if (!clean) return
+                                setExtraGitHosts((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+                                setCustomGitHostInput('')
+                                setDefaultsError(null)
+                              }}
+                            >
+                              <Plus size={13} />
+                              <span>添加域名</span>
+                            </Button>
+                          </div>
+                        </div>
+                      </>
                     ) : null}
                     <FormField className="field-block" label="默认目录隔离" hint="关闭时默认在主工作目录直接开发（复用本地依赖与缓存）；开启后新建对话默认启用独立 Git Worktree">
                       <SwitchControl
@@ -2755,16 +3000,77 @@ function ProjectViewInner({
               )}
             </FormField>
 
-            {isOwner && ((credentials && credentials.length > 0) || effectiveProject.gitCredentialId) ? (
-              <FormField className="field-block" label="Git 凭据" hint="拉取私有仓库时由节点在单次进程内存中使用，绝不写入 .git/config。">
-                <SelectControl
-                  label="仓库 Git 凭据"
-                  value={repoCredId || NONE_OPTION}
-                  options={gitCredentialOptions}
-                  disabled={repoBusy}
-                  onChange={(next) => setRepoCredId(next === NONE_OPTION ? '' : next)}
-                />
-              </FormField>
+            {isOwner && ((credentials && credentials.length > 0) || hasBoundGitCredentials) ? (
+              <>
+                <FormField className="field-block" label="默认 Git 凭据" hint="拉取私有仓库时由节点在单次进程内存中使用，绝不写入 .git/config。">
+                  <SelectControl
+                    label="仓库 Git 凭据"
+                    value={repoCredId || NONE_OPTION}
+                    options={gitCredentialOptions}
+                    disabled={repoBusy}
+                    onChange={(next) => setRepoCredId(next === NONE_OPTION ? '' : next)}
+                  />
+                </FormField>
+                <FormField
+                  className="field-block"
+                  label="按域名匹配 Git 凭据（可选）"
+                  hint="跨多个 Git 平台（如同时包含 GitHub 与自建 GitLab）时，按 host 或 host:port 分别指定凭据。"
+                  action={
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={repoBusy}
+                      onClick={() => setRepoHostCreds((cur) => [...cur, { host: '', credentialId: '' }])}
+                    >
+                      <Plus size={13} />
+                      <span>添加域名</span>
+                    </Button>
+                  }
+                >
+                  {repoHostCreds.length > 0 ? (
+                    <div className="repo-subrepo-list">
+                      {repoHostCreds.map((row, idx) => (
+                        <div className="repo-subrepo-row" key={idx}>
+                          <input
+                            type="text"
+                            className="mono"
+                            value={row.host}
+                            disabled={repoBusy}
+                            placeholder="域名，如 github.com 或 git.example.com:20443"
+                            aria-label={`Git 凭据域名 ${idx + 1}`}
+                            onChange={(event) => {
+                              const nextVal = event.target.value
+                              setRepoHostCreds((cur) => cur.map((item, i) => (i === idx ? { ...item, host: nextVal } : item)))
+                            }}
+                          />
+                          <SelectControl
+                            label={`Git 域名凭据 ${idx + 1}`}
+                            value={row.credentialId || NONE_OPTION}
+                            options={hostGitCredentialOptions}
+                            disabled={repoBusy}
+                            onChange={(next) => {
+                              const nextVal = next === NONE_OPTION ? '' : next
+                              setRepoHostCreds((cur) => cur.map((item, i) => (i === idx ? { ...item, credentialId: nextVal } : item)))
+                            }}
+                          />
+                          <Button
+                            size="sm"
+                            variant="quiet"
+                            disabled={repoBusy}
+                            aria-label={`移除域名规则 ${idx + 1}`}
+                            title="移除域名规则"
+                            onClick={() => setRepoHostCreds((cur) => cur.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 size={14} />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="repo-subrepo-empty">未配置域名规则，所有仓库将统一使用上方默认 Git 凭据。</div>
+                  )}
+                </FormField>
+              </>
             ) : null}
 
             {repoError ? <Notice tone="error">{repoError}</Notice> : null}

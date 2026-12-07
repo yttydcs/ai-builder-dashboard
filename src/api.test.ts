@@ -526,7 +526,11 @@ describe('Controller boundary', () => {
       const url = new URL(input)
       if (url.pathname.endsWith('/projects/project-1') && (!init?.method || init.method === 'GET')) {
         return response({
-          project: { ...project, gitCredentialId: 'cred-1' },
+          project: {
+            ...project,
+            gitCredentialId: 'cred-1',
+            gitCredentialIds: { 'github.com': 'cred-gh', 'gitlab.example.test': 'cred-gl' },
+          },
           members: [],
           locations: [{
             id: 'loc-managed',
@@ -571,6 +575,10 @@ describe('Controller boundary', () => {
 
     const detail = await api.project('project-1')
     expect(detail.project.gitCredentialId).toBe('cred-1')
+    expect(detail.project.gitCredentialIds).toEqual({
+      'github.com': 'cred-gh',
+      'gitlab.example.test': 'cred-gl',
+    })
     expect(detail.locations[0].syncStatus).toBe('ready')
     expect(detail.locations[0].lastSyncedAt).toBe('2026-12-01T12:00:00Z')
 
