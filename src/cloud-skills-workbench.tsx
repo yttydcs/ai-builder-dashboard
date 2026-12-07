@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
-import { ArrowLeft, Braces, Copy, Download, FileArchive, FileText, FolderOpen, Menu, Pencil, Plus, Terminal, Trash2, Upload } from 'lucide-react'
+import { ArrowLeft, Braces, Copy, Download, FileArchive, FileText, FolderOpen, Menu, Pencil, Plus, RefreshCw, Terminal, Trash2, Upload } from 'lucide-react'
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
 import { matchesCloudSkill, normalizeCloudSkillSlug, parseSkillFrontmatterClient, syncSkillFrontmatterClient, validCloudSkillSlug } from './cloud-skill-contract'
@@ -27,6 +27,7 @@ type Props = {
   selectedId?: string
   onSelect: (id?: string, discard?: boolean) => void
   onSaved: (skill: CloudSkillDetail) => void
+  onSkillsReplaced?: (skills: CloudSkillSummary[]) => void
   onDeleted: (id: string) => void
   onDirtyChange?: (dirty: boolean) => void
   onBusyChange?: (busy: boolean) => void
@@ -123,9 +124,17 @@ function SkillLibrary({ skills, filter, busy, open, copy, download, remove }: {
                   </button>
                 </Tooltip>
               </div>
-              {scope === 'project' ? <div className="cloud-skill-badges">
-                <span className="cloud-skill-badge cloud-skill-badge-accent">{skill.projectName || '项目共享'}</span>
-                <span className="cloud-skill-badge">{skill.canEdit ? '可编辑' : '只读'}</span>
+              {scope === 'project' || skill.official ? <div className="cloud-skill-badges">
+                {scope === 'project' ? <>
+                  <span className="cloud-skill-badge cloud-skill-badge-accent">{skill.projectName || '项目共享'}</span>
+                  <span className="cloud-skill-badge">{skill.canEdit ? '可编辑' : '只读'}</span>
+                </> : null}
+                {skill.official ? <>
+                  <span className="cloud-skill-badge cloud-skill-badge-accent">官方内置</span>
+                  {!skill.official.syncToNode ? <span className="cloud-skill-badge">未同步到节点</span> : null}
+                  {skill.official.locallyModified ? <span className="cloud-skill-badge">已自定义</span> : null}
+                  {skill.official.updateAvailable ? <span className="cloud-skill-badge cloud-skill-badge-accent">有更新</span> : null}
+                </> : null}
               </div> : null}
               {skill.description
                 ? <Tooltip content={skill.description}><p className="cloud-skill-description" tabIndex={0}>{skill.description}</p></Tooltip>
@@ -142,7 +151,7 @@ function SkillLibrary({ skills, filter, busy, open, copy, download, remove }: {
                     {skill.canEdit ? <Pencil size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />}
                   </SkillIconAction>
                   <SkillIconAction label={'导出 ' + skill.name + ' .zip'} disabled={busy} onClick={() => download(skill)}><Download size={14} aria-hidden="true" /></SkillIconAction>
-                  {skill.canEdit ? <SkillIconAction label={'删除 ' + skill.name} disabled={busy} onClick={() => remove(skill)}><Trash2 size={14} aria-hidden="true" /></SkillIconAction> : null}
+                  {skill.canEdit && !skill.official?.protected ? <SkillIconAction label={'删除 ' + skill.name} disabled={busy} onClick={() => remove(skill)}><Trash2 size={14} aria-hidden="true" /></SkillIconAction> : null}
                 </div>
               </div>
             </article>
@@ -159,7 +168,7 @@ export function CloudSkillWorkbench(props: Props) {
 
 function CloudSkillWorkbenchContent({
   api, skills, limits, listError, onRetryList, filter = '', projects = noProjects, selectedId,
-  onSelect, onSaved, onDeleted, onDirtyChange, onBusyChange, onCreatingChange, onOpenNavigation,
+  onSelect, onSaved, onSkillsReplaced, onDeleted, onDirtyChange, onBusyChange, onCreatingChange, onOpenNavigation,
 }: Props) {
   const toast = useToast()
   const [detailState, setDetailState] = useState<DetailState | null>(null)
@@ -301,6 +310,43 @@ function CloudSkillWorkbenchContent({
       toast.success('已删除云端 Skill。')
     })
   }
+  function checkOfficialUpdates() {
+    void run(async signal => {
+      const result = await api.checkOfficialSkills(signal)
+      signal.throwIfAborted()
+      onSkillsReplaced?.(result.skills)
+      if (result.error) {
+        setError('检查官方 Skill 更新失败：' + result.error)
+        return
+      }
+      if (result.updatedIds.length > 0) {
+        toast.success(`已自动更新 ${result.updatedIds.length} 个官方 Skill。`)
+      } else if (result.skills.some(skill => skill.official?.updateAvailable)) {
+        toast.success('检测到官方 Skill 有新版本，已保留你的自定义内容，可在详情中手动更新。')
+      } else {
+        toast.success('官方 Skill 已是最新版本。')
+      }
+    })
+  }
+  async function updateOfficial(input: { autoUpdate?: boolean; syncToNode?: boolean; action?: 'apply' }) {
+    if (!detail?.official) return
+    return run(async signal => {
+      const updated = await api.updateOfficialSkill(detail.id, { ...input, expectedVersion: detail.version }, signal)
+      signal.throwIfAborted()
+      setDetailState({ id: updated.id, skill: updated })
+      onSaved(updated)
+      if (input.action === 'apply') {
+        toast.success('已同步到官方最新版本。')
+      } else if (input.syncToNode !== undefined) {
+        toast.success(input.syncToNode ? '已开启同步到节点。' : '已停止同步到节点（平台仍保留此 Skill）。')
+      } else if (input.autoUpdate !== undefined) {
+        toast.success(input.autoUpdate ? '已开启上游自动更新。' : '已停止上游自动更新。')
+      }
+      return updated
+    })
+  }
+
+  const hasOfficialSkills = skills.some(skill => Boolean(skill.official))
 
   return <main className="module-main configuration-workspace-main cloud-skill-main" aria-label={heading} aria-busy={busy}>
     <header className="module-toolbar cloud-skill-toolbar">
@@ -310,12 +356,13 @@ function CloudSkillWorkbenchContent({
       {!overview ? <SkillIconAction label="返回 Skill 库" disabled={busy} onClick={() => dirty ? setDiscard(true) : closeEditor()}><ArrowLeft size={16} aria-hidden="true" /></SkillIconAction> : null}
       <h1>{heading}</h1>
       {overview ? <div className="cloud-skill-actions">
+        {hasOfficialSkills ? <Button size="sm" variant="quiet" disabled={busy || !limits} onClick={checkOfficialUpdates}><RefreshCw size={14} aria-hidden="true" />检查官方更新</Button> : null}
         <Button size="sm" variant="quiet" disabled={busy || !limits} onClick={() => folder.current?.click()}><FolderOpen size={15} aria-hidden="true" />导入文件夹</Button>
         <Button size="sm" variant="quiet" disabled={busy || !limits} onClick={() => zip.current?.click()}><FileArchive size={15} aria-hidden="true" />导入 .zip 包</Button>
         <Button size="sm" variant="primary" disabled={busy || !limits} onClick={() => { setError(null); setNewDraft('empty') }}><Plus size={15} aria-hidden="true" />新建 Skill</Button>
       </div> : <div className="cloud-skill-actions">
         {detail ? <Tooltip content="导出已保存的 Skill 包"><Button size="sm" disabled={busy} onClick={() => download(detail)}><Download size={14} aria-hidden="true" />导出 .zip</Button></Tooltip> : null}
-        {detail?.canEdit ? <Button size="sm" variant="quiet" disabled={busy} onClick={() => remove(detail)}><Trash2 size={14} aria-hidden="true" />删除</Button> : null}
+        {detail?.canEdit && !detail.official?.protected ? <Button size="sm" variant="quiet" disabled={busy} onClick={() => remove(detail)}><Trash2 size={14} aria-hidden="true" />删除</Button> : null}
       </div>}
     </header>
     <input type="file" aria-label="导入 Skill 文件夹" hidden ref={folder} {...directoryInput} multiple onChange={event => importDraft(event, true)} />
@@ -338,6 +385,7 @@ function CloudSkillWorkbenchContent({
         error={error}
         onDirtyChange={setDirty}
         onSave={save}
+        onUpdateOfficial={updateOfficial}
         onCopy={copy}
         onError={setError}
         run={run}
@@ -365,12 +413,13 @@ type EditorProps = {
   error: string | null
   onDirtyChange: (dirty: boolean) => void
   onSave: (draft: SkillDraft) => Promise<CloudSkillDetail | undefined>
+  onUpdateOfficial?: (input: { autoUpdate?: boolean; syncToNode?: boolean; action?: 'apply' }) => Promise<CloudSkillDetail | undefined>
   onCopy: (slug: string) => void
   onError: (error: string | null) => void
   run: RunAction
 }
 
-function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, error, onDirtyChange, onSave, onCopy, onError, run }: EditorProps) {
+function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, error, onDirtyChange, onSave, onUpdateOfficial, onCopy, onError, run }: EditorProps) {
   const id = useId()
   const [baseline, setBaseline] = useState(() => toDraft(detail))
   const [draft, setDraft] = useState(() => imported ? toDraft(imported) : baseline)
@@ -378,6 +427,7 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
   const [activePath, setActivePath] = useState(skillEntryPath)
   const [pathDialog, setPathDialog] = useState<'new' | 'rename' | null>(null)
   const [replacement, setReplacement] = useState<File | null>(null)
+  const [confirmApplyOfficial, setConfirmApplyOfficial] = useState(false)
   const uploadFiles = useRef<HTMLInputElement>(null)
   const uploadFolder = useRef<HTMLInputElement>(null)
   const uploadZip = useRef<HTMLInputElement>(null)
@@ -459,10 +509,48 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
     })
   }
 
+  async function applyOfficialLatest() {
+    if (!onUpdateOfficial) return
+    const updated = await onUpdateOfficial({ action: 'apply' })
+    if (!updated) return
+    const next = toDraft(updated)
+    setBaseline(next)
+    setDraft(next)
+    setActivePath(skillEntryPath)
+    setConfirmApplyOfficial(false)
+    onDirtyChange(false)
+  }
+
   return <>
+    {detail?.official ? <section className="cloud-skill-official-bar" aria-label="官方 Skill 同步设置">
+      <div className="cloud-skill-badges">
+        <span className="cloud-skill-badge cloud-skill-badge-accent">官方内置</span>
+        {detail.official.protected ? <span className="cloud-skill-muted">不可删除，可按需停止同步到节点</span> : null}
+        {detail.official.locallyModified ? <span className="cloud-skill-badge">已自定义（已暂停自动覆盖）</span> : null}
+        {detail.official.updateAvailable ? <span className="cloud-skill-badge cloud-skill-badge-accent">上游有新版本</span> : null}
+      </div>
+      <div className="cloud-skill-actions">
+        <SwitchControl
+          checked={detail.official.syncToNode}
+          disabled={busy || !onUpdateOfficial}
+          onChange={event => void onUpdateOfficial?.({ syncToNode: event.target.checked })}
+        >同步到节点</SwitchControl>
+        <SwitchControl
+          checked={detail.official.autoUpdate}
+          disabled={busy || !onUpdateOfficial}
+          onChange={event => void onUpdateOfficial?.({ autoUpdate: event.target.checked })}
+        >自动检查更新</SwitchControl>
+        {detail.official.updateAvailable || detail.official.locallyModified ? <Button
+          size="sm"
+          variant={detail.official.updateAvailable ? 'primary' : 'quiet'}
+          disabled={busy || !onUpdateOfficial}
+          onClick={() => detail.official?.locallyModified || dirty ? setConfirmApplyOfficial(true) : void applyOfficialLatest()}
+        ><RefreshCw size={13} aria-hidden="true" />更新到最新</Button> : null}
+      </div>
+    </section> : null}
     <div className="cloud-skill-fields">
       <FormField label="归属范围">
-        <SelectControl label="归属范围" value={scopeValue} options={scopeOptions} onChange={value => edit({ projectId: value === 'personal' ? '' : value.slice('project:'.length) })} disabled={disabled} />
+        <SelectControl label="归属范围" value={scopeValue} options={scopeOptions} onChange={value => edit({ projectId: value === 'personal' ? '' : value.slice('project:'.length) })} disabled={disabled || Boolean(detail?.official?.protected)} />
       </FormField>
       <FormField label="Skill 名称" required htmlFor={id + '-name'}>
         <input id={id + '-name'} required maxLength={128} value={draft.name} disabled={disabled} placeholder="例如：线上发布巡检" onChange={event => {
@@ -566,6 +654,7 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
     </footer>
     {pathDialog ? <SkillPathDialog path={pathDialog === 'rename' ? activePath : undefined} close={() => setPathDialog(null)} onSubmit={changePath} /> : null}
     {replacement ? <ConfirmDialog title="覆盖 Skill 包文件？" description="压缩包将替换草稿中的所有包内文件。保存 Skill 后变更才会生效。" variant="primary" confirmLabel="覆盖文件" busy={busy} error={error} onCancel={() => { onError(null); setReplacement(null) }} onConfirm={() => replacePackage(replacement)} /> : null}
+    {confirmApplyOfficial ? <ConfirmDialog title="拉取并覆盖为官方最新版本？" description="将用官方仓库的最新内容替换你当前的自定义修改。" variant="primary" confirmLabel="更新到最新" busy={busy} error={error} onCancel={() => { onError(null); setConfirmApplyOfficial(false) }} onConfirm={applyOfficialLatest} /> : null}
   </>
 }
 

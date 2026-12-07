@@ -13,6 +13,28 @@ export type CloudSkillFileEntry = CloudSkillFileSummary & {
   contentBase64?: string
 }
 
+export type OfficialSkillStatus = {
+  key: string
+  repo: string
+  branch: string
+  path: string
+  protected: boolean
+  autoUpdate: boolean
+  syncToNode: boolean
+  locallyModified: boolean
+  updateAvailable: boolean
+  lastCheckedAt?: string
+  lastSyncedAt?: string
+  lastError?: string
+}
+
+export type OfficialSkillsCheckResult = {
+  checkedAt: string
+  updatedIds: string[]
+  skills: CloudSkillSummary[]
+  error?: string
+}
+
 export type CloudSkillSummary = {
   id: string
   ownerId: string
@@ -29,6 +51,7 @@ export type CloudSkillSummary = {
   skillBundle: boolean
   canEdit: boolean
   integrationKey?: string
+  official?: OfficialSkillStatus
   storageBinding?: { volumeId: string; path: string }
   version: number
   createdAt: string
@@ -121,11 +144,31 @@ export function parseCloudSkillFileEntry(value: unknown): CloudSkillFileEntry {
   }
 }
 
+function parseOfficialSkillStatus(value: unknown): OfficialSkillStatus | undefined {
+  if (value == null) return undefined
+  const d = rec(value)
+  return {
+    key: reqStr(d.key, '官方 Skill 标识'),
+    repo: str(d.repo),
+    branch: str(d.branch),
+    path: str(d.path),
+    protected: Boolean(d.protected),
+    autoUpdate: Boolean(d.autoUpdate),
+    syncToNode: d.syncToNode !== false,
+    locallyModified: Boolean(d.locallyModified),
+    updateAvailable: Boolean(d.updateAvailable),
+    ...(typeof d.lastCheckedAt === 'string' && d.lastCheckedAt ? { lastCheckedAt: d.lastCheckedAt } : {}),
+    ...(typeof d.lastSyncedAt === 'string' && d.lastSyncedAt ? { lastSyncedAt: d.lastSyncedAt } : {}),
+    ...(typeof d.lastError === 'string' && d.lastError ? { lastError: d.lastError } : {}),
+  }
+}
+
 export function parseCloudSkillSummary(value: unknown): CloudSkillSummary {
   const d = rec(value)
   const scope: CloudSkillScope = d.scope === 'project' ? 'project' : 'personal'
   const rawFiles = Array.isArray(d.files) ? d.files.map(parseCloudSkillFileSummary) : []
   const binding = d.storageBinding == null ? undefined : rec(d.storageBinding)
+  const official = parseOfficialSkillStatus(d.official)
   return {
     id: reqStr(d.id, 'ID'),
     ownerId: str(d.ownerId),
@@ -142,10 +185,22 @@ export function parseCloudSkillSummary(value: unknown): CloudSkillSummary {
     skillBundle: Boolean(d.skillBundle),
     canEdit: d.canEdit !== false,
     ...(typeof d.integrationKey === 'string' && d.integrationKey ? { integrationKey: d.integrationKey } : {}),
+    ...(official ? { official } : {}),
     ...(binding ? { storageBinding: { volumeId: reqStr(binding.volumeId, '存储卷 ID'), path: reqStr(binding.path, '存储路径') } } : {}),
     version: num(d.version, 1),
     createdAt: reqStr(d.createdAt, '创建时间'),
     updatedAt: reqStr(d.updatedAt, '更新时间'),
+  }
+}
+
+export function parseOfficialSkillsCheckResponse(value: unknown): OfficialSkillsCheckResult {
+  const d = rec(value)
+  if (!Array.isArray(d.skills)) throw new CloudSkillContractError('官方 Skill 检查结果格式无效。')
+  return {
+    checkedAt: str(d.checkedAt),
+    updatedIds: Array.isArray(d.updatedIds) ? d.updatedIds.filter((item): item is string => typeof item === 'string') : [],
+    skills: d.skills.map(parseCloudSkillSummary),
+    ...(typeof d.error === 'string' && d.error ? { error: d.error } : {}),
   }
 }
 

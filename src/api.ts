@@ -7,9 +7,10 @@ import {
   CloudSkillContractError,
   parseCloudSkillDetailResponse,
   parseCloudSkillsResponse,
+  parseOfficialSkillsCheckResponse,
   parseParsedCloudSkillZip,
 } from './cloud-skill-contract'
-import type { CloudSkillDetail, CloudSkillLimits, CloudSkillSummary, CloudSkillWriteInput, ParsedCloudSkillZip } from './cloud-skill-contract'
+import type { CloudSkillDetail, CloudSkillLimits, CloudSkillSummary, CloudSkillWriteInput, OfficialSkillsCheckResult, ParsedCloudSkillZip } from './cloud-skill-contract'
 import {
   parseGoogleOAuthAuthorizeResult,
   parseGoogleOAuthExchangeResult,
@@ -1563,6 +1564,18 @@ export class PlatformApi {
   }
   async exportCloudSkillZip(id: string, signal?: AbortSignal): Promise<Blob> {
     return this.resourceBlob(`/cloud-skills/${encodeURIComponent(id)}/export`, signal)
+  }
+  async checkOfficialSkills(signal?: AbortSignal): Promise<OfficialSkillsCheckResult> {
+    return this.request('/cloud-skills/official/check', {}, signal, value => this.cloudSkillContract(() => parseOfficialSkillsCheckResponse(value)))
+  }
+  async updateOfficialSkill(
+    id: string,
+    input: { autoUpdate?: boolean; syncToNode?: boolean; action?: 'apply'; expectedVersion?: number },
+    signal?: AbortSignal,
+  ): Promise<CloudSkillDetail> {
+    const result = await this.request(`/cloud-skills/${encodeURIComponent(id)}/official`, input, signal, value => this.cloudSkillContract(() => parseCloudSkillDetailResponse(value)))
+    if (result.id !== id) throw new ApiError('官方 Skill 更新结果与请求不一致。', 0, 'INVALID_RESPONSE')
+    return result
   }
   async storageDrivers(signal?: AbortSignal) {
     return this.request('/storage/drivers', undefined, signal, value => parseStorageList(value, 'drivers', parseStorageDriverDescriptor))

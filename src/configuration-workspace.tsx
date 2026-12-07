@@ -160,6 +160,10 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
     publishCloudSkills({ limits: catalog.limits, skills: cloudSkills.filter(skill => skill.id !== id) })
     if (lastView.kind === 'configuration' && lastView.id === id) change(skillRoot, true)
   }
+  function cloudSkillsReplaced(nextSkills: CloudSkillSummary[]) {
+    if (!catalog) return
+    publishCloudSkills({ limits: catalog.limits, skills: nextSkills })
+  }
   const renderNavigation = (isCurrent: boolean) => (
     <ConfigurationTree
       entries={configurations}
@@ -188,7 +192,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       <SectionRail ariaLabel="配置分类" className="library-context" collapsed={railCollapsed} onToggleCollapse={toggleRailCollapse} collapsedContent={collapsedNavigation}>
         {renderNavigation(true)}
       </SectionRail>
-      <CloudSkillWorkbench key={`${identity}:${reset}`} api={api} skills={cloudSkills} limits={catalog?.limits} listError={cloudError} onRetryList={() => setCloudRevision(value => value + 1)} filter={filter} projects={projects} selectedId={lastView.kind === 'configuration' ? lastView.id : undefined} onSelect={(id, discard) => change(id ? { kind: 'configuration', category: 'skill', id } : skillRoot, discard)} onSaved={cloudSaved} onDeleted={cloudDeleted} onDirtyChange={setCloudDirty} onBusyChange={setCloudBusy} onCreatingChange={setCloudCreating} onOpenNavigation={() => setCloudDrawer(true)} />
+      <CloudSkillWorkbench key={`${identity}:${reset}`} api={api} skills={cloudSkills} limits={catalog?.limits} listError={cloudError} onRetryList={() => setCloudRevision(value => value + 1)} filter={filter} projects={projects} selectedId={lastView.kind === 'configuration' ? lastView.id : undefined} onSelect={(id, discard) => change(id ? { kind: 'configuration', category: 'skill', id } : skillRoot, discard)} onSaved={cloudSaved} onSkillsReplaced={cloudSkillsReplaced} onDeleted={cloudDeleted} onDirtyChange={setCloudDirty} onBusyChange={setCloudBusy} onCreatingChange={setCloudCreating} onOpenNavigation={() => setCloudDrawer(true)} />
       {cloudDrawer && active ? <Modal title="配置分类" className="workspace-drawer" dismissOnBackdrop close={() => setCloudDrawer(false)}>
         <SectionRail ariaLabel="配置分类" mobile>{renderNavigation(false)}</SectionRail>
       </Modal> : null}

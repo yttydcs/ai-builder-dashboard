@@ -208,6 +208,57 @@ describe('CloudSkillWorkbench', () => {
     expect((screen.getByLabelText('用途简介') as HTMLInputElement).value).toBe('保留巡检草稿')
     expect(update).toHaveBeenCalledWith(personal.id, expect.objectContaining({ expectedVersion: 2 }), expect.any(AbortSignal))
   })
+
+  it('protects official skills from deletion, toggles node sync and auto-update, and excludes disabled official skills from $ completion', async () => {
+    const officialSkill: CloudSkillDetail = {
+      ...personal,
+      id: 'official-kb',
+      name: '知识库整理与维护',
+      slug: 'kb-curator',
+      description: '知识库维护',
+      official: {
+        key: 'official-skill:kb-curator',
+        repo: 'https://github.com/yttydcs/ai-builder-skills',
+        branch: 'main',
+        path: 'skills/kb-curator',
+        protected: true,
+        autoUpdate: true,
+        syncToNode: true,
+        locallyModified: false,
+        updateAvailable: true,
+      },
+    }
+    const { props, api } = fixture([officialSkill])
+    vi.spyOn(api, 'cloudSkill').mockResolvedValue(officialSkill)
+    const updateOfficial = vi.spyOn(api, 'updateOfficialSkill').mockResolvedValue({
+      ...officialSkill,
+      official: { ...officialSkill.official!, syncToNode: false },
+    })
+    const checkOfficial = vi.spyOn(api, 'checkOfficialSkills').mockResolvedValue({
+      checkedAt: time,
+      updatedIds: [],
+      skills: [officialSkill],
+    })
+
+    const { rerender } = render(<CloudSkillWorkbench {...props} />)
+    expect(screen.getByText('官方内置')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '删除 知识库整理与维护' })).toBeNull()
+    click('检查官方更新')
+    await waitFor(() => expect(checkOfficial).toHaveBeenCalled())
+
+    rerender(<CloudSkillWorkbench {...props} selectedId={officialSkill.id} />)
+    await screen.findByRole('heading', { name: officialSkill.name })
+    expect(screen.queryByRole('button', { name: '删除' })).toBeNull()
+    fireEvent.click(screen.getByRole('switch', { name: '同步到节点' }))
+    await waitFor(() => expect(updateOfficial).toHaveBeenCalledWith(
+      officialSkill.id,
+      { syncToNode: false, expectedVersion: officialSkill.version },
+      expect.any(AbortSignal),
+    ))
+
+    expect(buildCloudSkillTokens([officialSkill]).map(t => t.name)).toEqual(['kb-curator'])
+    expect(buildCloudSkillTokens([{ ...officialSkill, official: { ...officialSkill.official!, syncToNode: false } }])).toEqual([])
+  })
 })
 
 describe('cloud skill configuration navigation', () => {

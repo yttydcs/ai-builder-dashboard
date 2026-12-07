@@ -99,6 +99,17 @@
 .cloud-skill-badge-accent { color: var(--foreground); background: var(--accent-soft); border-color: transparent; }
 .cloud-skill-empty { margin: 0; padding: 15px 0; border-top: 1px solid var(--border); }
 .cloud-skill-muted, .cloud-skill-empty { color: var(--muted-foreground); font-size: 12px; }
+.cloud-skill-official-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  background: var(--surface-subtle);
+}
 
 .cloud-skill-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; min-width: 0; }
 .cloud-skill-fields .form-field, .cloud-skill-fields .choice-picker { min-width: 0; }

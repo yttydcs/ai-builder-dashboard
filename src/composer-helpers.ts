@@ -110,6 +110,9 @@ const CLOUD_SKILL_TOKEN_PREFIX = 'cloud_skill:'
 export function buildCloudSkillTokens(cloudSkills: readonly CloudSkillSummary[], projectId?: string): Token[] {
   if (!cloudSkills.length) return []
   const scoped = cloudSkills.filter((skill) => {
+    if (skill.official && !skill.official.syncToNode) {
+      return false
+    }
     if (skill.scope === 'project') {
       return Boolean(projectId && skill.projectId === projectId)
     }
