@@ -513,7 +513,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
         },
       }),
     ]
-    await screen.findByRole('button', { name: /模型 原生默认 · Model V1/ }, { timeout: 6000 })
+    await screen.findByRole('button', { name: /模型 Model V1/ }, { timeout: 6000 })
     expect(calls[2]).toMatchObject({ kind: 'catalog', refreshPolicy: 'auto' })
 
     // Next 3s machine poll bumps catalogRevision to 2 -> auto triggers refreshPolicy: 'auto' and upgrades to Model V2
@@ -523,7 +523,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
         clusterStatus: machinesRef.current[0].clusterStatus,
       }),
     ]
-    await screen.findByRole('button', { name: /模型 原生默认 · Model V2/ }, { timeout: 6000 })
+    await screen.findByRole('button', { name: /模型 Model V2/ }, { timeout: 6000 })
     expect(calls[3]).toMatchObject({ kind: 'catalog', refreshPolicy: 'auto' })
 
     // Harness readinessRevision change triggers automatic refreshPolicy: 'auto' (cross-member safe, no clusterStatus scraping needed)
@@ -552,7 +552,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
       models: [],
     })
     await screen.findByText(/读取模型目录超时.*已保留上次缓存/, {}, { timeout: 6000 })
-    expect(screen.getByRole('button', { name: /模型 原生默认 · Model V2/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /模型 Model V2/ })).toBeTruthy()
 
     // Manual 重新读取 sends refreshPolicy: 'force'
     fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
@@ -624,7 +624,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
 
     render(<App />)
     // Wait for /repo-a catalog (with $secret-skill-a) to load into catalogCache
-    await screen.findByRole('button', { name: /模型 原生默认 · GPT A/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: /模型 GPT A/ }, { timeout: 5000 })
 
     // Open session in /repo-b while /repo-b catalog is still pending
     fireEvent.click(await screen.findByRole('button', { name: '项目 B 会话' }, { timeout: 5000 }))
@@ -716,12 +716,12 @@ describe('unified catalog architecture contract & UI state machine', () => {
     )
 
     // Without manually picking a model on a 0-replica cluster, default model + default thought_level immediately appear
-    expect(screen.getByRole('button', { name: /模型 原生默认 · Model Default/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /模型 Model Default/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /思考强度 Medium/ })).toBeTruthy()
     const callsAfterMount = onEnsureCatalog.mock.calls.length
 
     // Switching to cached Model Pro immediately switches thinking-effort to High with zero extra modelId probe
-    fireEvent.click(screen.getByRole('button', { name: /模型 原生默认 · Model Default/ }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model Default/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: /Model Pro/ }))
     expect(screen.getByRole('button', { name: /思考强度 High/ })).toBeTruthy()
     expect(onEnsureCatalog).toHaveBeenCalledTimes(callsAfterMount)
@@ -815,7 +815,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
     await screen.findByRole('button', { name: /思考强度 Medium/ }, { timeout: 5000 })
 
     // Switch to Model B whose configOptions are not yet cached on 0-replica cluster
-    fireEvent.click(screen.getByRole('button', { name: /模型 原生默认 · Model A/ }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model A/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model B' }))
 
     await screen.findByText(/该模型的思考强度设置尚未读取，可先用模型默认设置发送/, {}, { timeout: 5000 })
@@ -1188,11 +1188,11 @@ describe('unified catalog architecture contract & UI state machine', () => {
     fireEvent.click(screen.getByRole('option', { name: /个人对话/ }))
     fireEvent.click(screen.getByRole('button', { name: /对话范围/ }))
     fireEvent.click(screen.getByRole('option', { name: /共享集群项目/ }))
-    await screen.findByRole('button', { name: /模型 原生默认 · Model A/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: /模型 Model A/ }, { timeout: 5000 })
     expect(baseAttempts).toBe(2)
 
     // [P1-13] Select Model B -> its per-model awaiting_credentials state is stored in modelStates['model-b']
-    fireEvent.click(screen.getByRole('button', { name: /模型 原生默认 · Model A/ }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model A/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model B' }))
     await screen.findByText(/该模型的思考强度设置尚未读取，正在等待或同步账号池凭据/, {}, { timeout: 5000 })
 
@@ -1333,12 +1333,12 @@ describe('unified catalog architecture contract & UI state machine', () => {
     })
 
     // Active session (基础账号会话) must show Free Lite, NOT overwritten by Pro Ultra
-    await screen.findByRole('button', { name: /模型 原生默认 · Free Lite/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: /模型 Free Lite/ }, { timeout: 5000 })
     expect(screen.queryByRole('button', { name: /Pro Ultra/ })).toBeNull()
 
     // Switch back to 高配账号会话 -> must show Pro Ultra, NOT overwritten by Free Lite
     fireEvent.click(screen.getByRole('button', { name: '高配账号会话' }))
-    await screen.findByRole('button', { name: /模型 原生默认 · Pro Ultra/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: /模型 Pro Ultra/ }, { timeout: 5000 })
     expect(screen.queryByRole('button', { name: /Free Lite/ })).toBeNull()
   }, 15_000)
 
@@ -1403,7 +1403,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
       })
       await Promise.resolve()
     })
-    await screen.findByRole('button', { name: /模型 原生默认 · Model From First/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: /模型 Model From First/ }, { timeout: 5000 })
     expect(inspectCalls).toHaveLength(1)
   }, 15_000)
 
@@ -1467,7 +1467,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
       })
       await Promise.resolve()
     })
-    await screen.findByRole('button', { name: /模型 原生默认 · Model Fresh/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: /模型 Model Fresh/ }, { timeout: 5000 })
     expect(inspectCalls).toHaveLength(2)
     expect(inspectCalls[1]).toMatchObject({ kind: 'catalog', refreshPolicy: 'auto' })
   }, 15_000)
@@ -1565,7 +1565,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
     await screen.findByRole('button', { name: /思考强度 Medium/ }, { timeout: 5000 })
 
     // Switch to Model B -> response carries cached effortB + activity: failed / errorCode: timeout
-    fireEvent.click(screen.getByRole('button', { name: /模型 原生默认 · Model A/ }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model A/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model B' }))
 
     // Model B shows BOTH its cached effortB picker AND its preserved per-model failure banner
