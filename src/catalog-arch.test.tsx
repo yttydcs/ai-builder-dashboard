@@ -101,9 +101,19 @@ describe('unified catalog architecture contract & UI state machine', () => {
     const startupDesc = describeCatalogStatus({
       kind: 'catalog',
       capabilities: emptyCaps,
-      catalog: { state: 'unloaded', activity: 'failed', errorCode: 'startup_failed' },
+      catalog: {
+        state: 'unloaded',
+        activity: 'failed',
+        errorCode: 'startup_failed',
+        error: 'Native catalog refresh failed; check local Harness startup.',
+      },
+      warnings: [
+        'Native catalog refresh failed; check local Harness startup.',
+        '额外保留的诊断提醒',
+      ],
     })
     expect(startupDesc.message).toContain('Harness 启动失败')
+    expect(startupDesc.warnings).toEqual(['额外保留的诊断提醒'])
 
     const warningOnlyDesc = describeCatalogStatus({
       kind: 'catalog',

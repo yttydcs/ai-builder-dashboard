@@ -248,9 +248,16 @@ export function describeCatalogStatus(
         ? '模型目录刷新失败，已保留上次缓存，请稍后重新读取。'
         : '模型目录读取失败，请稍后重新读取。'
     }
+    const dedupedWarnings = rawWarnings.filter(
+      (warning) =>
+        warning !== catalogError &&
+        warning !== trimmedInspectError &&
+        warning !== combinedError &&
+        warning !== message,
+    )
     return {
       message,
-      warnings: rawWarnings,
+      warnings: dedupedWarnings,
       tone: 'error',
       action: 'refresh',
       actionLabel: '重新读取',
