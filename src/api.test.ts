@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseSession, PlatformApi, sessionAttachmentUrl } from './api'
+import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseMachine, parseSession, PlatformApi, sessionAttachmentUrl } from './api'
 import type { Session } from './types'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -757,5 +757,129 @@ describe('Controller boundary', () => {
       { text: '', attachments: [{ assetId: 'res_img', name: 'screenshot.png', mediaType: 'image/png', size: 100, previewable: true }] },
     )
     expect(started.title).toBe('附件：screenshot.png')
+  })
+
+  it('parses Harness.catalogRevision and CatalogStatus activity/errorCode/revision strictly and forwards inspect contract fields', async () => {
+    const parsedMachine = parseMachine({
+      id: 'cluster-1',
+      kind: 'kubernetes_cluster',
+      name: 'Demo Cluster',
+      os: 'linux',
+      arch: 'amd64',
+      version: '1.0.0',
+      instanceId: 'inst-cluster-1',
+      capacity: 4,
+      roots: ['/workspace'],
+      harnesses: [
+        {
+          id: 'antigravity',
+          name: 'Antigravity CLI',
+          protocol: 'acp',
+          available: true,
+          catalogRevision: 3,
+          readinessRevision: 5,
+          capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: false, inspect: true },
+        },
+      ],
+      lastSeen: '2026-12-07T00:00:00Z',
+      online: true,
+      revoked: false,
+    })
+    expect(parsedMachine.harnesses[0].catalogRevision).toBe(3)
+    expect(parsedMachine.harnesses[0].readinessRevision).toBe(5)
+    expect(() => parseMachine({
+      ...parsedMachine,
+      harnesses: [{ ...parsedMachine.harnesses[0], catalogRevision: -1 }],
+    })).toThrow(ApiError)
+    expect(() => parseMachine({
+      ...parsedMachine,
+      harnesses: [{ ...parsedMachine.harnesses[0], readinessRevision: -1 }],
+    })).toThrow(ApiError)
+
+    const parsedCatalog = parseInspectResult({
+      kind: 'catalog',
+      capabilities: catalogCapabilities,
+      catalog: {
+        state: 'stale',
+        activity: 'awaiting_worker',
+        errorCode: 'auth_required',
+        revision: 7,
+        fetchedAt: '2026-12-07T00:00:00Z',
+        lastAttemptAt: '2026-12-07T00:01:00Z',
+        error: 'missing token',
+      },
+      warnings: ['集群当前无在线 Worker。'],
+    })
+    expect(parsedCatalog.catalog).toEqual({
+      state: 'stale',
+      activity: 'awaiting_worker',
+      errorCode: 'auth_required',
+      revision: 7,
+      modelId: undefined,
+      fetchedAt: '2026-12-07T00:00:00Z',
+      lastAttemptAt: '2026-12-07T00:01:00Z',
+      error: 'missing token',
+    })
+    expect(() => parseInspectResult({
+      kind: 'catalog',
+      capabilities: catalogCapabilities,
+      catalog: { state: 'unloaded', activity: 'invalid_activity' },
+    })).toThrow(ApiError)
+    expect(() => parseInspectResult({
+      kind: 'catalog',
+      capabilities: catalogCapabilities,
+      catalog: { state: 'unloaded', errorCode: 'unknown_code' },
+    })).toThrow(ApiError)
+    expect(() => parseInspectResult({
+      kind: 'catalog',
+      capabilities: catalogCapabilities,
+      catalog: { state: 'unloaded', revision: -2 },
+    })).toThrow(ApiError)
+
+    const fetcher = vi.fn().mockResolvedValueOnce(response({
+      operation: { ...operation, status: 'succeeded', result: catalog },
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example.test', 'token-sample')
+    await api.inspectAndWait('machine-1', 'codex', {
+      kind: 'catalog',
+      cwd: '/workspace',
+      refreshPolicy: 'force',
+      sessionId: 'sess-1',
+      warmCluster: true,
+    })
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+      kind: 'catalog',
+      cwd: '/workspace',
+      refreshPolicy: 'force',
+      sessionId: 'sess-1',
+      warmCluster: true,
+    })
+  })
+
+  it('extends inspectAndWait polling deadline to cover operation.expiresAt + 5s when backend operation outlives 65s', async () => {
+    vi.useFakeTimers()
+    try {
+      const now = Date.parse('2026-12-07T10:00:00Z')
+      vi.setSystemTime(now)
+      const longOp = {
+        ...operation,
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + 100_000).toISOString(),
+      }
+      const fetcher = vi.fn().mockImplementation(async (input: string) => {
+        const url = new URL(input)
+        if (url.pathname.endsWith('/inspect')) return response({ operation: longOp })
+        if (Date.now() - now >= 80_000) return response({ ...longOp, status: 'succeeded', result: catalog })
+        return response(longOp)
+      })
+      vi.stubGlobal('fetch', fetcher)
+      const api = new PlatformApi('https://controller.example.test', 'token-sample')
+      const pending = api.inspectAndWait('machine-1', 'codex', { kind: 'catalog', cwd: '/workspace', refreshPolicy: 'auto' })
+      await vi.advanceTimersByTimeAsync(81_000)
+      await expect(pending).resolves.toMatchObject({ kind: 'catalog', models: catalog.models })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

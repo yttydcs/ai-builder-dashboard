@@ -18,6 +18,8 @@ export type Harness = {
   available: boolean
   reason?: string
   capabilities: Capabilities
+  catalogRevision?: number
+  readinessRevision?: number
 }
 
 export type MachineKind = 'node' | 'kubernetes_cluster'
@@ -595,10 +597,34 @@ export type WorkspaceFilesResponse = {
 }
 
 export type InspectKind = 'catalog' | 'native_sessions' | 'native_session' | 'account'
-export type InspectInput = { kind: InspectKind; cwd: string; projectId?: string; cursor?: string; nativeSessionId?: string; limit?: number; forceRefresh?: boolean; modelId?: string }
+export type InspectRefreshPolicy = 'auto' | 'force'
+export type InspectInput = {
+  kind: InspectKind
+  cwd: string
+  projectId?: string
+  cursor?: string
+  nativeSessionId?: string
+  limit?: number
+  refreshPolicy?: InspectRefreshPolicy
+  forceRefresh?: boolean
+  modelId?: string
+  sessionId?: string
+  warmCluster?: boolean
+}
 export type InspectCapabilities = { models: boolean; skills: boolean; commands: boolean; nativeSessions: boolean; nativeHistory: boolean; modelSelection: boolean; account?: boolean }
 export type NativeConfigOption = { id: string; name: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] }
-export type CatalogStatus = { state: 'unloaded' | 'ready' | 'stale'; modelId?: string; fetchedAt?: string; lastAttemptAt?: string; error?: string }
+export type CatalogActivity = 'idle' | 'refreshing' | 'awaiting_worker' | 'awaiting_credentials' | 'failed'
+export type CatalogErrorCode = 'auth_required' | 'startup_failed' | 'timeout' | 'unsupported' | 'model_unavailable'
+export type CatalogStatus = {
+  state: 'unloaded' | 'ready' | 'stale'
+  activity?: CatalogActivity
+  errorCode?: CatalogErrorCode
+  revision?: number
+  modelId?: string
+  fetchedAt?: string
+  lastAttemptAt?: string
+  error?: string
+}
 export type Model = { id: string; name: string; description?: string; isDefault?: boolean; hidden?: boolean; configOptions?: NativeConfigOption[] }
 export type HarnessModel = Model
 export type Token = {

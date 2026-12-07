@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { CloudSkillSummary } from './cloud-skill-contract'
 import { ArrowUpRight, Boxes, Folder, FolderKanban, GitBranch, MessageSquarePlus, Monitor, Plus, Terminal, UserRound, X } from 'lucide-react'
-import type { ComposerAttachmentItem, InspectResult, Machine, MessageAttachment, MessageInput, OpenSession, Project, ProjectDetail, Session, StartConversationInput } from './types'
+import type { ComposerAttachmentItem, Machine, MessageAttachment, MessageInput, OpenSession, Project, ProjectDetail, Session, StartConversationInput } from './types'
 import { buildCloudSkillTokens, canCreateProjectSession, canManageProject, defaultManagedProjectRoot, deriveSessionTitle, isDirectoryWithinRoots, mergeComposerTokens, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import type { ComposerReferenceOption } from './composer-helpers'
+import { catalogAutoRefreshSignal, describeCatalogStatus, hasModelSettingsFailure, isClusterOwner, isModelSettingsUnloaded } from './catalog-status'
+import type { CatalogCacheEntry, EnsureCatalogFn } from './catalog-status'
 import { Composer } from './composer'
 import { harnessLabel } from './harness-label'
 import { SelectControl } from './select-control'
@@ -76,8 +78,8 @@ type Props = {
   resumeTitle?: string
   onClearResume?: () => void
   onLoadProject: (projectId: string) => void
-  inspectCache: Record<string, { result?: InspectResult; loading: boolean; error?: string | null }>
-  onEnsureCatalog: (params: { machineId: string; harnessId: string; cwd: string; projectId?: string; modelId?: string }, force?: boolean) => void
+  inspectCache: Record<string, CatalogCacheEntry>
+  onEnsureCatalog: EnsureCatalogFn
   onStart: (input: StartConversationInput, message: MessageInput) => Promise<boolean>
   onResumeOnly?: (input: OpenSession) => Promise<boolean>
   onCreateProject: () => void
@@ -383,6 +385,7 @@ export function NewConversationPage({
   const canInspectCatalog = Boolean(
     catalogKey && selectedMachineId && machineOnline && selectedHarness?.available && selectedHarness.capabilities.inspect && cwdAllowed,
   )
+  const catalogSignal = catalogAutoRefreshSignal(selectedMachine, selectedHarnessId)
 
   useEffect(() => {
     if (!canInspectCatalog || !selectedMachineId || !selectedHarnessId || !effectiveCwd) return
@@ -392,7 +395,7 @@ export function NewConversationPage({
       cwd: effectiveCwd,
       ...(projectId ? { projectId } : {}),
     })
-  }, [canInspectCatalog, selectedMachineId, selectedHarnessId, effectiveCwd, projectId, onEnsureCatalog])
+  }, [canInspectCatalog, selectedMachineId, selectedHarnessId, effectiveCwd, projectId, catalogSignal, onEnsureCatalog])
 
   const inspectState = (canInspectCatalog && catalogKey ? inspectCache[catalogKey] : undefined) ?? { loading: false }
 
@@ -679,23 +682,25 @@ export function NewConversationPage({
     </div>
   )
 
-  const catalogState = catalog?.catalog?.state
-  const catalogError = catalog?.catalog?.error?.trim() || ''
-  const inspectError = inspectState.error?.trim() || ''
-  const combinedCatalogError = inspectError && catalogError && catalogError !== inspectError
-    ? `${inspectError}；${catalogError}`
-    : inspectError || catalogError
-  const catalogStatusMessage = inspectState.loading
-    ? '正在读取模型目录…'
-    : combinedCatalogError
-      ? catalogState === 'stale'
-        ? `模型目录刷新失败，已保留上次缓存：${combinedCatalogError}`
-        : `模型目录读取失败：${combinedCatalogError}`
-      : catalogState === 'stale'
-        ? '当前使用上次读取的模型目录。'
-        : catalogState === 'unloaded'
-          ? '此 Harness 的模型与原生设置尚未读取。'
-          : null
+  const canWarmCluster = canInspectCatalog && isClusterOwner(selectedMachine, currentUserId)
+  const catalogStatus = describeCatalogStatus(catalog, inspectState.error, inspectState.loading, { canWarmCluster })
+  const effectiveCatalogModelId = validModelId || catalog?.models?.find((item) => item.isDefault)?.id || catalog?.catalog?.modelId || ''
+  const composerHandlingModelSettings = Boolean(
+    isModelSettingsUnloaded(
+      catalog,
+      catalog?.models ?? [],
+      effectiveCatalogModelId,
+      Boolean(selectedMachine?.sessionConfig),
+    ) || hasModelSettingsFailure(inspectState.modelStates?.[effectiveCatalogModelId]),
+  )
+  const handleWarmClusterCatalog = canWarmCluster
+    ? () => onEnsureCatalog({
+        machineId: selectedMachineId,
+        harnessId: selectedHarnessId,
+        cwd: effectiveCwd,
+        ...(projectId ? { projectId } : {}),
+      }, { force: true, warmCluster: true })
+    : undefined
 
   return (
     <div className="new-chat-shell">
@@ -739,24 +744,36 @@ export function NewConversationPage({
         ) : null}
         {!modelReviewed ? <Notice tone="warning">配置状态未确认，请重新选择模型或使用默认配置。<Button variant="quiet" size="sm" onClick={() => { setModelId(''); setModelReviewed(true) }}>使用默认配置</Button></Notice> : null}
         {externalError || error ? <div className="new-chat-notice"><Notice tone="error">{externalError || error}</Notice></div> : null}
-        {canInspectCatalog && catalogStatusMessage ? <div className="new-chat-catalog-status" role="status">
-          <span>{catalogStatusMessage}</span>
-          {!inspectState.loading ? (
-            <Button
-              variant="quiet"
-              size="sm"
-              onClick={() => onEnsureCatalog({
-                machineId: selectedMachineId,
-                harnessId: selectedHarnessId,
-                cwd: effectiveCwd,
-                ...(projectId ? { projectId } : {}),
-              }, true)}
-            >
-              重新读取
-            </Button>
-          ) : null}
-        </div> : null}
-        {catalog && !inspectState.loading && !catalog.capabilities.modelSelection && catalog.catalog?.state !== 'unloaded' ? <p className="new-chat-catalog-status">此 Harness 当前未提供模型选择，将使用默认配置。</p> : null}
+        {canInspectCatalog && !composerHandlingModelSettings && (catalogStatus.message || catalogStatus.warnings.length > 0) ? (
+          <div
+            className={`new-chat-catalog-status${catalogStatus.tone !== 'neutral' ? ` is-${catalogStatus.tone}` : ''}`}
+            role="status"
+          >
+            {catalogStatus.message ? <span>{catalogStatus.message}</span> : null}
+            {catalogStatus.warnings.map((warning) => (
+              <span key={warning} className="new-chat-catalog-warning">{warning}</span>
+            ))}
+            {catalogStatus.action === 'warm_cluster' && handleWarmClusterCatalog ? (
+              <Button variant="quiet" size="sm" onClick={handleWarmClusterCatalog}>
+                {catalogStatus.actionLabel ?? '加载模型'}
+              </Button>
+            ) : catalogStatus.action === 'refresh' ? (
+              <Button
+                variant="quiet"
+                size="sm"
+                onClick={() => onEnsureCatalog({
+                  machineId: selectedMachineId,
+                  harnessId: selectedHarnessId,
+                  cwd: effectiveCwd,
+                  ...(projectId ? { projectId } : {}),
+                }, true)}
+              >
+                {catalogStatus.actionLabel ?? '重新读取'}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {catalog && !inspectState.loading && !catalog.capabilities.modelSelection && catalog.catalog?.state !== 'unloaded' && !catalogStatus.message && !catalogStatus.warnings.length ? <p className="new-chat-catalog-status">此 Harness 当前未提供模型选择，将使用默认配置。</p> : null}
 
         <Composer
           label="新对话消息"
@@ -778,27 +795,30 @@ export function NewConversationPage({
           injectedReference={injectedReference}
           inspectLoading={inspectState.loading}
           inspectError={inspectState.error ?? null}
+          modelStates={inspectState.modelStates}
           models={catalog?.models ?? []}
           catalog={catalog}
+          catalogAutoSignal={catalogSignal}
           sessionConfig={selectedMachine?.sessionConfig}
           contextKey={catalogKey ?? ''}
           showInvalidModelWarning={false}
           persistedNativeChoices={nativeChoices}
           onPersistedNativeChoicesChange={setNativeChoices}
           onConfigurationChange={setComposerConfiguration}
-          onEnsureModelSettings={canInspectCatalog ? (targetModelId, force) => onEnsureCatalog({
+          onEnsureModelSettings={canInspectCatalog ? (targetModelId, options) => onEnsureCatalog({
             machineId: selectedMachineId,
             harnessId: selectedHarnessId,
             cwd: effectiveCwd,
             ...(projectId ? { projectId } : {}),
             modelId: targetModelId,
-          }, force) : undefined}
+          }, options) : undefined}
           onRefreshCatalog={canInspectCatalog ? () => onEnsureCatalog({
             machineId: selectedMachineId,
             harnessId: selectedHarnessId,
             cwd: effectiveCwd,
             ...(projectId ? { projectId } : {}),
           }, true) : undefined}
+          onWarmClusterCatalog={handleWarmClusterCatalog}
           onRequestModelSettings={modelId => onOpenHarnesses({ machineId: selectedMachineId, harnessId: selectedHarnessId, cwd: effectiveCwd, projectId: projectId || undefined, modelId })}
           canSkipPermissions={Boolean(selectedHarness?.capabilities.permissions)}
           autoApprove={autoApprove}

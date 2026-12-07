@@ -29,6 +29,8 @@ import type { AccountPool } from './account-sync-contract'
 import type { CloudSkillSummary } from './cloud-skill-contract'
 import { buildCloudSkillTokens, canCreateProjectSession, canManageProject, consumeInviteFragment, encodeFileToBase64, mergeComposerTokens } from './composer-helpers'
 import type { ComposerReferenceOption } from './composer-helpers'
+import { catalogAutoRefreshSignal, catalogMachineVersion, isClusterOwner } from './catalog-status'
+import type { CatalogCacheEntry, EnsureCatalogFn, EnsureCatalogOptions, EnsureCatalogParams, ModelSettingsEntryState } from './catalog-status'
 import { errorMessage, usePlatform } from './use-platform'
 import { useSessionUnread } from './use-session-unread'
 import { ToastProvider, useToast } from './toast'
@@ -124,7 +126,7 @@ import type { ParsedPopoutLaunch, WindowChannelHandle, WorkspaceDragSource } fro
 
 type AuthPhase = 'checking' | 'unauthenticated' | 'authenticated'
 type ModalView = 'connect' | 'enroll' | 'machine' | 'create-project' | 'accept-invite' | 'avatar' | null
-type CatalogEntry = { result?: InspectResult; loading: boolean; error?: string | null; owner?: symbol }
+type CatalogEntry = CatalogCacheEntry
 type PendingLayoutClose =
   | { kind: 'tab'; tabId: string }
   | { kind: 'pane'; paneId: string }
@@ -172,16 +174,68 @@ function replacePaneResource(state: WorkspaceState, paneId: string, resource: Re
   return changed ? { ...state, tabs } : state
 }
 
-function catalogCacheKey(machineId: string, harnessId: string, cwd: string, projectId?: string): string {
-  return `${machineId}::${harnessId}::${cwd}::${projectId ?? ''}`
+export function catalogCacheKey(machineId: string, harnessId: string, cwd: string, projectId?: string, sessionId?: string): string {
+  const base = `${machineId}::${harnessId}::${cwd}::${projectId ?? ''}`
+  return sessionId ? `${base}::session:${sessionId}` : base
 }
 
-function mergeModelCatalogResult(existing: InspectResult | undefined, incoming: InspectResult, modelId: string): InspectResult {
+export function pruneModelStatesAfterBase(
+  prevStates: Record<string, ModelSettingsEntryState> | undefined,
+  prevResult: InspectResult | undefined,
+  incomingResult: InspectResult,
+  nextResult: InspectResult,
+  clearLoading: boolean,
+): Record<string, ModelSettingsEntryState> | undefined {
+  if (!prevStates) return undefined
+  const incomingSucceeded = Boolean(
+    incomingResult.catalog?.state === 'ready' &&
+    (!incomingResult.catalog.activity || incomingResult.catalog.activity === 'idle') &&
+    !incomingResult.catalog.error &&
+    !incomingResult.catalog.errorCode,
+  )
+  const prevModelsById = new Map((prevResult?.models ?? []).map((model) => [model.id, model]))
+  const incomingModelsById = new Map((incomingResult.models ?? []).map((model) => [model.id, model]))
+  const nextModelsById = new Map((nextResult.models ?? []).map((model) => [model.id, model]))
+  let changed = false
+  const next: Record<string, ModelSettingsEntryState> = {}
+  for (const [modelId, state] of Object.entries(prevStates)) {
+    const nextModel = nextModelsById.get(modelId)
+    const incomingModel = incomingModelsById.get(modelId)
+    const prevModel = prevModelsById.get(modelId)
+    const isFailure = state.activity === 'failed' || Boolean(state.error?.trim()) || Boolean(state.errorCode)
+    const incomingProbedThisModel = Boolean(
+      incomingSucceeded &&
+      incomingResult.catalog?.modelId === modelId &&
+      (incomingModel?.configOptions !== undefined || incomingResult.configOptions !== undefined),
+    )
+    const incomingBroughtFreshOptions = incomingSucceeded && incomingModel?.configOptions !== undefined && prevModel?.configOptions === undefined
+    if (!nextModel || incomingProbedThisModel || incomingBroughtFreshOptions || (incomingSucceeded && incomingModel?.configOptions !== undefined && !isFailure)) {
+      changed = true
+      continue
+    }
+    if (clearLoading && state.loading) {
+      changed = true
+      if (state.activity || state.error || state.errorCode || state.warnings?.length) {
+        next[modelId] = { ...state, loading: false }
+      }
+      continue
+    }
+    next[modelId] = state
+  }
+  const keys = Object.keys(next)
+  if (!keys.length) return undefined
+  return changed ? next : prevStates
+}
+
+export function mergeModelCatalogResult(existing: InspectResult | undefined, incoming: InspectResult, modelId: string): InspectResult {
   const incomingModel = incoming.models?.find((model) => model.id === modelId)
-  const resolvedConfigOptions =
-    incomingModel?.configOptions ??
-    incoming.configOptions ??
-    (incoming.catalog?.state === 'ready' && incoming.catalog.modelId === modelId ? [] : undefined)
+  const resolvedConfigOptions = incomingModel?.configOptions ?? incoming.configOptions
+  const incomingModelNotSucceeded =
+    incoming.catalog?.activity === 'failed' ||
+    incoming.catalog?.activity === 'awaiting_worker' ||
+    incoming.catalog?.activity === 'awaiting_credentials' ||
+    Boolean(incoming.catalog?.error) ||
+    Boolean(incoming.catalog?.errorCode)
   if (!existing || !existing.models?.length) {
     if (resolvedConfigOptions === undefined) return incoming
     const models = incoming.models?.map((model) => (model.id === modelId ? { ...model, configOptions: resolvedConfigOptions } : model))
@@ -207,25 +261,94 @@ function mergeModelCatalogResult(existing: InspectResult | undefined, incoming: 
     }
     return model
   })
+  if (resolvedConfigOptions === undefined || incomingModelNotSucceeded) {
+    return {
+      ...existing,
+      models: mergedModels,
+    }
+  }
+  const nextCatalog = incoming.catalog
+    ? {
+        ...(existing.catalog ?? incoming.catalog),
+        state: incoming.catalog.state === 'unloaded' && existing.catalog?.state ? existing.catalog.state : incoming.catalog.state,
+        modelId,
+        ...(incoming.catalog.fetchedAt !== undefined ? { fetchedAt: incoming.catalog.fetchedAt } : {}),
+        ...(incoming.catalog.lastAttemptAt !== undefined ? { lastAttemptAt: incoming.catalog.lastAttemptAt } : {}),
+        ...(incoming.catalog.revision !== undefined ? { revision: incoming.catalog.revision } : {}),
+        activity: incoming.catalog.activity ?? 'idle',
+        error: incoming.catalog.error,
+        errorCode: incoming.catalog.errorCode,
+      }
+    : existing.catalog
   return {
     ...existing,
     models: mergedModels,
-    ...(resolvedConfigOptions !== undefined ? { configOptions: resolvedConfigOptions } : {}),
-    ...(incoming.catalog?.modelId === modelId
-      ? { catalog: { ...(existing.catalog ?? incoming.catalog), ...incoming.catalog } }
-      : {}),
+    configOptions: resolvedConfigOptions,
+    ...(incoming.warnings !== undefined ? { warnings: incoming.warnings } : {}),
+    ...(nextCatalog ? { catalog: nextCatalog } : {}),
   }
 }
 
-function mergeBaseCatalogResult(existing: InspectResult | undefined, incoming: InspectResult, preserveExistingOptions: boolean): InspectResult {
-  if (!preserveExistingOptions || !existing?.models?.length || !incoming.models?.length) return incoming
+export function mergeBaseCatalogResult(existing: InspectResult | undefined, incoming: InspectResult, preserveExistingOptions: boolean): InspectResult {
+  const incomingFailedOrUnloaded =
+    incoming.catalog?.state === 'unloaded' ||
+    incoming.catalog?.activity === 'failed' ||
+    incoming.catalog?.activity === 'awaiting_worker' ||
+    incoming.catalog?.activity === 'awaiting_credentials' ||
+    Boolean(incoming.catalog?.error) ||
+    Boolean(incoming.catalog?.errorCode)
+  if (existing?.models?.length && !incoming.models?.length && incomingFailedOrUnloaded) {
+    const incomingCatalog = incoming.catalog
+    return {
+      ...existing,
+      ...(incoming.tokens !== undefined ? { tokens: incoming.tokens } : {}),
+      ...(incoming.warnings !== undefined ? { warnings: incoming.warnings } : {}),
+      catalog: {
+        state: 'stale',
+        ...(existing.catalog?.modelId !== undefined ? { modelId: existing.catalog.modelId } : {}),
+        ...(existing.catalog?.fetchedAt !== undefined ? { fetchedAt: existing.catalog.fetchedAt } : {}),
+        ...(incomingCatalog?.revision !== undefined
+          ? { revision: incomingCatalog.revision }
+          : existing.catalog?.revision !== undefined
+            ? { revision: existing.catalog.revision }
+            : {}),
+        ...(incomingCatalog?.activity !== undefined ? { activity: incomingCatalog.activity } : {}),
+        ...(incomingCatalog?.error !== undefined ? { error: incomingCatalog.error } : {}),
+        ...(incomingCatalog?.errorCode !== undefined ? { errorCode: incomingCatalog.errorCode } : {}),
+        ...(incomingCatalog?.lastAttemptAt !== undefined
+          ? { lastAttemptAt: incomingCatalog.lastAttemptAt }
+          : existing.catalog?.lastAttemptAt !== undefined
+            ? { lastAttemptAt: existing.catalog.lastAttemptAt }
+            : {}),
+      },
+    }
+  }
+  const preservedTokens =
+    incoming.tokens === undefined && existing?.tokens !== undefined
+      ? {
+          tokens: existing.tokens,
+          capabilities: {
+            ...incoming.capabilities,
+            skills: incoming.capabilities.skills || existing.capabilities.skills,
+            commands: incoming.capabilities.commands || existing.capabilities.commands,
+          },
+        }
+      : {}
+  const revisionAdvanced = Boolean(
+    incoming.catalog?.revision !== undefined &&
+    existing?.catalog?.revision !== undefined &&
+    incoming.catalog.revision > existing.catalog.revision,
+  )
+  if (!preserveExistingOptions || revisionAdvanced || !existing?.models?.length || !incoming.models?.length) {
+    return { ...incoming, ...preservedTokens }
+  }
   const existingById = new Map(existing.models.map((model) => [model.id, model]))
   const mergedModels = incoming.models.map((model) => {
     if (model.configOptions !== undefined) return model
     const prev = existingById.get(model.id)
     return prev?.configOptions !== undefined ? { ...model, configOptions: prev.configOptions } : model
   })
-  return { ...incoming, models: mergedModels }
+  return { ...incoming, ...preservedTokens, models: mergedModels }
 }
 
 function computeClosedWorkspace(state: WorkspaceState, action: PendingLayoutClose): WorkspaceState {
@@ -417,7 +540,19 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const selfWindowIdRef = useRef<string>(createRandomToken())
   const windowChannelRef = useRef<WindowChannelHandle | null>(null)
   const launchTimersRef = useRef<Map<string, number>>(new Map())
-  const catalogFlightRef = useRef<Map<string, { request: symbol; version: string; expectedIdentity: string; expectedInstance?: string; signal: AbortSignal; settled: boolean }>>(new Map())
+  const catalogFlightRef = useRef<Map<string, {
+    request: symbol
+    version: string
+    stableScope: string
+    force: boolean
+    expectedIdentity: string
+    expectedInstance?: string
+    signal: AbortSignal
+    settled: boolean
+    baseEpoch: number
+    pendingFollowup?: { params: EnsureCatalogParams; version: string }
+  }>>(new Map())
+  const ensureCatalogRef = useRef<EnsureCatalogFn | null>(null)
   const catalogGenerationRef = useRef<Map<string, symbol>>(new Map())
   const catalogBaseEpochRef = useRef<Map<string, number>>(new Map())
   const catalogAttemptedRef = useRef<Map<string, string>>(new Map())
@@ -428,6 +563,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const openSessionIdSetRef = useRef<ReadonlySet<string>>(new Set())
   const submittingPaneLocksRef = useRef<Set<string>>(new Set())
   const machinesRef = useRef<typeof platform.machines>([])
+  const sessionsRef = useRef<Session[]>([])
   const workspaceRef = useRef(workspace)
   workspaceRef.current = workspace
   const newDraftsRef = useRef(newDrafts)
@@ -1134,25 +1270,72 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       })
   }, [api, authPhase])
 
-  const ensureCatalog = useCallback((params: { machineId: string; harnessId: string; cwd: string; projectId?: string; modelId?: string }, force = false) => {
+  const ensureCatalog = useCallback((params: EnsureCatalogParams, options?: EnsureCatalogOptions) => {
     if (authPhase !== 'authenticated' || !api.accountVerified) return
-    const baseKey = catalogCacheKey(params.machineId, params.harnessId, params.cwd, params.projectId)
+    const force = typeof options === 'boolean' ? options : Boolean(options?.force)
+    const sessionId = params.sessionId ?? (typeof options === 'object' ? options?.sessionId : undefined)
+    const warmCluster = Boolean(params.warmCluster || (typeof options === 'object' ? options?.warmCluster : false))
+    const baseKey = catalogCacheKey(params.machineId, params.harnessId, params.cwd, params.projectId, sessionId)
     const attemptKey = params.modelId ? `${baseKey}::model:${params.modelId}` : baseKey
     const machine = machinesRef.current.find((item) => item.id === params.machineId)
     const harness = machine?.harnesses.find((item) => item.id === params.harnessId)
-    const version = machine
-      ? `${machine.instanceId}:${machine.online}:${machine.revoked}:${harness?.available}:${harness?.capabilities.inspect}`
+    const baseVersion = catalogMachineVersion(machine, params.harnessId)
+    const linkedSession = sessionId ? sessionsRef.current.find((item) => item.id === sessionId) : undefined
+    const sessionPhase = linkedSession ? (linkedSession.status === 'opening' ? 'opening' : 'settled') : ''
+    const version = linkedSession
+      ? `${baseVersion}:session:${linkedSession.id}:${sessionPhase}:${linkedSession.modelId ?? ''}`
+      : baseVersion
+    const baseStableScope = machine
+      ? `${machine.instanceId}:${machine.online}:${machine.revoked}:${harness?.available}:${harness?.capabilities.inspect}:${harness?.catalogRevision ?? 0}`
       : 'unknown'
-    const inFlightSameVersion = catalogFlightRef.current.get(attemptKey)?.version === version
+    const stableScope = linkedSession
+      ? `${baseStableScope}:session:${linkedSession.id}:${sessionPhase}:${linkedSession.modelId ?? ''}`
+      : baseStableScope
+    const activeFlight = catalogFlightRef.current.get(attemptKey)
+    const inFlightSameVersion = Boolean(activeFlight && !activeFlight.settled && activeFlight.version === version)
+    const inFlightSameStableScope = Boolean(
+      activeFlight &&
+      !activeFlight.settled &&
+      !activeFlight.force &&
+      activeFlight.stableScope === stableScope,
+    )
     const alreadyAttempted = catalogAttemptedRef.current.get(attemptKey) === version
     const cachedResult = catalogCacheRef.current[baseKey]?.result
     const unloadedNeedsWarmup = !params.modelId && cachedResult?.catalog?.state === 'unloaded' && !alreadyAttempted
-    if (!force && (inFlightSameVersion || (alreadyAttempted && !unloadedNeedsWarmup))) return
+    if (!force) {
+      if (inFlightSameVersion) return
+      if (inFlightSameStableScope && activeFlight) {
+        activeFlight.pendingFollowup = { params, version }
+        return
+      }
+      if (alreadyAttempted && !unloadedNeedsWarmup) return
+    }
     const expectedIdentity = api.identityKey
     const expectedInstance = machine?.instanceId
     const request = Symbol(attemptKey)
     const signal = identityAbortRef.current.signal
-    const flight = { request, version, expectedIdentity, expectedInstance, signal, settled: false }
+    const flight: {
+      request: symbol
+      version: string
+      stableScope: string
+      force: boolean
+      expectedIdentity: string
+      expectedInstance?: string
+      signal: AbortSignal
+      settled: boolean
+      baseEpoch: number
+      pendingFollowup?: { params: EnsureCatalogParams; version: string }
+    } = {
+      request,
+      version,
+      stableScope,
+      force,
+      expectedIdentity,
+      expectedInstance,
+      signal,
+      settled: false,
+      baseEpoch: catalogBaseEpochRef.current.get(baseKey) ?? 0,
+    }
     const finishFlight = () => {
       flight.settled = true
       if (catalogFlightRef.current.get(attemptKey)?.request === request) catalogFlightRef.current.delete(attemptKey)
@@ -1160,14 +1343,38 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     const clearLoadingIfOwner = () => {
       setCatalogCache((current) => {
         const entry = current[baseKey]
-        if (!entry || entry.owner !== request || !entry.loading) return current
+        if (!entry) return current
+        if (params.modelId) {
+          const modelState = entry.modelStates?.[params.modelId]
+          if (!modelState || modelState.owner !== request || !modelState.loading) return current
+          return {
+            ...current,
+            [baseKey]: {
+              ...entry,
+              modelStates: {
+                ...entry.modelStates,
+                [params.modelId]: { ...modelState, loading: false },
+              },
+            },
+          }
+        }
+        if (entry.owner !== request || !entry.loading) return current
         return { ...current, [baseKey]: { ...entry, loading: false } }
       })
     }
-    let capturedBaseEpoch = catalogBaseEpochRef.current.get(baseKey) ?? 0
+    const syncSameVersionModelFlights = (nextEpoch: number) => {
+      if (force) return
+      for (const [flightKey, itemFlight] of catalogFlightRef.current.entries()) {
+        if (flightKey.startsWith(`${baseKey}::model:`) && !itemFlight.settled && itemFlight.version === version) {
+          itemFlight.baseEpoch = nextEpoch
+        }
+      }
+    }
     if (!params.modelId) {
-      capturedBaseEpoch += 1
-      catalogBaseEpochRef.current.set(baseKey, capturedBaseEpoch)
+      const nextEpoch = (catalogBaseEpochRef.current.get(baseKey) ?? 0) + 1
+      catalogBaseEpochRef.current.set(baseKey, nextEpoch)
+      flight.baseEpoch = nextEpoch
+      syncSameVersionModelFlights(nextEpoch)
       if (force) {
         for (const attemptedKey of catalogAttemptedRef.current.keys()) {
           if (attemptedKey.startsWith(`${baseKey}::model:`)) catalogAttemptedRef.current.delete(attemptedKey)
@@ -1177,7 +1384,35 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     catalogGenerationRef.current.set(attemptKey, request)
     catalogFlightRef.current.set(attemptKey, flight)
     catalogAttemptedRef.current.set(attemptKey, version)
-    setCatalogCache((current) => ({ ...current, [baseKey]: { ...current[baseKey], loading: true, error: null, owner: request } }))
+    setCatalogCache((current) => {
+      const existing = current[baseKey]
+      if (params.modelId) {
+        return {
+          ...current,
+          [baseKey]: {
+            ...(existing ?? { loading: false }),
+            modelStates: {
+              ...existing?.modelStates,
+              [params.modelId]: {
+                ...existing?.modelStates?.[params.modelId],
+                loading: true,
+                error: null,
+                owner: request,
+              },
+            },
+          },
+        }
+      }
+      return {
+        ...current,
+        [baseKey]: {
+          ...existing,
+          loading: true,
+          error: null,
+          owner: request,
+        },
+      }
+    })
     void api.inspectAndWait(
       params.machineId,
       params.harnessId,
@@ -1186,7 +1421,9 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         cwd: params.cwd,
         ...(params.projectId ? { projectId: params.projectId } : {}),
         ...(params.modelId ? { modelId: params.modelId } : {}),
-        forceRefresh: true,
+        ...(sessionId ? { sessionId } : {}),
+        ...(warmCluster ? { warmCluster: true } : {}),
+        refreshPolicy: force ? 'force' : 'auto',
       },
       { signal },
     ).then(
@@ -1196,37 +1433,91 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           api.identityKey !== expectedIdentity ||
           signal.aborted ||
           catalogGenerationRef.current.get(attemptKey) !== request ||
-          (params.modelId && (catalogBaseEpochRef.current.get(baseKey) ?? 0) !== capturedBaseEpoch) ||
+          (params.modelId && (catalogBaseEpochRef.current.get(baseKey) ?? 0) !== flight.baseEpoch) ||
           machinesRef.current.find((item) => item.id === params.machineId)?.instanceId !== expectedInstance
         ) {
           clearLoadingIfOwner()
           return
         }
         if (!params.modelId) {
-          catalogBaseEpochRef.current.set(baseKey, (catalogBaseEpochRef.current.get(baseKey) ?? 0) + 1)
+          const nextEpoch = (catalogBaseEpochRef.current.get(baseKey) ?? 0) + 1
+          catalogBaseEpochRef.current.set(baseKey, nextEpoch)
+          syncSameVersionModelFlights(nextEpoch)
         }
+        const incomingModel = params.modelId ? result.models?.find((item) => item.id === params.modelId) : undefined
+        const loadedOptions = Boolean(params.modelId && (incomingModel?.configOptions !== undefined || result.configOptions !== undefined))
+        const resultNotSucceeded =
+          result.catalog?.activity === 'failed' ||
+          result.catalog?.activity === 'awaiting_worker' ||
+          result.catalog?.activity === 'awaiting_credentials' ||
+          Boolean(result.catalog?.error) ||
+          Boolean(result.catalog?.errorCode)
+        const resultStillUnsettled = params.modelId
+          ? (!loadedOptions || resultNotSucceeded || result.catalog?.state === 'stale')
+          : (result.catalog?.state === 'unloaded' || result.catalog?.state === 'stale' || resultNotSucceeded)
         setCatalogCache((current) => {
           const existing = current[baseKey]
+          if (params.modelId) {
+            const nextModelStates = { ...existing?.modelStates }
+            if (loadedOptions && !resultNotSucceeded) {
+              delete nextModelStates[params.modelId]
+            } else {
+              nextModelStates[params.modelId] = {
+                loading: false,
+                activity: result.catalog?.activity ?? (result.catalog?.error || result.catalog?.errorCode ? 'failed' : undefined),
+                error: result.catalog?.error ?? null,
+                errorCode: result.catalog?.errorCode,
+                warnings: result.warnings,
+                owner: request,
+              }
+            }
+            return {
+              ...current,
+              [baseKey]: {
+                ...(existing ?? { loading: false }),
+                result: mergeModelCatalogResult(existing?.result, result, params.modelId),
+                modelStates: Object.keys(nextModelStates).length ? nextModelStates : undefined,
+              },
+            }
+          }
           const keepOtherLoading = Boolean(existing?.loading && existing.owner !== request)
+          const nextResult = mergeBaseCatalogResult(existing?.result, result, !force)
+          const nextModelStates = pruneModelStatesAfterBase(existing?.modelStates, existing?.result, result, nextResult, force)
           return {
             ...current,
             [baseKey]: {
-              result: params.modelId
-                ? mergeModelCatalogResult(existing?.result, result, params.modelId)
-                : mergeBaseCatalogResult(existing?.result, result, !force),
+              result: nextResult,
               loading: keepOtherLoading,
               error: null,
               owner: keepOtherLoading ? existing?.owner : request,
+              ...(nextModelStates ? { modelStates: nextModelStates } : {}),
             },
           }
         })
+        if (flight.pendingFollowup && flight.pendingFollowup.version !== version) {
+          if (resultStillUnsettled) {
+            const followupParams = flight.pendingFollowup.params
+            queueMicrotask(() => {
+              ensureCatalogRef.current?.(followupParams)
+            })
+          } else if (catalogAttemptedRef.current.get(attemptKey) === version) {
+            catalogAttemptedRef.current.set(attemptKey, flight.pendingFollowup.version)
+          }
+        }
       },
       (caught) => {
         finishFlight()
         if (
+          caught instanceof ApiError &&
+          (caught.code === 'INSPECT_TIMEOUT' || caught.code === 'INSPECT_CANCELLED') &&
+          catalogAttemptedRef.current.get(attemptKey) === version
+        ) {
+          catalogAttemptedRef.current.delete(attemptKey)
+        }
+        if (
           api.identityKey !== expectedIdentity ||
           catalogGenerationRef.current.get(attemptKey) !== request ||
-          (params.modelId && (catalogBaseEpochRef.current.get(baseKey) ?? 0) !== capturedBaseEpoch) ||
+          (params.modelId && (catalogBaseEpochRef.current.get(baseKey) ?? 0) !== flight.baseEpoch) ||
           machinesRef.current.find((item) => item.id === params.machineId)?.instanceId !== expectedInstance
         ) {
           clearLoadingIfOwner()
@@ -1238,14 +1529,38 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         }
         setCatalogCache((current) => {
           const existing = current[baseKey]
+          if (params.modelId) {
+            return {
+              ...current,
+              [baseKey]: {
+                ...(existing ?? { loading: false }),
+                modelStates: {
+                  ...existing?.modelStates,
+                  [params.modelId]: {
+                    ...existing?.modelStates?.[params.modelId],
+                    loading: false,
+                    error: errorMessage(caught),
+                    owner: request,
+                  },
+                },
+              },
+            }
+          }
           if (existing?.loading && existing.owner !== request) {
             return existing.error === null ? current : { ...current, [baseKey]: { ...existing, error: null } }
           }
           return { ...current, [baseKey]: { ...existing, loading: false, error: errorMessage(caught), owner: request } }
         })
+        if (flight.pendingFollowup && flight.pendingFollowup.version !== version) {
+          const followupParams = flight.pendingFollowup.params
+          queueMicrotask(() => {
+            ensureCatalogRef.current?.(followupParams)
+          })
+        }
       },
     )
   }, [api, authPhase])
+  ensureCatalogRef.current = ensureCatalog
 
   const previewInvite = useCallback((token: string) => api.previewInvitation(token), [api])
 
@@ -1268,6 +1583,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       )
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }, [platform.sessions, retainedSharedSessions, openSessionIdSet, api, optimisticSessions, optimisticAutoApprove])
+  sessionsRef.current = allSessions
 
   const dialogMachine = platform.machines.find((machine) => machine.id === machineId)
 
@@ -2001,15 +2317,16 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const runInspect = useCallback(
     async (targetMachineId: string, harnessId: string, input: InspectInput, signal?: AbortSignal, onCreated?: (operation: Operation) => void) => {
       const expected = api.identityKey
-      const key = input.kind === 'catalog' ? catalogCacheKey(targetMachineId, harnessId, input.cwd, input.projectId) : undefined
+      const key = input.kind === 'catalog' ? catalogCacheKey(targetMachineId, harnessId, input.cwd, input.projectId, input.sessionId) : undefined
       const request = Symbol(key)
       const expectedInstance = machinesRef.current.find((item) => item.id === targetMachineId)?.instanceId
+      const isForce = input.refreshPolicy === 'force' || Boolean(input.forceRefresh)
       let capturedBaseEpoch = key ? (catalogBaseEpochRef.current.get(key) ?? 0) : 0
       if (key) {
         if (!input.modelId) {
           capturedBaseEpoch += 1
           catalogBaseEpochRef.current.set(key, capturedBaseEpoch)
-          if (input.forceRefresh) {
+          if (isForce) {
             for (const attemptedKey of catalogAttemptedRef.current.keys()) {
               if (attemptedKey.startsWith(`${key}::model:`)) catalogAttemptedRef.current.delete(attemptedKey)
             }
@@ -2063,17 +2380,25 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           if (!input.modelId) {
             catalogBaseEpochRef.current.set(key, (catalogBaseEpochRef.current.get(key) ?? 0) + 1)
           }
-          setCatalogCache((current) => ({
-            ...current,
-            [key]: {
-              result: input.modelId
-                ? mergeModelCatalogResult(current[key]?.result, result, input.modelId)
-                : mergeBaseCatalogResult(current[key]?.result, result, !input.forceRefresh),
-              loading: false,
-              error: null,
-              owner: request,
-            },
-          }))
+          setCatalogCache((current) => {
+            const existing = current[key]
+            const nextResult = input.modelId
+              ? mergeModelCatalogResult(existing?.result, result, input.modelId)
+              : mergeBaseCatalogResult(existing?.result, result, !isForce)
+            const nextModelStates = input.modelId
+              ? existing?.modelStates
+              : pruneModelStatesAfterBase(existing?.modelStates, existing?.result, result, nextResult, true)
+            return {
+              ...current,
+              [key]: {
+                result: nextResult,
+                loading: false,
+                error: null,
+                owner: request,
+                ...(nextModelStates ? { modelStates: nextModelStates } : {}),
+              },
+            }
+          })
         }
         return result
       } catch (caught) {
@@ -2900,21 +3225,25 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             : undefined)
       : undefined
     const harness = machine?.harnesses.find((item) => item.id === session.harnessId)
-    const catKey = catalogCacheKey(session.machineId, session.harnessId, session.cwd, session.projectId)
+    const catKey = catalogCacheKey(session.machineId, session.harnessId, session.cwd, session.projectId, session.id)
     const catalog = catalogCache[catKey]
-    const effectiveCatalogResult = catalog?.result ?? Object.entries(catalogCache).find(
-      ([key, entry]) => Boolean(entry.result) && key.startsWith(`${session.machineId}::${session.harnessId}::`),
-    )?.[1].result
+    const effectiveCatalogResult = catalog?.result
+    const canInspectSessionCatalog = Boolean(machine?.online && !machine.revoked && harness?.available && harness.capabilities.inspect)
+    const sessionCatalogSignal = catalogAutoRefreshSignal(machine, session.harnessId)
     const presenceEnabled = !api.hasLegacyCredential && authPhase === 'authenticated' && !accountLocked && Boolean(activeUser) && shareReady
 
     return (
       <div className="session-content">
         <SessionCatalogLoader
-          enabled={Boolean(machine?.online && !machine.revoked && harness?.available && harness.capabilities.inspect)}
+          enabled={canInspectSessionCatalog}
           machineId={session.machineId}
           harnessId={session.harnessId}
           cwd={session.cwd}
           projectId={session.projectId}
+          sessionId={session.id}
+          sessionStatus={session.status}
+          sessionModelId={session.modelId}
+          machineSignal={sessionCatalogSignal}
           onEnsure={ensureCatalog}
         />
         <SessionLivePane
@@ -2982,24 +3311,36 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               tokens={mergeComposerTokens(effectiveCatalogResult?.tokens ?? [], buildCloudSkillTokens(cloudSkills, session.projectId))}
               inspectLoading={Boolean(catalog?.loading)}
               inspectError={catalog?.error ?? null}
+              modelStates={catalog?.modelStates}
               models={effectiveCatalogResult?.models ?? []}
               catalog={effectiveCatalogResult}
-              onRefreshCatalog={machine?.online && !machine.revoked && harness?.available && harness.capabilities.inspect ? () => {
+              onRefreshCatalog={canInspectSessionCatalog ? () => {
                 ensureCatalog({
                   machineId: session.machineId,
                   harnessId: session.harnessId,
                   cwd: session.cwd,
                   ...(session.projectId ? { projectId: session.projectId } : {}),
+                  sessionId: session.id,
                 }, true)
               } : undefined}
-              onEnsureModelSettings={machine?.online && !machine.revoked && harness?.available && harness.capabilities.inspect ? (targetModelId, force) => {
+              onWarmClusterCatalog={canInspectSessionCatalog && isClusterOwner(machine, activeUser?.id) ? () => {
+                ensureCatalog({
+                  machineId: session.machineId,
+                  harnessId: session.harnessId,
+                  cwd: session.cwd,
+                  ...(session.projectId ? { projectId: session.projectId } : {}),
+                  sessionId: session.id,
+                }, { force: true, warmCluster: true })
+              } : undefined}
+              onEnsureModelSettings={canInspectSessionCatalog ? (targetModelId, options) => {
                 ensureCatalog({
                   machineId: session.machineId,
                   harnessId: session.harnessId,
                   cwd: session.cwd,
                   ...(session.projectId ? { projectId: session.projectId } : {}),
                   modelId: targetModelId,
-                }, force)
+                  sessionId: session.id,
+                }, options)
               } : undefined}
               onAutoApproveChange={canControlSession(session) ? (next) => toggleSessionAutoApprove(session, next) : undefined}
               modelSelection={Boolean(effectiveCatalogResult?.capabilities.modelSelection)}
@@ -4332,6 +4673,10 @@ function SessionCatalogLoader({
   harnessId,
   cwd,
   projectId,
+  sessionId,
+  sessionStatus,
+  sessionModelId,
+  machineSignal,
   onEnsure,
 }: {
   enabled: boolean
@@ -4339,11 +4684,16 @@ function SessionCatalogLoader({
   harnessId: string
   cwd: string
   projectId?: string
-  onEnsure: (params: { machineId: string; harnessId: string; cwd: string; projectId?: string; modelId?: string }, force?: boolean) => void
+  sessionId: string
+  sessionStatus: Session['status']
+  sessionModelId?: string
+  machineSignal: string
+  onEnsure: EnsureCatalogFn
 }) {
+  const sessionPhase = sessionStatus === 'opening' ? 'opening' : 'settled'
   useEffect(() => {
     if (!enabled) return
-    onEnsure({ machineId, harnessId, cwd, projectId })
-  }, [enabled, machineId, harnessId, cwd, projectId, onEnsure])
+    onEnsure({ machineId, harnessId, cwd, projectId, sessionId })
+  }, [enabled, machineId, harnessId, cwd, projectId, sessionId, sessionPhase, sessionModelId, machineSignal, onEnsure])
   return null
 }

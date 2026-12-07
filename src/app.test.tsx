@@ -221,13 +221,13 @@ describe('live conversation-first workspace', () => {
       if (input.kind !== 'catalog') return { kind: input.kind, capabilities: inspectCapabilities }
       catalogCalls += 1
       if (catalogCalls === 1) return older.promise
-      if (catalogCalls >= 3 && input.forceRefresh) return { kind: 'catalog', capabilities: inspectCapabilities, catalog: { state: 'ready' }, models: [{ id: 'fresh-model', name: '最新原生模型', isDefault: true }] }
+      if (catalogCalls >= 3 && input.forceRefresh) return { kind: 'catalog', capabilities: inspectCapabilities, catalog: { state: 'ready' }, models: [{ id: 'fresh-model', name: '最新原生模型', isDefault: true, configOptions: [] }] }
       return { kind: 'catalog', capabilities: inspectCapabilities, catalog: { state: 'unloaded' }, models: [] }
     })
     setup({ currentMachine: { ...machine, sessionConfig: true } })
     await waitForWorkspace()
     await waitFor(() => expect(catalogCalls).toBe(1))
-    expect(inspect).toHaveBeenCalledWith(machine.id, 'codex', expect.objectContaining({ kind: 'catalog', forceRefresh: true }), expect.anything())
+    expect(inspect).toHaveBeenCalledWith(machine.id, 'codex', expect.objectContaining({ kind: 'catalog', refreshPolicy: 'auto' }), expect.anything())
     const draft = screen.getByLabelText('新对话消息') as HTMLTextAreaElement
     fireEvent.change(draft, { target: { value: '刷新后保留的草稿' } })
     const primary = within(screen.getByRole('navigation', { name: '主导航' }))
@@ -1124,7 +1124,7 @@ describe('live conversation-first workspace', () => {
     }
   }, 15_000)
 
-  it('auto-fetches catalog with forceRefresh: true and merges per-model configOptions when switching ACP models', async () => {
+  it('auto-fetches catalog with refreshPolicy: auto and merges per-model configOptions when switching ACP models', async () => {
     const inspectCapabilities = { models: true, skills: false, commands: false, nativeSessions: false, nativeHistory: false, modelSelection: true }
     const inspect = vi.spyOn(PlatformApi.prototype, 'inspectAndWait').mockImplementation(async (_machineId, _harnessId, input) => {
       if (input.kind !== 'catalog') return { kind: input.kind, capabilities: inspectCapabilities }
@@ -1170,7 +1170,7 @@ describe('live conversation-first workspace', () => {
     expect(inspect).toHaveBeenCalledWith(
       machine.id,
       'codex',
-      expect.objectContaining({ kind: 'catalog', forceRefresh: true }),
+      expect.objectContaining({ kind: 'catalog', refreshPolicy: 'auto' }),
       expect.anything(),
     )
 
@@ -1181,7 +1181,7 @@ describe('live conversation-first workspace', () => {
     await waitFor(() => expect(inspect).toHaveBeenCalledWith(
       machine.id,
       'codex',
-      expect.objectContaining({ kind: 'catalog', modelId: 'model-b', forceRefresh: true }),
+      expect.objectContaining({ kind: 'catalog', modelId: 'model-b', refreshPolicy: 'auto' }),
       expect.anything(),
     ))
     await screen.findByRole('button', { name: /推理强度 Medium/ })

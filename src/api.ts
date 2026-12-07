@@ -212,7 +212,7 @@ import { MachineSettingsContractError, parseMachineResources, parseMachineSettin
 import type { MachineSettingsInput, MachineSettingsOperation } from './types'
 import { RemoteContractError, parseRemoteSettings, parseRemoteSessionResponse, parseRemoteSessions, parseRemoteDeleted, parseRemoteOperation, parseRemoteAttach, remoteObject, remoteInteger, remoteId, remoteTransportAllowed } from './remote-contract'
 import type { RemoteBinding, RemoteOpenInput, RemoteQueryInput, RemoteActionInput } from './remote-contract'
-import type { AccountInput, AuthResponse, AuthStatus, Capabilities, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, GitDiffFile, GitDiffResponse, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, Member, MessageInput, Model, NativeSession, NativeSessionDetail, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, SendMessageResult, Session, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateProjectInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, GitDiffFile, GitDiffResponse, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, Member, MessageInput, Model, NativeSession, NativeSessionDetail, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, SendMessageResult, Session, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateProjectInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
   constructor(message: string, readonly status = 0, readonly code = 'CONNECTION_FAILED') { super(message); this.name = 'ApiError' }
@@ -281,7 +281,16 @@ export function parseCapabilities(value: unknown): Capabilities {
 function parseHarness(value: unknown): Harness {
   const data = object(value, 'Harness')
   if (!['acp', 'codex-app-server', 'pi-rpc'].includes(String(data.protocol))) throw new ApiError('Controller 返回了不支持的 Harness 协议。', 0, 'INVALID_RESPONSE')
-  return { id: string(data.id, 'Harness ID'), name: string(data.name, 'Harness 名称'), protocol: data.protocol as Harness['protocol'], available: boolean(data.available, 'Harness 可用性'), reason: optionalString(data.reason, '不可用原因'), capabilities: parseCapabilities(data.capabilities) }
+  return {
+    id: string(data.id, 'Harness ID'),
+    name: string(data.name, 'Harness 名称'),
+    protocol: data.protocol as Harness['protocol'],
+    available: boolean(data.available, 'Harness 可用性'),
+    reason: optionalString(data.reason, '不可用原因'),
+    capabilities: parseCapabilities(data.capabilities),
+    ...(data.catalogRevision === undefined ? {} : { catalogRevision: number(data.catalogRevision, '目录版本') }),
+    ...(data.readinessRevision === undefined ? {} : { readinessRevision: number(data.readinessRevision, '就绪版本') }),
+  }
 }
 function parseStringRecord(value: unknown, label: string): Record<string, string> {
   return Object.fromEntries(
@@ -775,9 +784,20 @@ function parseConfigOption(value: unknown) {
   const data = object(value, '原生设置')
   return { id: identifier(data.id, '设置 ID'), name: string(data.name, '设置名称'), category: optionalString(data.category, '设置分类'), type: oneOf(data.type, ['select'] as const, '设置类型'), currentValue: string(data.currentValue, '当前设置'), options: array(data.options, '可选设置').map(value => { const option = object(value, '可选设置'); return { value: string(option.value, '设置值'), name: string(option.name, '设置名称'), description: optionalString(option.description, '设置说明') } }) }
 }
-function parseCatalog(value: unknown) {
+const catalogActivities: readonly CatalogActivity[] = ['idle', 'refreshing', 'awaiting_worker', 'awaiting_credentials', 'failed']
+const catalogErrorCodes: readonly CatalogErrorCode[] = ['auth_required', 'startup_failed', 'timeout', 'unsupported', 'model_unavailable']
+function parseCatalog(value: unknown): CatalogStatus {
   const data = object(value, '目录状态')
-  return { state: oneOf(data.state, ['unloaded', 'ready', 'stale'] as const, '目录状态'), modelId: optionalString(data.modelId, '目录模型'), fetchedAt: optionalString(data.fetchedAt, '目录读取时间'), lastAttemptAt: optionalString(data.lastAttemptAt, '目录刷新时间'), error: optionalString(data.error, '目录刷新错误') }
+  return {
+    state: oneOf(data.state, ['unloaded', 'ready', 'stale'] as const, '目录状态'),
+    ...(data.activity === undefined ? {} : { activity: oneOf(data.activity, catalogActivities, '目录活动状态') }),
+    ...(data.errorCode === undefined ? {} : { errorCode: oneOf(data.errorCode, catalogErrorCodes, '目录错误码') }),
+    ...(data.revision === undefined ? {} : { revision: number(data.revision, '目录版本') }),
+    modelId: optionalString(data.modelId, '目录模型'),
+    fetchedAt: optionalString(data.fetchedAt, '目录读取时间'),
+    lastAttemptAt: optionalString(data.lastAttemptAt, '目录刷新时间'),
+    error: optionalString(data.error, '目录刷新错误'),
+  }
 }
 function parseToken(value: unknown): Token {
   const data = object(value, 'Harness 输入项')
@@ -2998,7 +3018,7 @@ export class PlatformApi {
   async cancelInspection(id: string): Promise<boolean> { return this.request(`/operations/${encodeURIComponent(id)}/cancel`, {}, undefined, value => { const data = object(value, '取消查询'); if (data.ok !== true) throw new ApiError('服务未确认取消请求。', 0, 'INVALID_RESPONSE'); return boolean(data.cancelled, '取消结果') }) }
   async inspectAndWait(machineId: string, harnessId: string, input: InspectInput, options: { signal?: AbortSignal; onCreated?: (operation: Operation) => void } = {}): Promise<InspectResult> {
     const expected = this.revision
-    const deadline = Date.now() + (input.forceRefresh ? 220_000 : 65_000)
+    const defaultDeadline = Date.now() + (input.refreshPolicy === 'force' || input.forceRefresh ? 220_000 : 65_000)
     const admissionDeadline = Date.now() + 10_000
     let current: Operation
     let backoff = 350
@@ -3016,12 +3036,20 @@ export class PlatformApi {
       }
     }
     options.onCreated?.(current)
+    const createdExpiresAt = Date.parse(current.expiresAt)
+    let deadline = Number.isFinite(createdExpiresAt)
+      ? Math.max(defaultDeadline, createdExpiresAt + 5_000)
+      : defaultDeadline
     while (current.status === 'pending') {
       if (Date.now() >= deadline) throw new ApiError('查询等待超时，请稍后重试。', 408, 'INSPECT_TIMEOUT')
       await delay(350, options.signal)
       this.assertIdentity(expected)
       current = await this.operation(current.id, options.signal)
       if (current.machineId !== machineId || current.harnessId !== harnessId || current.kind !== input.kind || current.projectId !== input.projectId) throw new ApiError('查询结果与所选执行环境不一致。', 0, 'INVALID_RESPONSE')
+      const updatedExpiresAt = Date.parse(current.expiresAt)
+      if (Number.isFinite(updatedExpiresAt)) {
+        deadline = Math.max(deadline, updatedExpiresAt + 5_000)
+      }
     }
     this.assertIdentity(expected)
     if (current.status === 'cancelled') throw new ApiError('已取消刷新请求。', 409, 'INSPECT_CANCELLED')

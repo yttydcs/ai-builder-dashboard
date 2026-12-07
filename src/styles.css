@@ -1910,11 +1910,21 @@ button svg { flex-shrink: 0 }
 .composer textarea::placeholder,
 .composer-input::placeholder { color: var(--muted-foreground) }
 .composer-syntax-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   padding: 4px 14px;
   font-size: 12px;
   color: var(--muted-foreground);
   background: var(--surface-subtle);
   border-top: 1px solid var(--border);
+}
+.composer-syntax-hint.is-error {
+  color: var(--danger, #c2410c);
+}
+.composer-catalog-warning {
+  color: var(--muted-foreground);
 }
 .composer-bottom {
   display: flex;

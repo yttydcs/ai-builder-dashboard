@@ -30,7 +30,7 @@ const readyCatalog: InspectResult = {
   capabilities: { models: true, modelSelection: true, skills: false, commands: false, nativeSessions: false, nativeHistory: false },
   catalog: { state: 'ready', modelId: 'gemini-2.5-pro', fetchedAt: '2026-11-28T00:00:00Z' },
   models: [
-    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', isDefault: true },
+    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', isDefault: true, configOptions: [] },
     { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
   ],
 }
@@ -92,10 +92,12 @@ describe('shared catalogCache concurrency and abort ownership', () => {
     const model = deferred<InspectResult>()
     const refresh = deferred<InspectResult>()
     let refreshInput: InspectInput | undefined
+    let baseCalls = 0
     vi.spyOn(PlatformApi.prototype, 'inspectAndWait').mockImplementation(async (_machineId, _harnessId, input) => {
       if (input.kind !== 'catalog') return { kind: input.kind, capabilities: readyCatalog.capabilities }
       if (input.modelId) return model.promise
-      if (!input.forceRefresh) {
+      baseCalls += 1
+      if (baseCalls >= 2) {
         refreshInput = input
         return refresh.promise
       }
@@ -426,7 +428,7 @@ describe('shared catalogCache concurrency and abort ownership', () => {
     const refreshC = deferred<InspectResult>()
     const newerCatalog: InspectResult = {
       ...readyCatalog,
-      models: [{ id: 'gemini-2.5-pro-v2', name: 'Gemini 2.5 Pro v2', isDefault: true }],
+      models: [{ id: 'gemini-2.5-pro-v2', name: 'Gemini 2.5 Pro v2', isDefault: true, configOptions: [] }],
       catalog: { state: 'ready', modelId: 'gemini-2.5-pro-v2', fetchedAt: '2026-11-29T00:00:00Z' },
     }
     let catalogCallCount = 0

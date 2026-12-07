@@ -5,6 +5,8 @@ import { ArrowUp, BookOpen, Brain, Compass, FileCode, FileText, Folder, Gauge, H
 import type { ComposerAttachmentItem, Harness, InspectResult, MessageAttachment, MessageInput, MessageReference, Model, NativeConfigOption, Token } from './types'
 import { detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedCloudSkillIds, extractReferencedSkillIds, filterReferenceOptions, formatAttachmentSize, listActiveReferences, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
 import type { ComposerReferenceOption, ReferenceFilterKind } from './composer-helpers'
+import { describeCatalogStatus, describeModelSettingsStatus, hasModelSettingsFailure, isModelSettingsUnloaded } from './catalog-status'
+import type { EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { WORKSPACE_DRAG_MIME } from './workspace-window-sync'
 import { SelectControl } from './select-control'
 import { ModelPicker } from './model-picker'
@@ -78,17 +80,20 @@ type ComposerProps = {
   onRevokePreviewUrl?: (url: string) => void
   inspectLoading?: boolean
   inspectError?: string | null
+  modelStates?: Record<string, ModelSettingsEntryState>
   models?: readonly Model[]
   modelSelection?: boolean
   selectedModelId?: string
   onModelChange?: (modelId: string) => void
   catalog?: InspectResult
+  catalogAutoSignal?: string
   sessionConfig?: boolean
   contextKey?: string
   showInvalidModelWarning?: boolean
   onRequestModelSettings?: (modelId: string) => void
-  onEnsureModelSettings?: (modelId: string, force?: boolean) => void
+  onEnsureModelSettings?: (modelId: string, options?: EnsureCatalogOptions) => void
   onRefreshCatalog?: () => void
+  onWarmClusterCatalog?: () => void
   canSkipPermissions?: boolean
   autoApprove?: boolean
   onAutoApproveChange?: (next: boolean) => void
@@ -242,17 +247,20 @@ export function Composer({
   onRevokePreviewUrl,
   inspectLoading = false,
   inspectError = null,
+  modelStates,
   models = [],
   modelSelection = false,
   selectedModelId = '',
   onModelChange,
   catalog,
+  catalogAutoSignal,
   sessionConfig = false,
   contextKey = '',
   showInvalidModelWarning = true,
   onRequestModelSettings,
   onEnsureModelSettings,
   onRefreshCatalog,
+  onWarmClusterCatalog,
   canSkipPermissions = false,
   autoApprove = false,
   onAutoApproveChange,
@@ -583,34 +591,53 @@ export function Composer({
     onPersistedNativeChoicesChange?.(next)
   }
   const nativeOptions = [...new Map((sessionConfig ? [...(catalog?.catalog?.modelId === effectiveNativeModel ? catalog.configOptions ?? [] : []), ...(models.find(model => model.id === effectiveNativeModel)?.configOptions ?? [])] : []).map(option => [option.id, option])).values()].filter(option => option.id !== 'model' && option.category !== 'model')
-  const invalidNativeOptions = Object.entries(nativeValues).some(([id, value]) => !nativeOptions.some(option => option.id === id && option.options.some(choice => choice.value === value)))
+  const settingsUnloaded = isModelSettingsUnloaded(catalog, models, effectiveNativeModel, sessionConfig)
+  const validatedNativeValues = Object.fromEntries(
+    Object.entries(nativeValues).filter(([id, choiceValue]) =>
+      nativeOptions.some(option => option.id === id && option.options.some(choice => choice.value === choiceValue)),
+    ),
+  )
+  const effectiveNativeValues = settingsUnloaded ? validatedNativeValues : nativeValues
+  const invalidNativeOptions = !settingsUnloaded && Object.keys(validatedNativeValues).length !== Object.keys(nativeValues).length
   const invalidModel = Boolean(selectedModelId && (!modelSelection || !models.some(model => model.id === selectedModelId)))
   const sendAllowed = canSend && !invalidNativeOptions && !invalidModel
   const queueAllowed = Boolean(active && canQueue && !invalidNativeOptions && !invalidModel)
   const submitAllowed = sendAllowed || queueAllowed
-  const settingsUnloaded = Boolean(sessionConfig && effectiveNativeModel && catalog?.catalog?.state === 'ready' && models.find(model => model.id === effectiveNativeModel)?.configOptions === undefined && catalog.catalog.modelId !== effectiveNativeModel)
+  const activeModelState = effectiveNativeModel ? modelStates?.[effectiveNativeModel] : undefined
+  const modelSettingsLoading = Boolean(inspectLoading || activeModelState?.loading)
   const effectiveInspectError = inspectError?.trim() || catalog?.catalog?.error?.trim() || ''
+  const modelSettingsStatus = describeModelSettingsStatus(catalog, inspectError, {
+    canWarmCluster: Boolean(onWarmClusterCatalog),
+    modelState: activeModelState,
+    hasCachedOptions: !settingsUnloaded,
+  })
+  const showModelSettingsBanner = Boolean(
+    (settingsUnloaded || hasModelSettingsFailure(activeModelState)) &&
+    (onEnsureModelSettings || onRequestModelSettings || onWarmClusterCatalog),
+  )
   const onEnsureModelSettingsRef = useRef(onEnsureModelSettings)
   onEnsureModelSettingsRef.current = onEnsureModelSettings
   const modelSettingsAttemptedRef = useRef<Set<string>>(new Set())
-  const modelSettingsAttemptKey = effectiveNativeModel ? `${contextKey}::${effectiveNativeModel}` : ''
+  const modelSettingsAttemptKey = effectiveNativeModel
+    ? `${contextKey}::${effectiveNativeModel}::${catalogAutoSignal ?? ''}`
+    : ''
   useEffect(() => {
-    if (!settingsUnloaded || inspectLoading || !effectiveNativeModel || !onEnsureModelSettingsRef.current) return
+    if (!settingsUnloaded || modelSettingsLoading || !effectiveNativeModel || !onEnsureModelSettingsRef.current) return
     if (modelSettingsAttemptedRef.current.has(modelSettingsAttemptKey)) return
     modelSettingsAttemptedRef.current.add(modelSettingsAttemptKey)
     onEnsureModelSettingsRef.current(effectiveNativeModel)
-  }, [settingsUnloaded, inspectLoading, effectiveNativeModel, modelSettingsAttemptKey])
+  }, [settingsUnloaded, modelSettingsLoading, effectiveNativeModel, modelSettingsAttemptKey])
   const onConfigurationChangeRef = useRef(onConfigurationChange)
   onConfigurationChangeRef.current = onConfigurationChange
-  const nativeValuesKey = JSON.stringify(nativeValues)
+  const nativeValuesKey = JSON.stringify(effectiveNativeValues)
   const lastEmittedConfigRef = useRef<{ key: string; valid: boolean } | null>(null)
   useEffect(() => {
     const valid = !invalidNativeOptions
     const prev = lastEmittedConfigRef.current
     if (prev && prev.key === nativeValuesKey && prev.valid === valid) return
     lastEmittedConfigRef.current = { key: nativeValuesKey, valid }
-    onConfigurationChangeRef.current?.({ values: nativeValues, valid })
-  }, [nativeValues, nativeValuesKey, invalidNativeOptions])
+    onConfigurationChangeRef.current?.({ values: effectiveNativeValues, valid })
+  }, [effectiveNativeValues, nativeValuesKey, invalidNativeOptions])
 
   const getTextarea = () => localInputRef.current
   function setTextareaRef(element: HTMLTextAreaElement | null) {
@@ -824,7 +851,7 @@ export function Composer({
       ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
       ...(skillIds.length ? { skillIds } : {}),
       ...(cloudSkillIds.length ? { cloudSkillIds } : {}),
-      ...(Object.keys(nativeValues).length ? { configOptions: { ...nativeValues } } : {}),
+      ...(Object.keys(effectiveNativeValues).length ? { configOptions: { ...effectiveNativeValues } } : {}),
       ...(attachmentsPayload.length ? { attachments: attachmentsPayload } : {}),
       ...(references.length ? { references } : {}),
       ...(shouldQueue ? { queueIfBusy: true } : {}),
@@ -892,6 +919,35 @@ export function Composer({
   }
 
   const showModelPicker = Boolean(onModelChange && ((modelSelection && models.length > 0) || selectedModelId))
+  const catalogStatus = describeCatalogStatus(catalog, inspectError, inspectLoading, {
+    canWarmCluster: Boolean(onWarmClusterCatalog),
+  })
+  const isPlainUnloadedCatalog = Boolean(
+    catalog?.catalog?.state === 'unloaded' &&
+    (!catalog.catalog.activity || catalog.catalog.activity === 'idle') &&
+    !catalog.catalog.errorCode &&
+    !effectiveInspectError &&
+    !(catalog.warnings?.length),
+  )
+  const showBottomAwaitingWorker = Boolean(!showModelPicker && !inspectLoading && catalog?.catalog?.activity === 'awaiting_worker')
+  const showBottomAwaitingCredentials = Boolean(!showModelPicker && !inspectLoading && catalog?.catalog?.activity === 'awaiting_credentials')
+  const showBottomWarmClusterButton = Boolean(!contextControls && showBottomAwaitingWorker && onWarmClusterCatalog)
+  const hasComposerCatalogStatus = Boolean(
+    !contextControls &&
+    !showModelSettingsBanner &&
+    !inspectLoading &&
+    !isPlainUnloadedCatalog &&
+    (catalogStatus.message || catalogStatus.warnings.length > 0),
+  )
+  const showBottomUnloadedRefresh = Boolean(
+    !contextControls &&
+    !showModelPicker &&
+    !inspectLoading &&
+    !showBottomAwaitingWorker &&
+    !showBottomAwaitingCredentials &&
+    isPlainUnloadedCatalog &&
+    (onRefreshCatalog || onRequestModelSettings),
+  )
 
   const insertDroppedReferenceRef = useRef(insertDroppedReference)
   insertDroppedReferenceRef.current = insertDroppedReference
@@ -1048,48 +1104,62 @@ export function Composer({
 
         {invalidNativeOptions ? <div className="composer-syntax-hint" role="alert">已选的原生设置不再可用。<Button variant="quiet" size="sm" onClick={() => updateNativeChoices({ scope: nativeScope, values: {} })}>恢复 Harness 默认设置</Button></div> : null}
         {invalidModel && showInvalidModelWarning ? <div className="composer-syntax-hint" role="alert">已保留所选模型，等待目录确认。<Button variant="quiet" size="sm" onClick={() => onModelChange?.('')}>使用默认模型</Button></div> : null}
-        {settingsUnloaded && (onEnsureModelSettings || onRequestModelSettings) ? (
+        {showModelSettingsBanner ? (
           <div className="composer-syntax-hint" role="status">
-            {inspectLoading ? (
+            {modelSettingsLoading ? (
               <span className="text-shimmer">正在读取模型设置…</span>
             ) : (
               <>
-                <span>
-                  {effectiveInspectError
-                    ? `模型设置读取失败：${effectiveInspectError}`
-                    : '此模型的原生设置尚未读取。'}
-                </span>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  onClick={() => {
-                    if (onEnsureModelSettings) onEnsureModelSettings(effectiveNativeModel, true)
-                    else onRequestModelSettings?.(effectiveNativeModel)
-                  }}
-                >
-                  重新读取
-                </Button>
+                <span>{modelSettingsStatus.message}</span>
+                {modelSettingsStatus.action === 'warm_cluster' && onWarmClusterCatalog ? (
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => {
+                      if (onEnsureModelSettings) onEnsureModelSettings(effectiveNativeModel, { force: true, warmCluster: true })
+                      else onWarmClusterCatalog()
+                    }}
+                  >
+                    {modelSettingsStatus.actionLabel ?? '加载模型设置'}
+                  </Button>
+                ) : modelSettingsStatus.action === 'refresh' && (onEnsureModelSettings || onRequestModelSettings) ? (
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => {
+                      if (onEnsureModelSettings) onEnsureModelSettings(effectiveNativeModel, true)
+                      else onRequestModelSettings?.(effectiveNativeModel)
+                    }}
+                  >
+                    {modelSettingsStatus.actionLabel ?? '重新读取'}
+                  </Button>
+                ) : null}
               </>
             )}
           </div>
         ) : null}
-        {!contextControls && !settingsUnloaded && !inspectLoading && effectiveInspectError && (onRefreshCatalog || onRequestModelSettings) ? (
-          <div className="composer-syntax-hint" role="status">
-            <span>
-              {catalog?.catalog?.state === 'stale'
-                ? `模型目录刷新失败，已保留上次缓存：${effectiveInspectError}`
-                : `模型目录读取失败：${effectiveInspectError}`}
-            </span>
-            <Button
-              variant="quiet"
-              size="sm"
-              onClick={() => {
-                if (onRefreshCatalog) onRefreshCatalog()
-                else onRequestModelSettings?.('')
-              }}
-            >
-              重新读取
-            </Button>
+        {hasComposerCatalogStatus ? (
+          <div className={`composer-syntax-hint${catalogStatus.tone !== 'neutral' ? ` is-${catalogStatus.tone}` : ''}`} role="status">
+            {catalogStatus.message ? <span>{catalogStatus.message}</span> : null}
+            {catalogStatus.warnings.map((warning) => (
+              <span key={warning} className="composer-catalog-warning">{warning}</span>
+            ))}
+            {catalogStatus.action === 'warm_cluster' && onWarmClusterCatalog && !showBottomWarmClusterButton ? (
+              <Button variant="quiet" size="sm" onClick={onWarmClusterCatalog}>
+                {catalogStatus.actionLabel ?? '加载模型'}
+              </Button>
+            ) : catalogStatus.action === 'refresh' && (onRefreshCatalog || onRequestModelSettings) ? (
+              <Button
+                variant="quiet"
+                size="sm"
+                onClick={() => {
+                  if (onRefreshCatalog) onRefreshCatalog()
+                  else onRequestModelSettings?.('')
+                }}
+              >
+                {catalogStatus.actionLabel ?? '重新读取'}
+              </Button>
+            ) : null}
           </div>
         ) : null}
 
@@ -1118,14 +1188,24 @@ export function Composer({
               </Tooltip>
             </>
           ) : null}
-          {contextControls || showModelPicker || nativeOptions.length > 0 || (canSkipPermissions && onAutoApproveChange) || (!contextControls && (inspectLoading || catalog?.catalog?.state === 'unloaded') && (onRefreshCatalog || onRequestModelSettings)) ? (
+          {contextControls || showModelPicker || nativeOptions.length > 0 || (canSkipPermissions && onAutoApproveChange) || (!contextControls && inspectLoading) || showBottomAwaitingWorker || showBottomAwaitingCredentials || showBottomUnloadedRefresh ? (
             <div className="composer-context-bar">
               {contextControls}
               {showModelPicker ? (
                 <ModelPicker models={models} value={selectedModelId} onChange={(next) => onModelChange?.(next)} harnessKey={catalog?.harnessKey} currentModelId={currentNativeModelId} disabled={disabled || active} />
               ) : !contextControls && inspectLoading ? (
                 <span className="composer-model-tag text-shimmer">正在读取模型与设置…</span>
-              ) : !contextControls && catalog?.catalog?.state === 'unloaded' && (onRefreshCatalog || onRequestModelSettings) ? (
+              ) : showBottomAwaitingWorker ? (
+                showBottomWarmClusterButton && onWarmClusterCatalog ? (
+                  <Button variant="quiet" size="sm" type="button" disabled={disabled} onClick={onWarmClusterCatalog}>
+                    加载模型
+                  </Button>
+                ) : (
+                  <span className="composer-model-tag">默认模型 · 待命</span>
+                )
+              ) : showBottomAwaitingCredentials ? (
+                <span className="composer-model-tag">等待凭据…</span>
+              ) : showBottomUnloadedRefresh ? (
                 <Button variant="quiet" size="sm" type="button" disabled={disabled} onClick={() => { if (onRefreshCatalog) onRefreshCatalog(); else onRequestModelSettings?.('') }}>
                   读取模型与设置
                 </Button>

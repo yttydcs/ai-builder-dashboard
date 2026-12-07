@@ -6,6 +6,8 @@ import type { ComposerAttachmentItem, DelegationStartedData, GitDiffResponse, Ha
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
 import { canCreateProjectSession, formatAttachmentSize, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
+import { catalogAutoRefreshSignal } from './catalog-status'
+import type { EnsureCatalogFn, EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { GitDiffModal } from './git-diff-modal'
 export { GitDiffModal } from './git-diff-modal'
 import type { ComposerReferenceOption } from './composer-helpers'
@@ -1381,10 +1383,12 @@ type ConversationProps = {
   tokens?: readonly Token[]
   inspectLoading?: boolean
   inspectError?: string | null
+  modelStates?: Record<string, ModelSettingsEntryState>
   models?: readonly Model[]
   catalog?: import('./types').InspectResult
   onRefreshCatalog?: () => void
-  onEnsureModelSettings?: (modelId: string, force?: boolean) => void
+  onWarmClusterCatalog?: () => void
+  onEnsureModelSettings?: (modelId: string, options?: EnsureCatalogOptions) => void
   onAutoApproveChange?: (next: boolean) => void | Promise<void>
   modelSelection?: boolean
   selectedModelId?: string
@@ -1474,9 +1478,11 @@ function ConversationInner({
   tokens = [],
   inspectLoading = false,
   inspectError = null,
+  modelStates,
   models = [],
   catalog,
   onRefreshCatalog,
+  onWarmClusterCatalog,
   onEnsureModelSettings,
   onAutoApproveChange,
   modelSelection = false,
@@ -2532,15 +2538,18 @@ function ConversationInner({
             injectedReference={injectedReference}
             inspectLoading={inspectLoading}
             inspectError={inspectError}
+            modelStates={modelStates}
             models={models}
             catalog={catalog}
+            catalogAutoSignal={catalogAutoRefreshSignal(machine, session.harnessId)}
             onRefreshCatalog={onRefreshCatalog}
+            onWarmClusterCatalog={onWarmClusterCatalog}
             onEnsureModelSettings={onEnsureModelSettings}
             canSkipPermissions={Boolean(!readOnly && onAutoApproveChange && (session.capabilities.permissions || matchedHarness?.capabilities.permissions))}
             autoApprove={Boolean(session.autoApprove)}
             onAutoApproveChange={onAutoApproveChange ? (next) => { void onAutoApproveChange(next) } : undefined}
             sessionConfig={machine?.sessionConfig}
-            contextKey={`${session.machineId}::${session.harnessId}::${session.cwd}::${session.projectId ?? ''}`}
+            contextKey={`${session.machineId}::${session.harnessId}::${session.cwd}::${session.projectId ?? ''}::session:${session.id}`}
             onRequestModelSettings={modelId => onMachine(modelId)}
             currentNativeModelId={session.configState === 'confirmed' ? session.modelId : undefined}
             confirmedConfigOptions={session.configState === 'confirmed' && (activeModelId || session.modelId) === session.modelId ? session.configOptions : undefined}
@@ -2863,7 +2872,7 @@ export type HandoffSessionModalProps = {
   initialPrompt?: string
   inspectCache?: Record<string, { result?: InspectResult; loading: boolean; error?: string | null }>
   onLoadProject?: (projectId: string) => void
-  onEnsureCatalog?: (params: { machineId: string; harnessId: string; cwd: string; projectId?: string; modelId?: string }, force?: boolean) => void
+  onEnsureCatalog?: EnsureCatalogFn
   onSubmit: (input: StartConversationInput, message: MessageInput) => Promise<boolean>
   close: () => void
 }
@@ -3009,6 +3018,7 @@ export function HandoffSessionModal({
   const canInspectCatalog = Boolean(
     catalogKey && targetMachine?.online && !targetMachine.revoked && targetHarness?.available && targetHarness.capabilities.inspect,
   )
+  const targetCatalogSignal = catalogAutoRefreshSignal(targetMachine, selectedHarnessId)
 
   useEffect(() => {
     if (!canInspectCatalog || !targetMachine || !selectedHarnessId || !targetCwd || !onEnsureCatalog) return
@@ -3018,7 +3028,7 @@ export function HandoffSessionModal({
       cwd: targetCwd,
       ...(sourceSession.projectId ? { projectId: sourceSession.projectId } : {}),
     })
-  }, [canInspectCatalog, targetMachine, selectedHarnessId, targetCwd, sourceSession.projectId, onEnsureCatalog])
+  }, [canInspectCatalog, targetMachine, selectedHarnessId, targetCwd, sourceSession.projectId, targetCatalogSignal, onEnsureCatalog])
 
   const inspectState = catalogKey ? inspectCache?.[catalogKey] : undefined
   const availableModels = useMemo(
