@@ -272,8 +272,8 @@ export function describeCatalogStatus(
     const message = visibleWarnings.length > 0
       ? visibleWarnings[0]
       : canWarmCluster
-        ? '当前集群暂无在线 Worker，可直接以原生默认模型发送，或点击「加载模型」预热。'
-        : '当前集群暂无在线 Worker，可直接以原生默认模型发送，等待 Worker 就绪后将自动加载。'
+        ? '当前集群暂无在线 Worker，可直接以默认模型发送，或点击「加载模型」预热。'
+        : '当前集群暂无在线 Worker，可直接以默认模型发送，等待 Worker 就绪后将自动加载。'
     return {
       message,
       warnings: visibleWarnings.length > 0 ? visibleWarnings.slice(1) : [],

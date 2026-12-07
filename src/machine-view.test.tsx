@@ -296,7 +296,7 @@ describe('machine detail scope and contextual left navigation', () => {
     }
 
     const view = render(<MachineView {...baseProps} active />)
-    await screen.findByRole('button', { name: '模型 原生默认 · Initial Model' })
+    await screen.findByRole('button', { name: '模型 Initial Model' })
     const initialCalls = onInspect.mock.calls.length
 
     fireEvent.click(screen.getByRole('button', { name: '刷新模型与设置' }))

@@ -7,7 +7,6 @@ import { Button, Tooltip, useFloatingPosition } from './ui'
 import { useModelPreferences } from './model-preferences'
 import './model-picker.css'
 
-const defaultValue = '__harness_default__'
 export function ModelPicker({ models, value, onChange, harnessKey, currentModelId, disabled = false }: { models: readonly Model[]; value: string; onChange: (value: string) => void; harnessKey?: string; currentModelId?: string; disabled?: boolean }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -21,9 +20,9 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
   const preference = useModelPreferences()
   const pins = harnessKey ? preference.preferences.modelPins[harnessKey] ?? [] : []
   const defaultModel = currentModelId ? models.find(model => model.id === currentModelId) : models.find(model => model.isDefault)
-  const selected = models.find(model => model.id === value)
-  const defaultLabel = defaultModel ? `${currentModelId ? '当前' : '原生默认'} · ${defaultModel.name}` : currentModelId ? `当前 · ${currentModelId}` : '原生默认'
-  const label = value ? selected?.name ?? value : defaultLabel
+  const activeModelId = value || defaultModel?.id || currentModelId || ''
+  const selected = models.find(model => model.id === activeModelId)
+  const label = selected?.name ?? (activeModelId || '默认模型')
 
   function closePicker(restoreFocus: boolean) {
     composingRef.current = false
@@ -39,8 +38,8 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
   const pinSet = new Set(pins)
   const pinned = pins.flatMap(id => { const model = matchingById.get(id); return model ? [model] : [] })
   const ordinary = matching.filter(model => !pinSet.has(model.id))
-  const defaultSearchText = `${defaultLabel} ${currentModelId ? '当前' : '原生默认'} ${defaultModel ? `${defaultModel.name} ${defaultModel.id}` : currentModelId ?? ''}`.toLowerCase()
-  const showDefault = !term || defaultSearchText.includes(term)
+  const unlistedActiveId = activeModelId && !selected ? activeModelId : ''
+  const showUnlistedActive = Boolean(unlistedActiveId && (!term || unlistedActiveId.toLowerCase().includes(term)))
 
   useEffect(() => {
     if (prevHarnessKeyRef.current !== harnessKey) {
@@ -75,7 +74,7 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
     setOpen(true)
   }
   function choose(next: string) {
-    onChange(next === defaultValue ? '' : next)
+    onChange(next)
     closePicker(true)
   }
   function navigate(event: KeyboardEvent) {
@@ -98,8 +97,9 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
   }
   function row(model: Model) {
     const isPinned = pins.includes(model.id)
+    const isSelected = activeModelId === model.id
     return <div className="model-picker-row" key={model.id}>
-      <button type="button" data-model-choice data-native-model-choice data-return-candidate={Boolean(term && model.id === (pinned[0] ?? ordinary[0])?.id)} aria-label={`选择模型 ${model.name}`} aria-pressed={value === model.id} className="model-picker-choice" onClick={() => choose(model.id)}><span><strong>{model.name}</strong><small>{model.description ?? model.id}</small></span>{value === model.id ? <Check size={14} aria-hidden="true" /> : null}</button>
+      <button type="button" data-model-choice data-native-model-choice data-return-candidate={Boolean(term && model.id === (pinned[0] ?? ordinary[0])?.id)} aria-label={`选择模型 ${model.name}`} aria-pressed={isSelected} className="model-picker-choice" onClick={() => choose(model.id)}><span><strong>{model.name}</strong><small>{model.description ?? model.id}</small></span>{isSelected ? <Check size={14} aria-hidden="true" /> : null}</button>
       {harnessKey && preference.available ? <Tooltip content={isPinned ? '取消置顶' : '置顶'}><button type="button" className="model-pin-button" data-pin-model={model.id} aria-label={`${isPinned ? '取消置顶' : '置顶'}模型 ${model.name}`} aria-pressed={isPinned} disabled={!preference.ready || preference.busy} onClick={event => { event.stopPropagation(); pendingPinFocus.current = model.id; void preference.toggle(harnessKey, model.id) }}><Star size={15} fill={isPinned ? 'currentColor' : 'none'} aria-hidden="true" /></button></Tooltip> : null}
     </div>
   }
@@ -130,10 +130,10 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
         />
       </div>
       <div className="model-picker-results">
-        {showDefault ? <div className="model-picker-row"><button type="button" data-model-choice data-return-candidate={Boolean(term && !pinned.length && !ordinary.length)} className="model-picker-choice" aria-label={`选择${currentModelId ? '当前原生配置' : defaultModel ? `原生默认 ${defaultModel.name}` : '原生默认'}`} aria-pressed={!value} onClick={() => choose(defaultValue)}><span><strong>{defaultLabel}</strong><small>{currentModelId ? '保持当前原生会话设置' : '使用 Harness 原生默认配置'}</small></span>{!value ? <Check size={14} /> : null}</button></div> : null}
+        {showUnlistedActive ? <div className="model-picker-row"><button type="button" data-model-choice data-return-candidate={Boolean(term && !pinned.length && !ordinary.length)} className="model-picker-choice" aria-label={`选择模型 ${unlistedActiveId}`} aria-pressed onClick={() => choose(value || '')}><span><strong>{unlistedActiveId}</strong><small>当前会话模型</small></span><Check size={14} aria-hidden="true" /></button></div> : null}
         {pinned.length ? <div role="group" aria-label="置顶模型"><p className="model-picker-group-label">置顶</p>{pinned.map(row)}</div> : null}
         {ordinary.length ? <div role="group" aria-label="其他模型">{pinned.length ? <p className="model-picker-group-label">其他模型</p> : null}{ordinary.map(row)}</div> : null}
-        {!matching.length && !showDefault ? <p className="model-picker-empty">没有匹配的模型。</p> : null}
+        {!matching.length && !showUnlistedActive ? <p className="model-picker-empty">没有匹配的模型。</p> : null}
       </div>
       {preference.error && harnessKey ? <div className="model-picker-warning" role="alert"><span>{preference.error}</span>{!preference.ready ? <Button variant="quiet" size="sm" onClick={preference.reload}>重试读取偏好</Button> : null}</div> : null}
     </div>, host) : null}

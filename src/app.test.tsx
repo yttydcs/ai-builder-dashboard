@@ -242,13 +242,13 @@ describe('live conversation-first workspace', () => {
     await waitFor(() => expect((refresh as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(refresh)
     await waitFor(() => expect(catalogCalls).toBe(3))
-    await screen.findByRole('button', { name: /模型 原生默认 · 最新原生模型/ })
+    await screen.findByRole('button', { name: /模型 最新原生模型/ })
     fireEvent.click(primary.getByRole('button', { name: '工作区' }))
     expect(screen.getByLabelText('新对话消息')).toBe(draft)
     expect(draft.value).toBe('刷新后保留的草稿')
-    await screen.findByRole('button', { name: /模型 原生默认 · 最新原生模型/ })
+    await screen.findByRole('button', { name: /模型 最新原生模型/ })
     await act(async () => older.resolve({ kind: 'catalog', capabilities: inspectCapabilities, catalog: { state: 'unloaded' }, models: [] }))
-    expect(screen.getByRole('button', { name: /模型 原生默认 · 最新原生模型/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /模型 最新原生模型/ })).toBeTruthy()
     expect(draft.value).toBe('刷新后保留的草稿')
   }, 15_000)
   it('protects an unsent draft from logout and browser unload until explicitly discarded', async () => {
@@ -1166,7 +1166,7 @@ describe('live conversation-first workspace', () => {
 
     setup({ currentMachine: { ...machine, sessionConfig: true } })
     await waitForWorkspace()
-    await screen.findByRole('button', { name: /模型 原生默认 · Model A/ })
+    await screen.findByRole('button', { name: /模型 Model A/ })
     expect(inspect).toHaveBeenCalledWith(
       machine.id,
       'codex',
@@ -1174,7 +1174,7 @@ describe('live conversation-first workspace', () => {
       expect.anything(),
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /模型 原生默认 · Model A/ }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model A/ }))
     const modelDialog = screen.getByRole('dialog', { name: '选择模型' })
     fireEvent.click(within(modelDialog).getByRole('button', { name: /Model B/ }))
 
@@ -1220,10 +1220,10 @@ describe('live conversation-first workspace', () => {
 
     setup({ currentMachine: { ...machine, sessionConfig: true } })
     await waitForWorkspace()
-    await screen.findByRole('button', { name: /模型 原生默认 · Model A/ })
+    await screen.findByRole('button', { name: /模型 Model A/ })
 
     // Select model-removed -> starts in-flight model-specific request
-    fireEvent.click(screen.getByRole('button', { name: /模型 原生默认 · Model A/ }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model A/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: /Removed Model/ }))
     await screen.findByText('正在读取模型设置…')
 

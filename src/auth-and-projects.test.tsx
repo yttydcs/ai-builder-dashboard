@@ -768,7 +768,7 @@ describe('HarnessesView explicit project sharing and inspect guards', () => {
       })
     })
 
-    await screen.findByRole('button', { name: '模型 原生默认 · GPT-5' })
+    await screen.findByRole('button', { name: '模型 GPT-5' })
     fireEvent.click(screen.getByRole('button', { name: '预览' }))
     await screen.findByText('保持高亮与预览内容')
 
@@ -787,7 +787,7 @@ describe('HarnessesView explicit project sharing and inspect guards', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: '模型 原生默认 · GPT-5' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 GPT-5' })).toBeTruthy()
     expect(screen.getByText('保持高亮与预览内容')).toBeTruthy()
     expect(onInspect).toHaveBeenCalledTimes(3)
   })

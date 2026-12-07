@@ -102,7 +102,7 @@ describe('cache-first catalog and explicit native refresh', () => {
         onCancelInspect={cancel}
       />,
     )
-    await screen.findByRole('button', { name: '模型 原生默认' })
+    await screen.findByRole('button', { name: '模型 默认模型' })
     expect(onInspect.mock.calls.filter(([, , input]) => input.kind === 'catalog')[0][2].forceRefresh).toBeUndefined()
     fireEvent.click(screen.getByRole('button', { name: /^模型 / }))
     fireEvent.click(screen.getByRole('button', { name: '选择模型 Model B' }))
@@ -232,7 +232,7 @@ describe('cache-first catalog and explicit native refresh', () => {
       />,
     )
 
-    await screen.findByRole('button', { name: '模型 原生默认' })
+    await screen.findByRole('button', { name: '模型 默认模型' })
     fireEvent.click(screen.getByRole('button', { name: /^模型 / }))
     fireEvent.click(screen.getByRole('button', { name: '选择模型 Model B' }))
     fireEvent.click(screen.getByRole('button', { name: '刷新模型与设置' }))

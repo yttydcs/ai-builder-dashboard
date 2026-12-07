@@ -18,27 +18,34 @@ function setup(initial: ModelPreferences = { version: 1, modelPins: {} }) {
 }
 afterEach(() => vi.restoreAllMocks())
 describe('searchable model selection and account pins', () => {
-  it('names the native default only when the catalog confirms a matching model', async () => {
+  it('auto-selects and displays the native default model directly without a separate synthetic default row', async () => {
     const view = setup()
     view.rerender(view.renderPicker([{ ...models[0], isDefault: true }, ...models.slice(1)], 'owner:1', ''))
-    fireEvent.click(screen.getByRole('button', { name: '模型 原生默认 · Native model 0' }))
-    fireEvent.click(await screen.findByRole('button', { name: '选择原生默认 Native model 0' }))
-    expect(view.change).toHaveBeenCalledWith('')
+    const trigger = screen.getByRole('button', { name: '模型 Native model 0' })
+    fireEvent.click(trigger)
+    const popup = await screen.findByRole('dialog', { name: '选择模型' })
+    expect(within(popup).queryByText(/原生默认/)).toBeNull()
+    const defaultOption = within(popup).getByRole('button', { name: '选择模型 Native model 0' })
+    expect(defaultOption.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(defaultOption)
+    expect(view.change).toHaveBeenCalledWith('native-model-0')
   })
-  it('keeps an unknown native default unnamed instead of choosing the first available model', async () => {
+  it('shows a clean fallback trigger label when no default model is marked and keeps real models selectable', async () => {
     const view = setup()
     view.rerender(view.renderPicker(models, 'owner:1', ''))
-    fireEvent.click(screen.getByRole('button', { name: '模型 原生默认' }))
-    const option = await screen.findByRole('button', { name: '选择原生默认' })
-    expect(option.textContent).not.toContain('Native model 0')
+    fireEvent.click(screen.getByRole('button', { name: '模型 默认模型' }))
+    const popup = await screen.findByRole('dialog', { name: '选择模型' })
+    expect(within(popup).queryByText(/原生默认/)).toBeNull()
+    const option = within(popup).getByRole('button', { name: '选择模型 Native model 0' })
+    expect(option.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(option)
-    expect(view.change).toHaveBeenCalledWith('')
+    expect(view.change).toHaveBeenCalledWith('native-model-0')
   })
-  it('preserves the current native session model ahead of the configured default', () => {
+  it('preserves the current native session model ahead of the configured default without prefix jargon', () => {
     const view = setup()
     view.rerender(view.renderPicker([{ ...models[0], isDefault: true }, ...models.slice(1)], 'owner:1', '', 'native-model-1'))
-    expect(screen.getByRole('button', { name: '模型 当前 · Native model 1' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '模型 原生默认 · Native model 0' })).toBeNull()
+    expect(screen.getByRole('button', { name: '模型 Native model 1' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /原生默认|当前 ·/ })).toBeNull()
   })
   it('uses a real pinned match for search Enter even when the default row also matches', async () => {
     const view = setup({ version: 1, modelPins: { 'pi-rpc:pi': ['native-model-57'] } })
@@ -97,7 +104,7 @@ describe('searchable model selection and account pins', () => {
     expect(view.update).toHaveBeenLastCalledWith(4, { 'pi-rpc:pi': ['native-model-5', 'native-model-2'] })
   })
 
-  it('supports IME-safe filtering, searches 当前/原生默认 with Enter, omits hidden jargon, and keeps pins during reload', async () => {
+  it('supports IME-safe filtering, omits hidden jargon, selects matched models on Enter, and keeps pins during reload', async () => {
     function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r }); return { promise, resolve } }
     const view = setup({ version: 1, modelPins: { 'pi-rpc:pi': ['native-model-2'] } })
     await waitFor(() => expect(view.read).toHaveBeenCalledOnce())
@@ -109,26 +116,26 @@ describe('searchable model selection and account pins', () => {
     view.rerender(view.renderPicker(customModels, 'owner:1', 'native-model-2', 'native-model-1'))
 
     fireEvent.click(screen.getByRole('button', { name: '模型 Native model 2' }))
-    expect(screen.queryByText(/原生隐藏/)).toBeNull()
+    expect(screen.queryByText(/原生隐藏|原生默认/)).toBeNull()
     expect(screen.getByRole('group', { name: '置顶模型' })).toBeTruthy()
 
     const search = screen.getByRole('textbox', { name: '搜索模型' })
     fireEvent.compositionStart(search)
     fireEvent.change(search, { target: { value: 'pinyin' } })
     expect(screen.getByRole('button', { name: '选择模型 Native model 2' })).toBeTruthy()
-    fireEvent.compositionEnd(search, { target: { value: '当前' } })
-    expect(screen.getByRole('button', { name: '选择当前原生配置' })).toBeTruthy()
+    fireEvent.compositionEnd(search, { target: { value: 'Native model 1' } })
+    expect(screen.getByRole('button', { name: '选择模型 Native model 1' })).toBeTruthy()
     fireEvent.keyDown(search, { key: 'Enter' })
-    expect(view.change).toHaveBeenCalledWith('')
+    expect(view.change).toHaveBeenCalledWith('native-model-1')
 
     view.rerender(view.renderPicker(customModels, 'owner:1', 'native-model-2'))
     fireEvent.click(screen.getByRole('button', { name: '模型 Native model 2' }))
     const reloadPending = deferred<ModelPreferences>()
     view.read.mockReturnValueOnce(reloadPending.promise)
     const search2 = screen.getByRole('textbox', { name: '搜索模型' })
-    fireEvent.change(search2, { target: { value: '原生默认' } })
+    fireEvent.change(search2, { target: { value: 'Native model 0' } })
     fireEvent.keyDown(search2, { key: 'Enter' })
-    expect(view.change).toHaveBeenLastCalledWith('')
+    expect(view.change).toHaveBeenLastCalledWith('native-model-0')
   })
 
   it('clears previous load error on close and preserves existing pins while reloading', async () => {

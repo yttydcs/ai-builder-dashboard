@@ -209,7 +209,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
       />,
     )
 
-    expect(screen.getByText(/当前集群暂无在线 Worker，可直接以原生默认模型发送/)).toBeTruthy()
+    expect(screen.getByText(/当前集群暂无在线 Worker，可直接以默认模型发送/)).toBeTruthy()
     const warmBtn = screen.getByRole('button', { name: '加载模型' })
     fireEvent.click(warmBtn)
     expect(onEnsureCatalog).toHaveBeenLastCalledWith(
