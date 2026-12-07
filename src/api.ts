@@ -84,6 +84,7 @@ import {
   parseMemoryScopesResponse,
   parseMemorySearchResponse,
   parseMemoryTokenResponse,
+  parseMemoryTreeResponse,
 } from './memory-contract'
 import type {
   MemoryCreateInput,
@@ -97,6 +98,7 @@ import type {
   MemoryScopeInfo,
   MemorySearchInput,
   MemoryTokenCreateInput,
+  MemoryTreeInput,
   MemoryUpdateInput,
 } from './memory-contract'
 import { parseSyncOperation } from './resource-sync-contract'
@@ -1837,17 +1839,20 @@ export class PlatformApi {
   async resourceSyncRollback(operationId: string, signal?: AbortSignal) { return this.request('/resource-sync/rollback', { operationId }, signal, parseSyncOperation) }
   async resourceSyncOperation(id: string, signal?: AbortSignal) { const operation = await this.request(`/resource-sync/operations/${encodeURIComponent(id)}`, undefined, signal, parseSyncOperation); if (operation.id !== id) throw new ApiError('同步操作与请求不一致。', 0, 'INVALID_RESPONSE'); return operation }
 
-  private memoryQuery(input: MemoryListInput | MemoryIndexInput): string {
+  private memoryQuery(input: MemoryListInput | MemoryIndexInput | MemoryTreeInput): string {
     const params = new URLSearchParams()
     if ('scope' in input && input.scope) params.set('scope', input.scope)
     if (input.projectId) params.set('projectId', input.projectId)
     if (input.libraryId) params.set('libraryId', input.libraryId)
     if ('status' in input && input.status) params.set('status', input.status)
+    if ('rootId' in input && input.rootId) params.set('rootId', input.rootId)
+    if ('depth' in input && input.depth !== undefined) params.set('depth', String(input.depth))
     if (input.tag) params.set('tag', input.tag)
-    if (input.limit !== undefined) params.set('limit', String(input.limit))
+    if ('limit' in input && input.limit !== undefined) params.set('limit', String(input.limit))
     if ('offset' in input && input.offset !== undefined) params.set('offset', String(input.offset))
     if ('budgetBytes' in input && input.budgetBytes !== undefined) params.set('budgetBytes', String(input.budgetBytes))
     if ('includeGlobal' in input && input.includeGlobal !== undefined) params.set('includeGlobal', input.includeGlobal ? '1' : '0')
+    if ('includeHeadings' in input && input.includeHeadings !== undefined) params.set('includeHeadings', input.includeHeadings ? '1' : '0')
     const query = params.toString()
     return query ? `?${query}` : ''
   }
@@ -1865,6 +1870,7 @@ export class PlatformApi {
   }
   async memoryItems(input: MemoryListInput = {}, signal?: AbortSignal) { return this.request(`/memory/items${this.memoryQuery(input)}`, undefined, signal, parseMemoryItemsResponse) }
   async memoryIndex(input: MemoryIndexInput = {}, signal?: AbortSignal) { return this.request('/memory/index' + this.memoryQuery(input), undefined, signal, parseMemoryIndexResponse) }
+  async memoryTree(input: MemoryTreeInput = {}, signal?: AbortSignal) { return this.request('/memory/tree' + this.memoryQuery(input), undefined, signal, parseMemoryTreeResponse) }
   async memorySearch(input: MemorySearchInput, signal?: AbortSignal) { return this.request('/memory/search', input, signal, parseMemorySearchResponse) }
   async memoryItem(id: string, signal?: AbortSignal) {
     const result = await this.request(`/memory/items/${encodeURIComponent(id)}`, undefined, signal, parseMemoryItemResponse)

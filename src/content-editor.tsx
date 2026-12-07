@@ -11,6 +11,8 @@ export type ContentEditorProps = {
   disabled?: boolean
   /** Allows selection and preview while blocking edits and save shortcuts. */
   readOnly?: boolean
+  /** Hides the built-in Markdown edit/preview tabs when the parent provides a unified preview mode. */
+  hidePreviewToggle?: boolean
   id?: string
   'aria-label'?: string
   'aria-labelledby'?: string

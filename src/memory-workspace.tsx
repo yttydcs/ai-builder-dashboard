@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Archive,
+  ArrowDownLeft,
+  ArrowUpRight,
   Bell,
   BookOpen,
+  ChevronDown,
+  ChevronRight,
   Database,
+  Eye,
   File,
+  FileCode2,
+  FileText,
   FolderKanban,
   FolderOpen,
   GitBranch,
@@ -14,8 +21,12 @@ import {
   Home,
   Inbox,
   Layers,
+  Link2,
+  ListTree,
   Lock,
   Menu,
+  MessageSquare,
+  Pencil,
   Pin,
   Plug,
   Plus,
@@ -25,7 +36,6 @@ import {
   Save,
   Search,
   Table2,
-  Tag,
   Trash2,
   Undo2,
   X,
@@ -62,17 +72,33 @@ import type { TableScope, TableSummary } from './table-contract'
 import type {
   MemoryItemDetail,
   MemoryItemSummary,
+  MemoryLinkKind,
+  MemoryLinkRef,
   MemoryListInput,
+  MemoryNodeRef,
+  MemoryRelatedHit,
   MemoryRevision,
   MemoryScope,
   MemoryScopeInfo,
   MemorySearchHit,
   MemorySearchInput,
   MemoryStatus,
+  MemoryTreeNode,
 } from './memory-contract'
+import {
+  appendReferenceLink,
+  buildParentOptions,
+  getMemoryAncestors,
+  mergeRelatedHits,
+  parseMemoryAliases,
+  partitionMemoryTree,
+  preprocessMemoryWikilinks,
+  stripLeadingMatchingH1,
+} from './memory-tree-helpers'
+import { MessageMarkdown } from './message-markdown'
 import { NavTree, NavTreeItem } from './nav-tree'
 import { RailSearch, SectionRail } from './section-rail'
-import type { Machine, Project, ProjectDetail, Session, SessionEvent } from './types'
+import type { Machine, Project, ProjectDetail, ResourceActivityData, Session, SessionEvent } from './types'
 import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, time, Tooltip } from './ui'
 import { CheckboxControl, FormField } from './form-controls'
 import { SelectControl } from './select-control'
@@ -112,10 +138,18 @@ type Selection =
   | { kind: 'storage-volume'; volumeId: string }
   | { kind: 'storage-admin'; tab?: StorageManagementTab }
 
-type EditorDraft = { title: string; summary: string; tags: string; pinned: boolean; content: string }
+type EditorDraft = {
+  title: string
+  summary: string
+  tags: string
+  aliases: string
+  parentId: string
+  pinned: boolean
+  content: string
+}
 type PendingSwitch =
   | { kind: 'view'; selection: Selection }
-  | { kind: 'select'; id: string }
+  | { kind: 'select'; id: string; syncScope?: boolean }
   | { kind: 'reload' }
 
 type Props = {
@@ -133,14 +167,33 @@ type Props = {
   tableFocusTarget?: TableFocusTarget | null
   driveFocusTarget?: DriveFocusTarget | null
   onOpenSession?: (sessionId: string) => void
+  onOpenResource?: (item: ResourceActivityData) => void
   onLibrariesChanged?: () => void
   onTablesChanged?: () => void
   onCloudSkillsChanged?: () => void
 }
 
-const emptyDraft: EditorDraft = { title: '', summary: '', tags: '', pinned: false, content: '' }
+const emptyDraft: EditorDraft = { title: '', summary: '', tags: '', aliases: '', parentId: '', pinned: false, content: '' }
 const statusLabels: Record<MemoryStatus, string> = { active: '生效', archived: '已归档' }
-const matchedLabels: Record<string, string> = { bm25: '全文', title: '标题', tag: '标签', substring: '字面匹配' }
+const matchedLabels: Record<string, string> = { bm25: '全文', title: '标题', alias: '别名', tag: '标签', substring: '字面匹配' }
+const linkKindLabels: Record<MemoryLinkKind, string> = {
+  memory: '记忆',
+  table: '表格',
+  file: '文件',
+  drive_file: '云盘',
+  script: '脚本',
+  script_run: '运行',
+  session: '会话',
+}
+
+function MemoryLinkKindIcon({ kind }: { kind: MemoryLinkKind }) {
+  if (kind === 'table') return <Table2 size={13} aria-hidden="true" />
+  if (kind === 'memory') return <BookOpen size={13} aria-hidden="true" />
+  if (kind === 'drive_file') return <HardDrive size={13} aria-hidden="true" />
+  if (kind === 'script' || kind === 'script_run') return <FileCode2 size={13} aria-hidden="true" />
+  if (kind === 'session') return <MessageSquare size={13} aria-hidden="true" />
+  return <FileText size={13} aria-hidden="true" />
+}
 
 function isMemorySelection(selection: Selection): selection is MemorySelection {
   return selection.kind === 'scope' || selection.kind === 'archived'
@@ -162,12 +215,38 @@ function sameScope(
 function parseTags(value: string): string[] {
   return [...new Set(value.split(/[,，\s]+/).map((entry) => entry.trim().toLowerCase()).filter(Boolean))]
 }
+const parseAliases = parseMemoryAliases
 function tagsText(tags: readonly string[]): string { return tags.join(', ') }
-function draftOf(item: MemoryItemDetail): EditorDraft { return { title: item.title, summary: item.summary, tags: tagsText(item.tags), pinned: item.pinned, content: item.content } }
-function filledDraft(draft: EditorDraft): boolean { return Boolean(draft.title.trim() || draft.summary.trim() || draft.tags.trim() || draft.content.trim() || draft.pinned) }
+function aliasesText(aliases?: readonly string[]): string { return (aliases ?? []).join(', ') }
+function draftOf(item: MemoryItemDetail): EditorDraft {
+  return {
+    title: item.title,
+    summary: item.summary,
+    tags: tagsText(item.tags),
+    aliases: aliasesText(item.aliases),
+    parentId: item.parentId ?? '',
+    pinned: item.pinned,
+    content: item.content,
+  }
+}
+function filledDraft(draft: EditorDraft, initialParentId = ''): boolean {
+  return Boolean(
+    draft.title.trim() ||
+    draft.summary.trim() ||
+    draft.tags.trim() ||
+    draft.aliases.trim() ||
+    draft.content.trim() ||
+    draft.pinned ||
+    draft.parentId !== initialParentId,
+  )
+}
 function matchedText(hit: MemorySearchHit): string { return hit.matchedBy.map((value) => matchedLabels[value] ?? value).join(' / ') }
 
-function validateDraft(draft: EditorDraft, limits: { maxContentBytes: number } | null) {
+function validateDraft(
+  draft: EditorDraft,
+  limits: { maxContentBytes: number } | null,
+  options: { validateAliases?: boolean } = {},
+) {
   const title = draft.title.trim()
   const summary = draft.summary.trim()
   if (!title) throw new Error('请填写记忆标题。')
@@ -177,11 +256,16 @@ function validateDraft(draft: EditorDraft, limits: { maxContentBytes: number } |
   const tags = parseTags(draft.tags)
   if (tags.length > 12) throw new Error('标签最多 12 个。')
   for (const tag of tags) if (Array.from(tag).length > 40) throw new Error(`标签「${tag}」不能超过 40 个字符。`)
+  const aliases = parseAliases(draft.aliases)
+  if (options.validateAliases !== false) {
+    if (aliases.length > 16) throw new Error('检索别名最多 16 个。')
+    for (const alias of aliases) if (Array.from(alias).length > 60) throw new Error(`别名「${alias}」不能超过 60 个字符。`)
+  }
   const content = draft.content
   if (!content.trim()) throw new Error('请填写记忆正文。')
   if (content.includes('\u0000')) throw new Error('正文包含不支持的空字符。')
   if (limits && new TextEncoder().encode(content).length > limits.maxContentBytes) throw new Error(`正文不能超过 ${limits.maxContentBytes} 字节。`)
-  return { title, summary, tags, content }
+  return { title, summary, tags, aliases, content }
 }
 
 function listInput(selection: Selection, tag: string): MemoryListInput | null {
@@ -199,7 +283,7 @@ function listInput(selection: Selection, tag: string): MemoryListInput | null {
 }
 
 function searchInput(selection: Selection, query: string, tag: string): MemorySearchInput | null {
-  const shared = { query, limit: 20, ...(tag ? { tags: [tag] } : {}) }
+  const shared = { query, limit: 20, expandLinks: 1, ...(tag ? { tags: [tag] } : {}) }
   if (selection.kind === 'scope') {
     if (selection.scope === 'library' && selection.libraryId) {
       return { ...shared, status: 'active', includeGlobal: false, libraryId: selection.libraryId }
@@ -224,6 +308,8 @@ function CreateMemoryDialog({
   api,
   writableScopes,
   initialScopeKey,
+  initialParent,
+  initialScopeItems,
   limits,
   sessionNonce,
   onClose,
@@ -233,14 +319,18 @@ function CreateMemoryDialog({
   api: PlatformApi
   writableScopes: readonly MemoryScopeInfo[]
   initialScopeKey: string
+  initialParent?: { id: string; title: string } | null
+  initialScopeItems?: readonly MemoryItemSummary[]
   limits: { maxContentBytes: number } | null
   sessionNonce: number
   onClose: () => void
   onCreated: (item: MemoryItemDetail) => void
   onDirtyChange: (dirty: boolean) => void
 }) {
+  const initialParentId = initialParent?.id ?? ''
   const [targetKey, setTargetKey] = useState(initialScopeKey)
-  const [draft, setDraft] = useState<EditorDraft>(emptyDraft)
+  const [draft, setDraft] = useState<EditorDraft>(() => ({ ...emptyDraft, parentId: initialParentId }))
+  const [scopeItems, setScopeItems] = useState<readonly MemoryItemSummary[]>(() => initialScopeItems ?? [])
   const [busy, setBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -249,18 +339,48 @@ function CreateMemoryDialog({
   const submitting = useRef(false)
   const identity = api.identityKey
 
-  const dirty = filledDraft(draft)
+  const dirty = filledDraft(draft, targetKey === initialScopeKey ? initialParentId : '')
   const targetScope = writableScopes.find((entry) => scopeKey(entry.scope, entry.projectId, entry.libraryId) === targetKey) ?? writableScopes[0]
   const scopeOptions: ChoiceOption<string>[] = writableScopes.map((entry) => ({
     value: scopeKey(entry.scope, entry.projectId, entry.libraryId),
     label: entry.name,
   }))
+  const parentOptions = useMemo(
+    () => buildParentOptions(scopeItems, undefined, targetKey === initialScopeKey && initialParent ? initialParent : undefined),
+    [scopeItems, targetKey, initialScopeKey, initialParent],
+  )
   const submitDisabled = busy || !targetScope || !draft.title.trim() || !draft.summary.trim() || !draft.content.trim()
 
   useEffect(() => {
     alive.current = true
     return () => { alive.current = false }
   }, [])
+
+  useEffect(() => {
+    if (targetKey === initialScopeKey) {
+      setScopeItems(initialScopeItems ?? [])
+      return
+    }
+    if (!targetScope) {
+      setScopeItems([])
+      return
+    }
+    const controller = new AbortController()
+    void api.memoryItems({
+      scope: targetScope.scope,
+      ...(targetScope.projectId ? { projectId: targetScope.projectId } : {}),
+      ...(targetScope.libraryId ? { libraryId: targetScope.libraryId } : {}),
+      status: 'active',
+      limit: 200,
+    }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && alive.current) setScopeItems(res.items)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && alive.current) setScopeItems([])
+      })
+    return () => controller.abort()
+  }, [api, targetKey, initialScopeKey, initialScopeItems, targetScope])
 
   useEffect(() => {
     onDirtyChange(dirty || busy)
@@ -291,7 +411,12 @@ function CreateMemoryDialog({
         scope: targetScope.scope,
         ...(targetScope.projectId ? { projectId: targetScope.projectId } : {}),
         ...(targetScope.libraryId ? { libraryId: targetScope.libraryId } : {}),
-        ...values,
+        ...(draft.parentId ? { parentId: draft.parentId } : {}),
+        title: values.title,
+        summary: values.summary,
+        tags: values.tags,
+        ...(values.aliases.length > 0 ? { aliases: values.aliases } : {}),
+        content: values.content,
         status: 'active',
         pinned: draft.pinned,
       })
@@ -310,16 +435,32 @@ function CreateMemoryDialog({
       <Modal title="新建记忆" wide className="memory-create-dialog" preventClose={busy} close={requestClose}>
         <form className="dialog-body memory-create-form" onSubmit={(event) => { event.preventDefault(); void submit() }}>
           {createError ? <Notice tone="error">{createError}</Notice> : null}
-          <FormField label="目标分区" required>
-            <SelectControl
-              label="目标分区"
-              value={targetScope ? scopeKey(targetScope.scope, targetScope.projectId, targetScope.libraryId) : ''}
-              options={scopeOptions}
-              onChange={(value) => { setTargetKey(value); setCreateError(null) }}
-              disabled={busy || !scopeOptions.length}
-              placeholder="选择目标分区"
-            />
-          </FormField>
+          <div className="memory-create-scope-row">
+            <FormField label="目标分区" required>
+              <SelectControl
+                label="目标分区"
+                value={targetScope ? scopeKey(targetScope.scope, targetScope.projectId, targetScope.libraryId) : ''}
+                options={scopeOptions}
+                onChange={(value) => {
+                  setTargetKey(value)
+                  setDraft((current) => ({ ...current, parentId: value === initialScopeKey ? initialParentId : '' }))
+                  setCreateError(null)
+                }}
+                disabled={busy || !scopeOptions.length}
+                placeholder="选择目标分区"
+              />
+            </FormField>
+            <FormField label="所属父文档" hint="可选，挂载到已有文档下形成层级结构">
+              <SelectControl
+                label="所属父文档"
+                value={draft.parentId}
+                options={parentOptions}
+                onChange={(value) => update({ parentId: value })}
+                disabled={busy}
+                placeholder="无（根文档）"
+              />
+            </FormField>
+          </div>
           <FormField label="记忆标题" htmlFor={`${formId}-title`} required>
             <input
               id={`${formId}-title`}
@@ -349,6 +490,16 @@ function CreateMemoryDialog({
                 placeholder="例如：编码偏好、部署"
                 value={draft.tags}
                 onChange={(event) => update({ tags: event.target.value })}
+                disabled={busy}
+              />
+            </FormField>
+            <FormField label="检索别名" htmlFor={`${formId}-aliases`} hint="可选，用于提高 AI 与搜索的同义词召回率">
+              <input
+                id={`${formId}-aliases`}
+                aria-label="检索别名"
+                placeholder="例如：k3s, 动态集群, worker"
+                value={draft.aliases}
+                onChange={(event) => update({ aliases: event.target.value })}
                 disabled={busy}
               />
             </FormField>
@@ -412,6 +563,7 @@ function InformationWorkspaceInner({
   tableFocusTarget,
   driveFocusTarget,
   onOpenSession,
+  onOpenResource,
   onLibrariesChanged,
   onTablesChanged,
   onCloudSkillsChanged,
@@ -441,6 +593,7 @@ function InformationWorkspaceInner({
 
   const [items, setItems] = useState<MemoryItemSummary[]>([])
   const [hits, setHits] = useState<MemorySearchHit[]>([])
+  const [relatedHits, setRelatedHits] = useState<MemoryRelatedHit[]>([])
   const [searchStats, setSearchStats] = useState<{ total: number; truncated: boolean } | null>(null)
   const [hasMoreItems, setHasMoreItems] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -448,13 +601,17 @@ function InformationWorkspaceInner({
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [tag, setTag] = useState('')
   const [listLoading, setListLoading] = useState(false)
+  const [treeExpandedOverrides, setTreeExpandedOverrides] = useState<Record<string, boolean>>({})
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<MemoryItemDetail | null>(null)
   const [draft, setDraft] = useState<EditorDraft>(emptyDraft)
   const [draftVersion, setDraftVersion] = useState<number | null>(null)
   const [dirty, setDirty] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [detailFetch, setDetailFetch] = useState<{ id: string; nonce: number } | null>(null)
+  const [detailFetch, setDetailFetch] = useState<{ id: string; nonce: number; syncScope?: boolean } | null>(null)
+  const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit')
+  const [insertRefOpen, setInsertRefOpen] = useState(false)
+  const [insertRefFilter, setInsertRefFilter] = useState('')
   const [conflict, setConflict] = useState(false)
   const [busy, setBusy] = useState(false)
   const [filesDirty, setFilesDirty] = useState(false)
@@ -506,6 +663,7 @@ function InformationWorkspaceInner({
   const [createOpen, setCreateOpen] = useState(false)
   const [createNonce, setCreateNonce] = useState(0)
   const [createDirty, setCreateDirty] = useState(false)
+  const [createInitialParent, setCreateInitialParent] = useState<{ id: string; title: string; scopeKey: string } | null>(null)
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<MemoryItemDetail | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -527,7 +685,9 @@ function InformationWorkspaceInner({
   const libraryFormId = useId()
   const identity = api.identityKey
   const listEpoch = useRef(0)
+  const lastListQueryKeyRef = useRef<string | null>(null)
   const detailNonceRef = useRef(0)
+  const previewBodyRef = useRef<HTMLDivElement>(null)
   const loadMoreController = useRef<AbortController | null>(null)
   const lastFocusNonceRef = useRef<number | null>(focusTarget?.nonce ?? null)
   const dirtyRef = useRef(dirty || filesDirty)
@@ -831,28 +991,46 @@ function InformationWorkspaceInner({
     loadMoreController.current?.abort()
     loadMoreController.current = null
     const input = listInput(selection, tag)
+    const term = debouncedQuery.trim()
+    const nextListKey = selection.kind === 'scope'
+      ? `scope:${scopeKey(selection.scope, selection.projectId, selection.libraryId)}|tag:${tag}|q:${term}`
+      : selection.kind === 'archived'
+        ? `archived|tag:${tag}|q:${term}`
+        : `other:${selection.kind}`
+    const queryChanged = nextListKey !== lastListQueryKeyRef.current
+    lastListQueryKeyRef.current = nextListKey
+    if (queryChanged) {
+      setItems([])
+      setHits([])
+      setRelatedHits([])
+      setSearchStats(null)
+      setHasMoreItems(false)
+    }
     if (api.hasLegacyCredential || !input) return
     const controller = new AbortController()
-    const term = debouncedQuery.trim()
     const search = term ? searchInput(selection, term, tag) : null
     setListLoading(true)
     setLoadingMore(false)
     setError(null)
     setHits([])
+    setRelatedHits([])
     setSearchStats(null)
     setHasMoreItems(false)
+    const initialLimit = selection.kind === 'scope' ? 200 : 50
     const work = search
       ? api.memorySearch(search, controller.signal).then((result) => {
         if (controller.signal.aborted) return
         setHits(result.hits)
+        setRelatedHits(result.related ?? [])
         setItems(result.hits.map((hit) => hit.item))
         setHasMoreItems(false)
         setSearchStats({ total: result.totalMatched, truncated: result.truncated })
       })
-      : api.memoryItems({ ...input, limit: 50 }, controller.signal).then((result) => {
+      : api.memoryItems({ ...input, limit: initialLimit }, controller.signal).then((result) => {
         if (controller.signal.aborted) return
         setItems(result.items)
         setHits([])
+        setRelatedHits([])
         setHasMoreItems(result.hasMore)
         setSearchStats({ total: result.total, truncated: result.hasMore })
       })
@@ -872,14 +1050,60 @@ function InformationWorkspaceInner({
     setError(null)
     void api.memoryItem(detailFetch.id, controller.signal).then((result) => {
       if (controller.signal.aborted) return
-      setDetail(result.item)
-      setDraft(draftOf(result.item))
-      setDraftVersion(result.item.version)
+      const loaded = result.item
+      setDetail(loaded)
+      setDraft(draftOf(loaded))
+      setDraftVersion(loaded.version)
       setDirty(false)
       setConflict(false)
+      setInsertRefOpen(false)
+      if (detailFetch.syncScope) {
+        setSelection((current) => {
+          if (loaded.status === 'archived') {
+            if (current.kind === 'archived') return current
+            setQuery('')
+            setDebouncedQuery('')
+            setTag('')
+            return { kind: 'archived' }
+          }
+          if (current.kind === 'scope' && sameScope(current, loaded)) return current
+          setMemoriesGroupOpen(true)
+          if (loaded.scope === 'project') setProjectsOpen(true)
+          if (loaded.scope === 'library') setLibrariesOpen(true)
+          setQuery('')
+          setDebouncedQuery('')
+          setTag('')
+          return {
+            kind: 'scope',
+            scope: loaded.scope,
+            ...(loaded.projectId ? { projectId: loaded.projectId } : {}),
+            ...(loaded.libraryId ? { libraryId: loaded.libraryId } : {}),
+          }
+        })
+      }
     }).catch((caught) => { if (!controller.signal.aborted) setError(errorMessage(caught)) }).finally(() => { if (!controller.signal.aborted) setDetailLoading(false) })
     return () => controller.abort()
   }, [api, detailFetch])
+
+  // Auto-expand all ancestors of the currently selected document in the tree.
+  useEffect(() => {
+    if (!selectedId) return
+    const ancestorIds = detail && detail.id === selectedId && detail.ancestors?.length
+      ? detail.ancestors.map((entry) => entry.id)
+      : getMemoryAncestors(items, selectedId).map((entry) => entry.id)
+    if (!ancestorIds.length) return
+    setTreeExpandedOverrides((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const ancId of ancestorIds) {
+        if (next[ancId] !== true) {
+          next[ancId] = true
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
+  }, [selectedId, detail, items])
 
   useEffect(() => {
     if (!historyOpen || !selectedId) return
@@ -979,6 +1203,7 @@ function InformationWorkspaceInner({
     setDraftVersion(null)
     setDirty(false)
     setConflict(false)
+    setInsertRefOpen(false)
   }
 
   function resetEditor() {
@@ -987,15 +1212,15 @@ function InformationWorkspaceInner({
     clearEditorState()
   }
 
-  function triggerDetailFetch(id: string) {
-    setDetailFetch({ id, nonce: ++detailNonceRef.current })
+  function triggerDetailFetch(id: string, syncScope = false) {
+    setDetailFetch({ id, nonce: ++detailNonceRef.current, ...(syncScope ? { syncScope: true } : {}) })
   }
 
   // Single entry point for opening an existing item.
-  function selectItem(id: string) {
+  function selectItem(id: string, syncScope = false) {
     clearEditorState()
     setSelectedId(id)
-    triggerDetailFetch(id)
+    triggerDetailFetch(id, syncScope)
     setDrawer(false)
     setError(null)
   }
@@ -1018,12 +1243,18 @@ function InformationWorkspaceInner({
     setDraftVersion(item.version)
     setDirty(false)
     setConflict(false)
+    setInsertRefOpen(false)
     setError(null)
     setRevision((current) => current + 1)
   }
 
   function applySelection(next: Selection) {
     setSelection(next)
+    setItems([])
+    setHits([])
+    setRelatedHits([])
+    setSearchStats(null)
+    setHasMoreItems(false)
     setQuery('')
     setDebouncedQuery('')
     setTag('')
@@ -1039,16 +1270,34 @@ function InformationWorkspaceInner({
     applySelection(next)
   }
 
-  function choose(id: string) {
+  function choose(id: string, syncScope = false) {
     if (busy) return
-    if (dirty && id !== selectedId) { setPendingSwitch({ kind: 'select', id }); return }
+    if (dirty && id !== selectedId) { setPendingSwitch({ kind: 'select', id, ...(syncScope ? { syncScope: true } : {}) }); return }
     if (id === selectedId && detailReady) return
-    selectItem(id)
+    selectItem(id, syncScope)
   }
 
-  function openCreateDialog() {
+  function navigateToMemory(id: string) {
+    const inCurrentList = selection.kind === 'scope' && !debouncedQuery.trim() && items.some((entry) => entry.id === id)
+    choose(id, !inCurrentList)
+  }
+
+  function toggleTreeNode(nodeId: string, currentlyExpanded: boolean) {
+    setTreeExpandedOverrides((current) => ({ ...current, [nodeId]: !currentlyExpanded }))
+  }
+
+  function openCreateDialog(parentNode?: Pick<MemoryItemSummary, 'id' | 'title' | 'scope' | 'projectId' | 'libraryId'>) {
     if (busy || !canCreateAnywhere) return
     setDrawer(false)
+    if (parentNode) {
+      setCreateInitialParent({
+        id: parentNode.id,
+        title: parentNode.title,
+        scopeKey: scopeKey(parentNode.scope, parentNode.projectId, parentNode.libraryId),
+      })
+    } else {
+      setCreateInitialParent(null)
+    }
     setCreateNonce((current) => current + 1)
     setCreateOpen(true)
   }
@@ -1056,6 +1305,10 @@ function InformationWorkspaceInner({
   function handleCreatedItem(item: MemoryItemDetail) {
     setCreateOpen(false)
     setCreateDirty(false)
+    setCreateInitialParent(null)
+    if (item.parentId) {
+      setTreeExpandedOverrides((current) => ({ ...current, [item.parentId!]: true }))
+    }
     if (!dirty) {
       focusActiveItem(item)
     } else {
@@ -1077,7 +1330,7 @@ function InformationWorkspaceInner({
     setDirty(false)
     setFilesDirty(false)
     if (pending.kind === 'view') { applySelection(pending.selection); return }
-    if (pending.kind === 'select') { selectItem(pending.id); return }
+    if (pending.kind === 'select') { selectItem(pending.id, Boolean(pending.syncScope)); return }
     performReload()
   }
 
@@ -1130,10 +1383,22 @@ function InformationWorkspaceInner({
     const current = assertCurrentDetail()
     if (!current) return
     await perform(async () => {
-      const values = validateDraft(draft, limits)
+      const aliasesTouched = draft.aliases !== aliasesText(current.aliases)
+      const values = validateDraft(draft, limits, { validateAliases: aliasesTouched })
+      const parentChanged = draft.parentId !== (current.parentId ?? '')
+      const prevAliases = current.aliases ?? []
+      const aliasesChanged =
+        aliasesTouched &&
+        (values.aliases.length !== prevAliases.length ||
+          values.aliases.some((entry, idx) => entry !== prevAliases[idx]))
       const result = await api.updateMemoryItem(current.id, {
         expectedVersion: draftVersion ?? current.version,
-        ...values,
+        title: values.title,
+        summary: values.summary,
+        tags: values.tags,
+        ...(parentChanged ? { parentId: draft.parentId } : {}),
+        ...(aliasesChanged ? { aliases: values.aliases } : {}),
+        content: values.content,
         status: current.status,
         pinned: draft.pinned,
       })
@@ -1542,12 +1807,7 @@ function InformationWorkspaceInner({
                 tooltip={entry.name}
                 selected={selection.kind === 'scope' && sameScope(selection, entry)}
                 disabled={navBusy}
-                meta={
-                  <>
-                    <span className="nav-tree-count">{entry.activeCount}</span>
-                    {!entry.canWrite ? <Lock size={13} aria-label="只读" /> : null}
-                  </>
-                }
+                meta={!entry.canWrite ? <Lock size={13} aria-label="只读" /> : undefined}
                 onSelect={() => requestSelection({ kind: 'scope', scope: entry.scope })}
               />
             ))}
@@ -1560,7 +1820,6 @@ function InformationWorkspaceInner({
                 expanded={hasScopeQuery || projectsOpen}
                 expandToggleDisabled={hasScopeQuery}
                 onToggle={() => setProjectsOpen((open) => !open)}
-                meta={<span className="nav-tree-count">{filteredProjects.length}</span>}
               >
                 {filteredProjects.map((entry) => (
                   <NavTreeItem
@@ -1571,12 +1830,7 @@ function InformationWorkspaceInner({
                     tooltip={entry.name}
                     selected={selection.kind === 'scope' && sameScope(selection, entry)}
                     disabled={navBusy}
-                    meta={
-                      <>
-                        <span className="nav-tree-count">{entry.activeCount}</span>
-                        {!entry.canWrite ? <Lock size={13} aria-label="只读" /> : null}
-                      </>
-                    }
+                    meta={!entry.canWrite ? <Lock size={13} aria-label="只读" /> : undefined}
                     onSelect={() => requestSelection({ kind: 'scope', scope: entry.scope, ...(entry.projectId ? { projectId: entry.projectId } : {}) })}
                   />
                 ))}
@@ -1591,7 +1845,6 @@ function InformationWorkspaceInner({
                 expanded={hasScopeQuery || librariesOpen}
                 expandToggleDisabled={hasScopeQuery}
                 onToggle={() => setLibrariesOpen((open) => !open)}
-                meta={<span className="nav-tree-count">{filteredLibraries.length}</span>}
               >
                 {filteredLibraries.map((entry) => (
                   <NavTreeItem
@@ -1602,12 +1855,7 @@ function InformationWorkspaceInner({
                     tooltip={entry.description ? `${entry.name} · ${entry.description}` : entry.name}
                     selected={selection.kind === 'scope' && sameScope(selection, entry)}
                     disabled={navBusy}
-                    meta={
-                      <>
-                        <span className="nav-tree-count">{entry.activeCount}</span>
-                        {!entry.canWrite ? <Lock size={13} aria-label="只读" /> : null}
-                      </>
-                    }
+                    meta={!entry.canWrite ? <Lock size={13} aria-label="只读" /> : undefined}
                     actions={
                       entry.canDelete && entry.libraryId ? (
                         <Button
@@ -1680,7 +1928,6 @@ function InformationWorkspaceInner({
                 onToggle={() => setPersonalTablesOpen((open) => !open)}
                 selected={selection.kind === 'tables' && selection.scope === 'personal' && !selection.tableId}
                 disabled={navBusy}
-                meta={filteredPersonalTables.length > 0 ? <span className="nav-tree-count">{filteredPersonalTables.length}</span> : undefined}
                 actions={
                   <Button
                     variant="quiet"
@@ -1741,7 +1988,6 @@ function InformationWorkspaceInner({
                       onToggle={() => setOpenTableProjects((prev) => ({ ...prev, [project.id]: !isProjectExpanded }))}
                       selected={selection.kind === 'tables' && selection.scope === 'project' && selection.projectId === project.id && !selection.tableId}
                       disabled={navBusy}
-                      meta={projectTables.length > 0 ? <span className="nav-tree-count">{projectTables.length}</span> : undefined}
                       actions={
                         canCreateProjectTable ? (
                           <Button
@@ -1830,7 +2076,6 @@ function InformationWorkspaceInner({
                 onToggle={() => setMsgRoutesOpen((open) => !open)}
                 selected={selection.kind === 'messages' && selection.view === 'routes' && !selection.routeId}
                 disabled={navBusy}
-                meta={filteredMsgRoutes.length > 0 ? <span className="nav-tree-count">{filteredMsgRoutes.length}</span> : undefined}
                 actions={
                   <Button
                     variant="quiet"
@@ -1856,7 +2101,6 @@ function InformationWorkspaceInner({
                     label={route.name}
                     tooltip={`${route.name} · ${route.sources.length} 源 → ${route.targets.length} 目标`}
                     icon={<StatusDot tone={route.enabled ? 'online' : 'idle'} label={route.enabled ? '已启用' : '已停用'} />}
-                    meta={<span className="nav-tree-count">{route.sources.length}→{route.targets.length}</span>}
                     selected={selection.kind === 'messages' && selection.view === 'routes' && selection.routeId === route.id}
                     disabled={navBusy}
                     onSelect={() => requestSelection({ kind: 'messages', view: 'routes', routeId: route.id })}
@@ -1877,7 +2121,6 @@ function InformationWorkspaceInner({
                 onToggle={() => setMsgSourcesOpen((open) => !open)}
                 selected={selection.kind === 'messages' && selection.view === 'sources' && !selection.sourceId}
                 disabled={navBusy}
-                meta={filteredMsgSources.length > 0 ? <span className="nav-tree-count">{filteredMsgSources.length}</span> : undefined}
                 actions={
                   <Button
                     variant="quiet"
@@ -1923,7 +2166,6 @@ function InformationWorkspaceInner({
                 onToggle={() => setMsgChannelsOpen((open) => !open)}
                 selected={selection.kind === 'messages' && selection.view === 'channels' && !selection.channelId}
                 disabled={navBusy}
-                meta={filteredMsgChannels.length > 0 ? <span className="nav-tree-count">{filteredMsgChannels.length}</span> : undefined}
                 actions={
                   <Button
                     variant="quiet"
@@ -1970,7 +2212,6 @@ function InformationWorkspaceInner({
                 onToggle={() => setMsgRunsOpen((open) => !open)}
                 selected={selection.kind === 'messages' && selection.view === 'runs' && !selection.runId}
                 disabled={navBusy}
-                meta={filteredMsgRuns.length > 0 ? <span className="nav-tree-count">{filteredMsgRuns.length}</span> : undefined}
                 actions={
                   <Button
                     variant="quiet"
@@ -2165,78 +2406,701 @@ function InformationWorkspaceInner({
   const saveDisabled = busy || detailLoading || editorReadOnly || !dirty
   const editorResourceKey = `${identity}:memory:item:${selectedId ?? ''}`
   const isSearchMode = Boolean(debouncedQuery.trim())
+  const isTreeMode = selection.kind === 'scope' && !isSearchMode
+  const { roots: treeRoots, deferredNodes } = isTreeMode
+    ? partitionMemoryTree(items, hasMoreItems)
+    : { roots: [] as MemoryTreeNode[], deferredNodes: [] as MemoryTreeNode[] }
+  const canCreateChildInScope = selection.kind === 'scope' && Boolean(selectionScope?.canWrite)
+
+  function handleOpenMemoryResource(item: ResourceActivityData) {
+    if (item.action === 'deleted') return
+    if (item.resourceKind === 'memory') {
+      navigateToMemory(item.resourceId)
+      return
+    }
+    if (item.resourceKind === 'table') {
+      const found = allTables.find((entry) => entry.id === item.resourceId)
+      if (found) {
+        setTablesGroupOpen(true)
+        if (found.scope === 'personal') {
+          setPersonalTablesOpen(true)
+        } else {
+          setProjectTablesOpen(true)
+          if (found.projectId) setOpenTableProjects((prev) => ({ ...prev, [found.projectId!]: true }))
+        }
+        requestSelection({
+          kind: 'tables',
+          scope: found.scope,
+          ...(found.projectId ? { projectId: found.projectId } : {}),
+          tableId: found.id,
+        })
+        return
+      }
+      if (onOpenResource) {
+        onOpenResource(item)
+        return
+      }
+      requestSelection({ kind: 'tables', scope: 'personal', tableId: item.resourceId })
+      return
+    }
+    if (onOpenResource) {
+      onOpenResource(item)
+      return
+    }
+    if (item.resourceKind === 'session' && onOpenSession) {
+      onOpenSession(item.resourceId)
+    }
+  }
+
+  function renderTreeNode(node: MemoryTreeNode, depth: number) {
+    const hasLoadedChildren = node.children.length > 0
+    const childBadgeCount = Math.max(node.children.length, node.childCount ?? 0)
+    const hasUnloadedChildren = hasMoreItems && (node.childCount ?? 0) > node.children.length
+    const canExpand = hasLoadedChildren || hasUnloadedChildren
+    const isExpanded = treeExpandedOverrides[node.id] ?? (hasLoadedChildren && depth < 2)
+    const isSelected = node.id === selectedId
+    return (
+      <div className="memory-tree-item" key={node.id} data-depth={depth}>
+        <div className={`memory-tree-node-row${isSelected ? ' is-selected' : ''}`}>
+          {canExpand ? (
+            <button
+              type="button"
+              className="memory-tree-chevron"
+              aria-label={isExpanded ? '收起子文档' : '展开子文档'}
+              aria-expanded={isExpanded}
+              onClick={() => {
+                toggleTreeNode(node.id, isExpanded)
+                if (!isExpanded && hasUnloadedChildren && !loadingMore && !listLoading) {
+                  void loadMore()
+                }
+              }}
+            >
+              {isExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+            </button>
+          ) : (
+            <span className="memory-tree-spacer" aria-hidden="true" />
+          )}
+          <button
+            type="button"
+            aria-current={isSelected}
+            title={node.summary ? `${node.title} · ${node.summary}` : node.title}
+            className={`memory-tree-main${isSelected ? ' memory-row-active' : ''}`}
+            disabled={busy}
+            onClick={() => choose(node.id)}
+          >
+            <span className="memory-tree-icon" aria-hidden="true">
+              {childBadgeCount > 0 ? <BookOpen size={14} /> : <FileText size={14} />}
+            </span>
+            <span className="memory-tree-title">{node.title}</span>
+            <span className="sr-only">
+              {node.summary ? ` ${node.summary}` : ''}
+              {node.tags.length ? ` ${node.tags.join(' ')}` : ''}
+            </span>
+            {node.pinned ? (
+              <span className="memory-tree-meta">
+                <Pin size={12} aria-label="置顶" className="memory-tree-pin" />
+              </span>
+            ) : null}
+          </button>
+          {canCreateChildInScope ? (
+            <Tooltip content="新建子文档">
+              <button
+                type="button"
+                className="memory-tree-add-child"
+                aria-label="新建子文档"
+                disabled={busy}
+                onClick={() => openCreateDialog(node)}
+              >
+                <Plus size={13} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          ) : null}
+        </div>
+        {canExpand && isExpanded ? (
+          <div className="memory-tree-children" role="group">
+            {node.children.map((child) => renderTreeNode(child, depth + 1))}
+            {hasUnloadedChildren ? (
+              <button
+                type="button"
+                className="memory-tree-load-more"
+                disabled={busy || loadingMore || listLoading}
+                onClick={() => void loadMore()}
+              >
+                {loadingMore ? '正在加载子文档…' : '加载更多子文档'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  const sameScopeItemsForEditor = detail
+    ? items.filter((entry) => entry.status === 'active' && sameScope(entry, detail))
+    : []
+  const editorBreadcrumbs: MemoryNodeRef[] = detail
+    ? (detail.ancestors && detail.ancestors.length > 0
+      ? detail.ancestors
+      : getMemoryAncestors(sameScopeItemsForEditor, detail.id))
+    : []
+  const editorParentFallback = detail?.parentId
+    ? {
+        id: detail.parentId,
+        title: editorBreadcrumbs.at(-1)?.title ?? detail.parentId,
+      }
+    : undefined
+  const editorParentOptions = detail
+    ? buildParentOptions(sameScopeItemsForEditor, detail.id, editorParentFallback)
+    : [{ value: '', label: '无（根文档）' }]
+  const editorChildren: MemoryNodeRef[] = detail
+    ? (detail.children && detail.children.length > 0
+      ? detail.children
+      : sameScopeItemsForEditor
+          .filter((entry) => entry.parentId === detail.id)
+          .map((entry) => ({
+            id: entry.id,
+            scope: entry.scope,
+            ...(entry.projectId ? { projectId: entry.projectId } : {}),
+            ...(entry.libraryId ? { libraryId: entry.libraryId } : {}),
+            ...(entry.parentId ? { parentId: entry.parentId } : {}),
+            title: entry.title,
+            summary: entry.summary,
+            ...(entry.childCount !== undefined ? { childCount: entry.childCount } : {}),
+          })))
+    : []
+  const activeTitle = draft.title || detail?.title || ''
+  const editorHeadings = (detail?.headings ?? []).filter((heading) => heading.level >= 1 && heading.level <= 3)
+  const strippedPreviewContent = detail ? stripLeadingMatchingH1(draft.content, activeTitle) : ''
+  const leadingH1Stripped = detail ? strippedPreviewContent !== draft.content : false
+  const previewHeadings = leadingH1Stripped
+    ? editorHeadings.filter(
+        (heading, idx) =>
+          !(idx === 0 && heading.level === 1 && heading.text.trim().toLocaleLowerCase() === activeTitle.trim().toLocaleLowerCase()),
+      )
+    : editorHeadings
+  const editorLinks: MemoryLinkRef[] = detail?.links ?? []
+  const editorBacklinks: MemoryNodeRef[] = detail?.backlinks ?? []
+  const hasFooterRelations =
+    (editorMode === 'edit' && editorHeadings.length > 0) ||
+    editorLinks.length > 0 ||
+    editorBacklinks.length > 0
+  const previewMarkdown = detail
+    ? preprocessMemoryWikilinks(strippedPreviewContent, detail.links, sameScopeItemsForEditor)
+    : ''
+  const mergedRelatedHits = isSearchMode ? mergeRelatedHits(relatedHits) : []
+
+  const refFilterQuery = insertRefFilter.trim().toLocaleLowerCase()
+  const refMemoryCandidates = detail
+    ? sameScopeItemsForEditor.filter(
+        (entry) =>
+          entry.id !== detail.id &&
+          (!refFilterQuery ||
+            entry.title.toLocaleLowerCase().includes(refFilterQuery) ||
+            entry.aliases?.some((alias) => alias.toLocaleLowerCase().includes(refFilterQuery))),
+      )
+    : []
+  const refTableCandidates = allTables.filter(
+    (tbl) => !refFilterQuery || tbl.name.toLocaleLowerCase().includes(refFilterQuery),
+  )
+
+  function handleInsertReference(label: string, uri: string) {
+    if (editorReadOnly || busy || detailLoading) return
+    updateDraft({ content: appendReferenceLink(draft.content, label, uri) })
+    setInsertRefOpen(false)
+    setInsertRefFilter('')
+  }
+
+  function normalizeHeadingTextForMatch(raw: string): string {
+    return raw
+      .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .trim()
+      .toLocaleLowerCase()
+  }
+
+  function scrollToPreviewHeading(tocIndex: number, targetText: string, targetLevel: number) {
+    const container = previewBodyRef.current
+    if (!container) return
+    const renderedHeadings = Array.from(container.querySelectorAll('h1, h2, h3')).filter((el) =>
+      Boolean(el.textContent?.trim()),
+    )
+    if (renderedHeadings.length === 0) return
+
+    let match: Element | undefined
+    if (renderedHeadings.length === previewHeadings.length && renderedHeadings[tocIndex]) {
+      match = renderedHeadings[tocIndex]
+    } else {
+      const normalized = normalizeHeadingTextForMatch(targetText)
+      let sameLevelAndTextOccurrence = 0
+      let sameTextOccurrence = 0
+      for (let i = 0; i < tocIndex && i < previewHeadings.length; i += 1) {
+        if (normalizeHeadingTextForMatch(previewHeadings[i].text) === normalized) {
+          sameTextOccurrence += 1
+          if (previewHeadings[i].level === targetLevel) {
+            sameLevelAndTextOccurrence += 1
+          }
+        }
+      }
+      const exactLevelMatches = renderedHeadings.filter(
+        (el) =>
+          el.tagName.toLowerCase() === `h${targetLevel}` &&
+          normalizeHeadingTextForMatch(el.textContent ?? '') === normalized,
+      )
+      const anyLevelMatches = renderedHeadings.filter(
+        (el) => normalizeHeadingTextForMatch(el.textContent ?? '') === normalized,
+      )
+      match =
+        exactLevelMatches[sameLevelAndTextOccurrence] ??
+        anyLevelMatches[sameTextOccurrence] ??
+        exactLevelMatches[0] ??
+        anyLevelMatches[0] ??
+        renderedHeadings[tocIndex]
+    }
+
+    if (match && typeof match.scrollIntoView === 'function') {
+      match.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  const relationStripNode = detail && hasFooterRelations ? (
+    <aside className="memory-relations" aria-label="文档关联与大纲">
+      {editorMode === 'edit' && editorHeadings.length > 0 ? (
+        <section className="memory-relation-section">
+          <div className="memory-relation-section-head">
+            <ListTree size={12} aria-hidden="true" />
+            <span>章节大纲</span>
+          </div>
+          <ul className="memory-outline-list">
+            {editorHeadings.map((heading) => (
+              <li
+                key={`${heading.line}:${heading.slug}:${heading.text}`}
+                className="memory-outline-item"
+                style={{ paddingLeft: `${Math.max(0, heading.level - 1) * 12}px` }}
+              >
+                <span className="memory-outline-text">{heading.text}</span>
+                {heading.line > 0 ? <span className="memory-outline-line">L{heading.line}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {editorLinks.length > 0 ? (
+        <section className="memory-relation-section">
+          <div className="memory-relation-section-head">
+            <ArrowUpRight size={12} aria-hidden="true" />
+            <span>引用了</span>
+          </div>
+          <div className="memory-relation-chips">
+            {editorLinks.map((link, idx) => {
+              const displayLabel = link.title || link.label || link.targetId
+              const isUnresolved = !link.targetId || (link.kind === 'memory' && !link.resolved)
+              if (isUnresolved) {
+                return (
+                  <span key={`${link.kind}:${link.targetId}:${idx}`} className="memory-relation-chip is-unresolved">
+                    <MemoryLinkKindIcon kind={link.kind} />
+                    <span>{displayLabel}</span>
+                    <em>未解析</em>
+                  </span>
+                )
+              }
+              return (
+                <button
+                  key={`${link.kind}:${link.targetId}:${idx}`}
+                  type="button"
+                  className="memory-relation-chip"
+                  disabled={busy}
+                  title={link.summary || displayLabel}
+                  onClick={() =>
+                    handleOpenMemoryResource({
+                      resourceKind: link.kind,
+                      action: 'found',
+                      resourceId: link.targetId,
+                      title: displayLabel,
+                    })
+                  }
+                >
+                  <MemoryLinkKindIcon kind={link.kind} />
+                  <span>{displayLabel}</span>
+                  <em>{linkKindLabels[link.kind]}</em>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
+      {editorBacklinks.length > 0 ? (
+        <section className="memory-relation-section">
+          <div className="memory-relation-section-head">
+            <ArrowDownLeft size={12} aria-hidden="true" />
+            <span>被引用</span>
+          </div>
+          <div className="memory-relation-chips">
+            {editorBacklinks.map((ref) => (
+              <button
+                key={ref.id}
+                type="button"
+                className="memory-relation-chip"
+                disabled={busy}
+                title={ref.summary || ref.title}
+                onClick={() => navigateToMemory(ref.id)}
+              >
+                <BookOpen size={13} aria-hidden="true" />
+                <span>{ref.title}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </aside>
+  ) : null
 
   const editorNode = detailReady && detail ? (
     <form className="memory-editor" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <div className="memory-editor-scroll">
-        <fieldset disabled={busy || detailLoading || editorReadOnly}>
-          <div className="memory-editor-heading">
-            <FormField label="记忆标题" htmlFor={`${editorId}-title`} className="memory-title-field" required>
+        <div className={`memory-editor-topbar${editorMode === 'preview' && previewHeadings.length > 0 ? ' has-toc' : ''}`}>
+          {editorBreadcrumbs.length > 0 ? (
+            <nav className="memory-breadcrumb" aria-label="文档路径">
+              {editorBreadcrumbs.map((ancestor) => (
+                <span className="memory-breadcrumb-seg" key={ancestor.id}>
+                  <button
+                    type="button"
+                    className="memory-breadcrumb-link"
+                    disabled={busy}
+                    onClick={() => navigateToMemory(ancestor.id)}
+                  >
+                    {ancestor.title}
+                  </button>
+                  <span className="memory-breadcrumb-sep" aria-hidden="true">/</span>
+                </span>
+              ))}
+              <span className="memory-breadcrumb-current" aria-current="page">{activeTitle}</span>
+            </nav>
+          ) : (
+            <span className="memory-editor-scope-crumb">{selectedScope?.name ?? visibleScopeName}</span>
+          )}
+          <div className="memory-mode-switch" role="group" aria-label="视图模式">
+            <button
+              type="button"
+              className={`memory-mode-btn${editorMode === 'edit' ? ' is-active' : ''}`}
+              aria-pressed={editorMode === 'edit'}
+              onClick={() => setEditorMode('edit')}
+            >
+              <Pencil size={12} aria-hidden="true" />
+              <span>编辑</span>
+            </button>
+            <button
+              type="button"
+              className={`memory-mode-btn${editorMode === 'preview' ? ' is-active' : ''}`}
+              aria-pressed={editorMode === 'preview'}
+              onClick={() => { setEditorMode('preview'); setInsertRefOpen(false) }}
+            >
+              <Eye size={12} aria-hidden="true" />
+              <span>预览</span>
+            </button>
+          </div>
+        </div>
+
+        {editorMode === 'preview' ? (
+          <div className={`memory-preview-layout${previewHeadings.length > 0 ? ' has-toc' : ''}`}>
+            <div className="memory-preview-main">
+              <article className="memory-preview-article" aria-label="记忆阅读预览">
+                <header className="memory-preview-header">
+                  <div className="memory-preview-title-row">
+                    <h2>{activeTitle}</h2>
+                    {detail.status === 'archived' || draft.pinned ? (
+                      <div className="memory-preview-badges">
+                        {detail.status === 'archived' ? <span className="memory-status memory-status-archived">{statusLabels[detail.status]}</span> : null}
+                        {draft.pinned ? <span className="memory-pinned"><Pin size={12} aria-hidden="true" />置顶</span> : null}
+                      </div>
+                    ) : null}
+                  </div>
+                  {draft.summary ? <p className="memory-preview-summary">{draft.summary}</p> : null}
+                  {(parseTags(draft.tags).length > 0 || parseAliases(draft.aliases).length > 0) ? (
+                    <div className="memory-preview-meta-chips">
+                      {parseTags(draft.tags).map((entry) => (
+                        <span className="memory-meta-pill" key={`tag:${entry}`}>#{entry}</span>
+                      ))}
+                      {parseAliases(draft.aliases).map((alias) => (
+                        <span className="memory-meta-pill" key={`alias:${alias}`}>{alias}</span>
+                      ))}
+                    </div>
+                  ) : null}
+                </header>
+                {previewHeadings.length > 0 ? (
+                  <details className="memory-toc-inline">
+                    <summary>
+                      <ListTree size={12} aria-hidden="true" />
+                      <span>章节大纲</span>
+                    </summary>
+                    <ul className="memory-toc-list">
+                      {previewHeadings.map((heading, idx) => (
+                        <li key={`inline:${idx}:${heading.line}:${heading.slug}:${heading.text}`} style={{ paddingLeft: `${Math.max(0, heading.level - 1) * 10}px` }}>
+                          <button
+                            type="button"
+                            className="memory-toc-link"
+                            onClick={() => scrollToPreviewHeading(idx, heading.text, heading.level)}
+                          >
+                            {heading.text}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+                <div className="memory-preview-body" ref={previewBodyRef}>
+                  <MessageMarkdown
+                    text={previewMarkdown}
+                    active={false}
+                    historyReady
+                    onOpenResource={handleOpenMemoryResource}
+                  />
+                </div>
+                {editorChildren.length > 0 ? (
+                  <section className="memory-preview-children" aria-label="子文档">
+                    <div className="memory-preview-children-head">
+                      <h3>子文档</h3>
+                      {canWrite && detail.status === 'active' ? (
+                        <Button
+                          type="button"
+                          variant="quiet"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => openCreateDialog(detail)}
+                        >
+                          <Plus size={13} />新建子文档
+                        </Button>
+                      ) : null}
+                    </div>
+                    <div className="memory-preview-children-list">
+                      {editorChildren.map((child) => (
+                        <button
+                          key={child.id}
+                          type="button"
+                          className="memory-preview-child-card"
+                          disabled={busy}
+                          onClick={() => navigateToMemory(child.id)}
+                        >
+                          <span className="memory-preview-child-title">
+                            <FileText size={13} aria-hidden="true" />
+                            <strong>{child.title}</strong>
+                          </span>
+                          {child.summary ? <span className="memory-preview-child-summary">{child.summary}</span> : null}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+              </article>
+              {relationStripNode}
+            </div>
+            {previewHeadings.length > 0 ? (
+              <nav className="memory-toc-rail" aria-label="章节大纲">
+                <p className="memory-toc-rail-title">章节大纲</p>
+                <ul className="memory-toc-list">
+                  {previewHeadings.map((heading, idx) => (
+                    <li key={`rail:${idx}:${heading.line}:${heading.slug}:${heading.text}`} style={{ paddingLeft: `${Math.max(0, heading.level - 1) * 10}px` }}>
+                      <button
+                        type="button"
+                        className="memory-toc-link"
+                        onClick={() => scrollToPreviewHeading(idx, heading.text, heading.level)}
+                      >
+                        {heading.text}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+            ) : null}
+          </div>
+        ) : (
+          <div className="memory-edit-column">
+            <fieldset className="memory-doc-header" disabled={busy || detailLoading || editorReadOnly}>
               <input
                 id={`${editorId}-title`}
                 aria-label="记忆标题"
-                className="memory-title-input"
-                placeholder="给这条记忆起个标题"
+                className="memory-doc-title-input"
+                placeholder="无标题文档"
                 value={draft.title}
                 onChange={(event) => updateDraft({ title: event.target.value })}
               />
-            </FormField>
-            <div className="memory-editor-badges">
-              <span className={`memory-status memory-status-${detail.status}`}>{statusLabels[detail.status]}</span>
-              {draft.pinned ? <span className="memory-pinned"><Pin size={13} aria-hidden="true" />置顶</span> : null}
-            </div>
-          </div>
-          <FormField label="简介" htmlFor={`${editorId}-summary`} required hint="一句话说明何时需要这条记忆">
-            <input
-              id={`${editorId}-summary`}
-              aria-label="简介"
-              className="memory-summary-input"
-              placeholder="一句话说明什么时候需要这条记忆"
-              value={draft.summary}
-              onChange={(event) => updateDraft({ summary: event.target.value })}
-            />
-          </FormField>
-          <div className="memory-editor-options">
-            <FormField label="标签" htmlFor={`${editorId}-tags`} className="memory-tags-field" hint="可选，用逗号或空格分隔">
-              <div className="memory-tag-row">
-                <Tag size={14} aria-hidden="true" />
-                <input
-                  id={`${editorId}-tags`}
-                  aria-label="记忆标签"
-                  placeholder="例如：编码偏好、部署"
-                  value={draft.tags}
-                  onChange={(event) => updateDraft({ tags: event.target.value })}
-                />
+              <input
+                id={`${editorId}-summary`}
+                aria-label="简介"
+                className="memory-doc-summary-input"
+                placeholder="添加一句话简介，说明何时需要这篇文档…"
+                value={draft.summary}
+                onChange={(event) => updateDraft({ summary: event.target.value })}
+              />
+              <div className="memory-prop-grid">
+                <div className="memory-prop-row">
+                  <span className="memory-prop-label">父文档</span>
+                  <div className="memory-prop-value memory-prop-select">
+                    <SelectControl
+                      label="所属父文档"
+                      compact
+                      value={draft.parentId}
+                      options={editorParentOptions}
+                      onChange={(value) => updateDraft({ parentId: value })}
+                      disabled={busy || detailLoading || editorReadOnly}
+                      placeholder="无（根文档）"
+                    />
+                  </div>
+                </div>
+                <div className="memory-prop-row">
+                  <label className="memory-prop-label" htmlFor={`${editorId}-tags`}>标签</label>
+                  <div className="memory-prop-value">
+                    <input
+                      id={`${editorId}-tags`}
+                      aria-label="记忆标签"
+                      className="memory-prop-input"
+                      placeholder="逗号或空格分隔…"
+                      value={draft.tags}
+                      onChange={(event) => updateDraft({ tags: event.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="memory-prop-row">
+                  <label className="memory-prop-label" htmlFor={`${editorId}-aliases`}>别名</label>
+                  <div className="memory-prop-value">
+                    <input
+                      id={`${editorId}-aliases`}
+                      aria-label="检索别名"
+                      className="memory-prop-input"
+                      placeholder="逗号分隔，提升检索召回…"
+                      value={draft.aliases}
+                      onChange={(event) => updateDraft({ aliases: event.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="memory-prop-row">
+                  <span className="memory-prop-label">状态</span>
+                  <div className="memory-prop-value memory-prop-status-row">
+                    <CheckboxControl
+                      className="memory-prop-pin"
+                      checked={draft.pinned}
+                      onChange={(event) => updateDraft({ pinned: event.target.checked })}
+                    >
+                      置顶显示
+                    </CheckboxControl>
+                    <span className={`memory-status memory-status-${detail.status}`}>{statusLabels[detail.status]}</span>
+                  </div>
+                </div>
               </div>
-            </FormField>
-            <CheckboxControl
-              className="memory-pin-toggle"
-              checked={draft.pinned}
-              onChange={(event) => updateDraft({ pinned: event.target.checked })}
-            >
-              置顶显示
-            </CheckboxControl>
+            </fieldset>
+            <div className="memory-content-field">
+              <div className="memory-content-header">
+                <span id={`${editorId}-body-label`} className="memory-content-label">记忆正文</span>
+                <span className="memory-body-actions">
+                  {!editorReadOnly ? (
+                    <Button
+                      type="button"
+                      variant="quiet"
+                      size="sm"
+                      className="memory-insert-ref-trigger"
+                      disabled={busy || detailLoading}
+                      aria-expanded={insertRefOpen}
+                      onClick={() => {
+                        setInsertRefOpen((current) => !current)
+                        setInsertRefFilter('')
+                      }}
+                    >
+                      <Link2 size={12} aria-hidden="true" />
+                      <span>插入引用</span>
+                    </Button>
+                  ) : null}
+                  <span className="memory-format-badge">Markdown</span>
+                </span>
+              </div>
+              {insertRefOpen && !editorReadOnly ? (
+                <div
+                  className="memory-insert-ref-popover"
+                  role="region"
+                  aria-label="插入平台资源引用"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      setInsertRefOpen(false)
+                    }
+                  }}
+                >
+                  <div className="memory-insert-ref-head">
+                    <input
+                      aria-label="筛选可引用资源"
+                      placeholder="筛选文档或数据表格…"
+                      value={insertRefFilter}
+                      onChange={(event) => setInsertRefFilter(event.target.value)}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="memory-search-clear"
+                      aria-label="关闭引用选择器"
+                      onClick={() => setInsertRefOpen(false)}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="memory-insert-ref-groups">
+                    {refMemoryCandidates.length > 0 ? (
+                      <div className="memory-insert-ref-group">
+                        <span className="memory-insert-ref-group-title">同分区文档</span>
+                        <div className="memory-insert-ref-list">
+                          {refMemoryCandidates.slice(0, 12).map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="memory-insert-ref-option"
+                              onClick={() => handleInsertReference(item.title, `aib://memory/${item.id}`)}
+                            >
+                              <FileText size={13} aria-hidden="true" />
+                              <span>{item.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {refTableCandidates.length > 0 ? (
+                      <div className="memory-insert-ref-group">
+                        <span className="memory-insert-ref-group-title">数据表格</span>
+                        <div className="memory-insert-ref-list">
+                          {refTableCandidates.slice(0, 12).map((tbl) => (
+                            <button
+                              key={tbl.id}
+                              type="button"
+                              className="memory-insert-ref-option"
+                              onClick={() => handleInsertReference(tbl.name, `aib://table/${tbl.id}`)}
+                            >
+                              <Table2 size={13} aria-hidden="true" />
+                              <span>{tbl.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {refMemoryCandidates.length === 0 && refTableCandidates.length === 0 ? (
+                      <p className="memory-insert-ref-empty">没有可插入的文档或表格。</p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              <ContentEditor
+                format="markdown"
+                hidePreviewToggle
+                aria-label="记忆正文"
+                aria-labelledby={`${editorId}-body-label`}
+                value={draft.content}
+                readOnly={editorReadOnly}
+                disabled={busy || detailLoading}
+                resourceKey={editorResourceKey}
+                onSave={() => { if (!saveDisabled) void save() }}
+                onChange={(content) => { if (!editorReadOnly && !busy && !detailLoading) updateDraft({ content }) }}
+              />
+            </div>
+            {relationStripNode}
           </div>
-        </fieldset>
-        <FormField
-          className="memory-content-field"
-          label={<span id={`${editorId}-body-label`}>记忆正文</span>}
-          required
-          action={<span className="memory-format-badge">Markdown</span>}
-        >
-          <ContentEditor
-            format="markdown"
-            aria-label="记忆正文"
-            aria-labelledby={`${editorId}-body-label`}
-            value={draft.content}
-            readOnly={editorReadOnly}
-            disabled={busy || detailLoading}
-            resourceKey={editorResourceKey}
-            onSave={() => { if (!saveDisabled) void save() }}
-            onChange={(content) => { if (!editorReadOnly && !busy && !detailLoading) updateDraft({ content }) }}
-          />
-        </FormField>
-        <div className="memory-editor-notes">
+        )}
+
+        <div className={`memory-editor-notes${editorMode === 'preview' && previewHeadings.length > 0 ? ' has-toc' : ''}`}>
           {detail.status === 'archived' ? (
             <p className="rail-hint">
               {readOnly ? '已归档记忆仅可查看，你在此分区为只读成员。' : '已归档记忆仅可查看，可恢复或永久删除。'}
@@ -2301,7 +3165,7 @@ function InformationWorkspaceInner({
                 : '记录项目背景、关键决策与排障经验。'}
         </p>
         {canCreateAnywhere ? (
-          <Button variant="primary" disabled={busy} onClick={openCreateDialog}>
+          <Button variant="primary" disabled={busy} onClick={() => openCreateDialog()}>
             <Plus size={16} />新建记忆
           </Button>
         ) : null}
@@ -2551,7 +3415,7 @@ function InformationWorkspaceInner({
               <div className="memory-heading"><h1>{visibleScopeName}</h1></div>
               <div className="module-toolbar-actions">
                 <Button variant="quiet" className="icon-button" aria-label="刷新记忆" title={hasUnsavedWork ? '请先保存或放弃当前修改' : '刷新记忆'} disabled={busy || listLoading || hasUnsavedWork} onClick={refresh}><RefreshCw size={16} /></Button>
-                {canCreateAnywhere ? <Button size="sm" variant="primary" disabled={busy} onClick={openCreateDialog}><Plus size={15} />新建记忆</Button> : null}
+                {canCreateAnywhere ? <Button size="sm" variant="primary" disabled={busy} onClick={() => openCreateDialog()}><Plus size={15} />新建记忆</Button> : null}
               </div>
             </header>
             {conflict ? (
@@ -2578,19 +3442,19 @@ function InformationWorkspaceInner({
             <div className="memory-panes">
               <section className="memory-list" aria-label="记忆列表">
                 <div className="memory-list-heading">
-                  <h2>记忆列表</h2>
-                  <p className="memory-list-meta">
-                    {listLoading
-                      ? '正在加载…'
-                      : `${searchStats?.total ?? items.length} 条${hasMoreItems && !debouncedQuery.trim() ? ` · 已加载 ${items.length}` : searchStats?.truncated ? ' · 已截断' : ''}`}
-                  </p>
+                  <h2>文档目录</h2>
+                  {listLoading ? (
+                    <p className="memory-list-meta">正在加载…</p>
+                  ) : isSearchMode && searchStats?.truncated ? (
+                    <p className="memory-list-meta">结果已截断</p>
+                  ) : null}
                 </div>
                 <div className="memory-list-toolbar">
                   <label className="memory-search">
-                    <Search size={14} aria-hidden="true" />
+                    <Search size={13} aria-hidden="true" />
                     <input
                       aria-label="搜索记忆"
-                      placeholder="搜索记忆…"
+                      placeholder="搜索文档…"
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
                     />
@@ -2617,28 +3481,77 @@ function InformationWorkspaceInner({
                     disabled={busy || (!tag && tagValues.length === 0)}
                   />
                 </div>
-                <div className="memory-rows">{items.map((item) => {
-                  const hit = hits.find((entry) => entry.item.id === item.id)
-                  const scope = scopeInfoFor(item.scope, item.projectId, item.libraryId)
-                  const showSource =
-                    selection.kind !== 'scope' ||
-                    (isSearchMode && (selection.scope === 'project' || !sameScope(item, selection)))
-                  const sourceLabel = item.scope === 'global'
-                    ? (selection.kind === 'scope' && selection.scope === 'project' ? '全局' : (scope?.name ?? '全局记忆'))
-                    : (scope?.name ?? (item.scope === 'library' ? '独立记忆库' : '项目记忆'))
-                  return (
-                    <button type="button" key={item.id} aria-current={item.id === selectedId} className={`memory-row${item.id === selectedId ? ' memory-row-active' : ''}`} disabled={busy} onClick={() => choose(item.id)}>
-                      <span className="memory-row-head"><strong>{item.title}</strong>{item.pinned ? <Pin size={13} aria-label="置顶" /> : null}</span>
-                      <span className="memory-row-summary">{item.summary}</span>
-                      {hit ? <span className="memory-snippet">{hit.snippet}<em>命中：{matchedText(hit)}</em></span> : null}
-                      <span className="memory-row-meta">
-                        {showSource ? <span className={`memory-source-tag${item.scope === 'global' ? ' memory-source-global' : ''}`}>{sourceLabel}</span> : null}
-                        {item.tags.map((entry) => <span className="memory-tag" key={entry}>{entry}</span>)}
-                        <time>{time(item.updatedAt)}</time>
-                      </span>
-                    </button>
-                  )
-                })}{!listLoading && !items.length ? <p className="memory-empty-note">{debouncedQuery.trim() ? '没有匹配的记忆。' : selection.kind === 'archived' ? '暂无已归档记忆。' : '暂无记忆。'}</p> : null}</div>
+                <div className={`memory-rows${isTreeMode ? ' memory-rows-tree' : ''}`}>
+                  {isTreeMode ? (
+                    <>
+                      {treeRoots.map((root) => renderTreeNode(root, 0))}
+                      {deferredNodes.length > 0 ? (
+                        <div className="memory-tree-deferred" aria-label="待加载父文档的子文档">
+                          <button
+                            type="button"
+                            className="memory-tree-load-more memory-tree-deferred-hint"
+                            disabled={busy || loadingMore || listLoading}
+                            onClick={() => void loadMore()}
+                          >
+                            {loadingMore ? '正在加载所属父文档…' : '加载更多以显示所属父文档'}
+                          </button>
+                          <div className="memory-tree-children" role="group">
+                            {deferredNodes.map((node) => renderTreeNode(node, 1))}
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    items.map((item) => {
+                      const hit = hits.find((entry) => entry.item.id === item.id)
+                      const scope = scopeInfoFor(item.scope, item.projectId, item.libraryId)
+                      const showSource =
+                        selection.kind !== 'scope' ||
+                        (isSearchMode && (selection.scope === 'project' || !sameScope(item, selection)))
+                      const sourceLabel = item.scope === 'global'
+                        ? (selection.kind === 'scope' && selection.scope === 'project' ? '全局' : (scope?.name ?? '全局记忆'))
+                        : (scope?.name ?? (item.scope === 'library' ? '独立记忆库' : '项目记忆'))
+                      return (
+                        <button type="button" key={item.id} aria-current={item.id === selectedId} className={`memory-row${item.id === selectedId ? ' memory-row-active' : ''}`} disabled={busy} onClick={() => choose(item.id)}>
+                          <span className="memory-row-head"><strong>{item.title}</strong>{item.pinned ? <Pin size={13} aria-label="置顶" /> : null}</span>
+                          <span className="memory-row-summary">{item.summary}</span>
+                          {hit ? <span className="memory-snippet">{hit.snippet}<em>命中：{matchedText(hit)}</em></span> : null}
+                          <span className="memory-row-meta">
+                            {showSource ? <span className={`memory-source-tag${item.scope === 'global' ? ' memory-source-global' : ''}`}>{sourceLabel}</span> : null}
+                            {item.tags.map((entry) => <span className="memory-tag" key={entry}>{entry}</span>)}
+                            <time>{time(item.updatedAt)}</time>
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                  {isSearchMode && mergedRelatedHits.length > 0 ? (
+                    <div className="memory-related-hits" aria-label="关联记忆">
+                      <p className="memory-related-heading">
+                        <Link2 size={12} aria-hidden="true" />
+                        <span>关联文档</span>
+                      </p>
+                      {mergedRelatedHits.map((related) => (
+                        <button
+                          key={`rel:${related.item.id}`}
+                          type="button"
+                          className={`memory-row memory-related-row${related.item.id === selectedId ? ' memory-row-active' : ''}`}
+                          disabled={busy}
+                          onClick={() => navigateToMemory(related.item.id)}
+                        >
+                          <span className="memory-row-head">
+                            <strong>{related.item.title}</strong>
+                            <span className="memory-tag">
+                              {related.relation === 'both' ? '双向' : related.relation === 'outgoing' ? '引用了' : '被引用'}
+                            </span>
+                          </span>
+                          <span className="memory-row-summary">{related.item.summary}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {!listLoading && !items.length ? <p className="memory-empty-note">{debouncedQuery.trim() ? '没有匹配的记忆。' : selection.kind === 'archived' ? '暂无已归档记忆。' : '暂无记忆。'}</p> : null}
+                </div>
                 {hasMoreItems && !listLoading && !debouncedQuery.trim() ? <div className="memory-list-more"><Button size="sm" variant="quiet" disabled={busy || loadingMore || listLoading} onClick={() => void loadMore()}>{loadingMore ? '正在加载…' : '加载更多'}</Button></div> : null}
               </section>
               {editorNode}
@@ -2653,10 +3566,18 @@ function InformationWorkspaceInner({
             key={`${identity}:${createNonce}`}
             api={api}
             writableScopes={writableScopes}
-            initialScopeKey={defaultCreateScopeKey}
+            initialScopeKey={createInitialParent?.scopeKey ?? defaultCreateScopeKey}
+            initialParent={createInitialParent ? { id: createInitialParent.id, title: createInitialParent.title } : null}
+            initialScopeItems={
+              selection.kind === 'scope' &&
+              !isSearchMode &&
+              scopeKey(selection.scope, selection.projectId, selection.libraryId) === (createInitialParent?.scopeKey ?? defaultCreateScopeKey)
+                ? items
+                : []
+            }
             limits={limits}
             sessionNonce={createNonce}
-            onClose={() => setCreateOpen(false)}
+            onClose={() => { setCreateOpen(false); setCreateInitialParent(null) }}
             onCreated={handleCreatedItem}
             onDirtyChange={setCreateDirty}
           />

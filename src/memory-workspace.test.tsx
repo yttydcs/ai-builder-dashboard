@@ -1009,4 +1009,414 @@ describe('conversation save-as-memory dialog', () => {
     fireEvent.click(within(delDialog).getByRole('button', { name: '确认删除' }))
     await waitFor(() => expect(deleteLibSpy).toHaveBeenCalledWith('lib_arch'))
   }, 20000)
+
+  it('renders parent-child tree with expand/collapse, creates a child document with parentId and aliases, and reparents in editor', async () => {
+    const value = api()
+    const { items, detail } = stubWorkspace(value)
+    const rootDoc: MemoryItemSummary = { ...globalItem, id: 'mem_root', title: '架构总览', summary: '根文档', childCount: 1 }
+    const childDoc: MemoryItemSummary = { ...globalItem, id: 'mem_child', parentId: 'mem_root', title: '存储设计', summary: '子文档说明', pinned: false, aliases: ['storage', '卷'] }
+    items.mockResolvedValue({ items: [rootDoc, childDoc], total: 2, hasMore: false })
+    detail.mockImplementation(async (id) => {
+      if (id === 'mem_child') {
+        return {
+          item: {
+            ...detailOf(childDoc, '# 存储设计\n正文'),
+            ancestors: [{ id: 'mem_root', scope: 'global', title: '架构总览', summary: '根文档' }],
+          },
+        }
+      }
+      return {
+        item: {
+          ...detailOf(rootDoc, '# 架构总览\n根正文'),
+          children: [{ id: 'mem_child', scope: 'global', parentId: 'mem_root', title: '存储设计', summary: '子文档说明' }],
+        },
+      }
+    })
+    const createSpy = vi.spyOn(value, 'createMemoryItem').mockImplementation(async (input) => ({
+      item: {
+        ...detailOf(childDoc, input.content),
+        id: 'mem_new_child',
+        parentId: input.parentId,
+        title: input.title,
+        summary: input.summary,
+        aliases: input.aliases,
+        version: 1,
+      },
+    }))
+    const updateSpy = vi.spyOn(value, 'updateMemoryItem').mockImplementation(async (id, input) => ({
+      item: {
+        ...detailOf(childDoc, input.content),
+        id,
+        parentId: input.parentId || undefined,
+        title: input.title,
+        summary: input.summary,
+        aliases: input.aliases,
+        version: 3,
+      },
+    }))
+
+    renderWorkspace(value)
+    const childBtn = await screen.findByRole('button', { name: /存储设计/ })
+    expect(childBtn.closest('[data-depth]')?.getAttribute('data-depth')).toBe('1')
+
+    // Collapse then expand the root node
+    fireEvent.click(screen.getByRole('button', { name: '收起子文档' }))
+    expect(screen.queryByRole('button', { name: /存储设计/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '展开子文档' }))
+    expect(screen.getByRole('button', { name: /存储设计/ })).toBeTruthy()
+
+    // Click child node -> opens with breadcrumb
+    fireEvent.click(screen.getByRole('button', { name: /存储设计/ }))
+    await screen.findByDisplayValue('存储设计')
+    const breadcrumb = screen.getByRole('navigation', { name: '文档路径' })
+    expect(within(breadcrumb).getByRole('button', { name: '架构总览' })).toBeTruthy()
+
+    // Reparent child to root and update aliases
+    const parentTrigger = screen.getByRole('button', { name: /所属父文档/ })
+    expect(parentTrigger.textContent).toContain('架构总览')
+    fireEvent.click(parentTrigger)
+    const parentListbox = screen.getByRole('listbox', { name: '所属父文档' })
+    fireEvent.click(within(parentListbox).getByRole('option', { name: '无（根文档）' }))
+    fireEvent.change(screen.getByLabelText('检索别名'), { target: { value: 'k3s, 持久卷' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith(
+        'mem_child',
+        expect.objectContaining({ parentId: '', aliases: ['k3s', '持久卷'] }),
+      ),
+    )
+
+    // Create child document directly under root via inline '+' button
+    const addChildButtons = screen.getAllByRole('button', { name: '新建子文档' })
+    fireEvent.click(addChildButtons[0])
+    const dialog = await screen.findByRole('dialog', { name: '新建记忆' })
+    expect(within(dialog).getByRole('button', { name: /所属父文档/ }).textContent).toContain('架构总览')
+    fireEvent.change(within(dialog).getByLabelText('记忆标题'), { target: { value: '网络策略' } })
+    fireEvent.change(within(dialog).getByLabelText('简介'), { target: { value: '网络隔离说明' } })
+    fireEvent.change(within(dialog).getByLabelText('检索别名'), { target: { value: 'cilium, netpol' } })
+    fireEvent.input(within(dialog).getByLabelText('记忆正文'), { target: { textContent: '# 网络策略\n详情' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建记忆' }))
+    await screen.findByText('记忆已创建。')
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parentId: 'mem_root',
+        title: '网络策略',
+        aliases: ['cilium', 'netpol'],
+      }),
+    )
+  }, 20000)
+
+  it('switches to preview mode, resolves aib:// and [[wikilink]] links, renders outline/links/backlinks, and inserts references', async () => {
+    const value = api()
+    const { items, detail, search } = stubWorkspace(value)
+    const onOpenResource = vi.fn()
+    const hubDoc: MemoryItemSummary = { ...globalItem, id: 'mem_hub', title: '研发手册', summary: '总索引', linkCount: 2, backlinkCount: 1 }
+    const targetDoc: MemoryItemSummary = { ...globalItem, id: 'mem_target', parentId: 'mem_hub', title: '发布流程', summary: '上线步骤', pinned: false }
+    items.mockResolvedValue({ items: [hubDoc, targetDoc], total: 2, hasMore: false })
+    detail.mockImplementation(async (id) => {
+      if (id === 'mem_target') {
+        return {
+          item: {
+            ...detailOf(targetDoc, '# 发布流程\n步骤详情'),
+            ancestors: [{ id: 'mem_hub', scope: 'global', title: '研发手册' }],
+          },
+        }
+      }
+      return {
+        item: {
+          ...detailOf(
+            hubDoc,
+            '## 索引\n查看 [[发布流程]]、直接链接 [上线清单](aib://table/tbl_deploy) 和 [云盘文件](aib://drive_file/vol_1:/guide.pdf)。',
+          ),
+          headings: [{ level: 2, text: '索引', slug: 'index', line: 1 }],
+          children: [{ id: 'mem_target', scope: 'global', parentId: 'mem_hub', title: '发布流程', summary: '上线步骤' }],
+          links: [
+            { kind: 'memory', targetId: 'mem_target', label: '发布流程', resolved: true, title: '发布流程' },
+            { kind: 'table', targetId: 'tbl_deploy', label: '上线清单', resolved: true, title: '上线清单' },
+          ],
+          backlinks: [{ id: 'mem_target', scope: 'global', title: '发布流程', summary: '反向来源' }],
+        },
+      }
+    })
+
+    renderWorkspace(value, { onOpenResource })
+    fireEvent.click(await screen.findByRole('button', { name: /研发手册/ }))
+    await screen.findByDisplayValue('研发手册')
+
+    // Relation strip renders headings, outgoing links and backlinks
+    const relations = screen.getByRole('complementary', { name: '文档关联与大纲' })
+    expect(within(relations).getByText('章节大纲')).toBeTruthy()
+    expect(within(relations).getByText('索引')).toBeTruthy()
+    expect(within(relations).getByText('引用了')).toBeTruthy()
+    expect(within(relations).getByText('被引用')).toBeTruthy()
+
+    // Insert reference popover appends aib://memory link to content
+    fireEvent.click(screen.getByRole('button', { name: '插入引用' }))
+    const refPopover = screen.getByRole('region', { name: '插入平台资源引用' })
+    fireEvent.click(within(refPopover).getByRole('button', { name: '发布流程' }))
+    expect(screen.getByRole('textbox', { name: '记忆正文' }).textContent).toContain('[发布流程](aib://memory/mem_target)')
+
+    // Discard dirty edit via preview? Switch to preview mode directly to inspect live preview links
+    fireEvent.click(screen.getByRole('button', { name: '预览' }))
+    const previewArticle = screen.getByRole('article', { name: '记忆阅读预览' })
+
+    // Clicking aib://table/... and aib://drive_file/... invokes onOpenResource
+    fireEvent.click(within(previewArticle).getByRole('button', { name: '上线清单' }))
+    expect(onOpenResource).toHaveBeenCalledWith(
+      expect.objectContaining({ resourceKind: 'table', resourceId: 'tbl_deploy', title: '上线清单' }),
+    )
+    fireEvent.click(within(previewArticle).getByRole('button', { name: '云盘文件' }))
+    expect(onOpenResource).toHaveBeenCalledWith(
+      expect.objectContaining({ resourceKind: 'drive_file', resourceId: 'vol_1:/guide.pdf', title: '云盘文件' }),
+    )
+
+    // Clicking resolved [[发布流程]] wikilink triggers dirty guard then switches to mem_target
+    const wikilinkButtons = within(previewArticle).getAllByRole('button', { name: '发布流程' })
+    fireEvent.click(wikilinkButtons[0])
+    const discard = await screen.findByRole('dialog', { name: '放弃未保存的修改？' })
+    fireEvent.click(within(discard).getByRole('button', { name: '放弃修改并切换' }))
+    await waitFor(() => expect(detail).toHaveBeenCalledWith('mem_target', expect.any(AbortSignal)))
+    expect(within(screen.getByRole('navigation', { name: '文档路径' })).getByRole('button', { name: '研发手册' })).toBeTruthy()
+    // Redundant leading "# 发布流程" H1 matching document title is stripped in preview mode
+    const targetPreview = screen.getByRole('article', { name: '记忆阅读预览' })
+    expect(within(targetPreview).queryByRole('heading', { level: 1, name: '发布流程' })).toBeNull()
+    expect(within(targetPreview).getByText('步骤详情')).toBeTruthy()
+
+    // Search mode shows alias match badge and deduplicates bidirectional related hits into a single 双向 row
+    search.mockResolvedValue({
+      hits: [{ item: targetDoc, score: 6.2, snippet: '…发布步骤…', matchedBy: ['alias'] }],
+      related: [
+        { item: hubDoc, relation: 'outgoing', viaIds: ['mem_target'] },
+        { item: hubDoc, relation: 'incoming', viaIds: ['mem_target'] },
+      ],
+      totalMatched: 1,
+      truncated: false,
+    })
+    fireEvent.change(screen.getByLabelText('搜索记忆'), { target: { value: '上线' } })
+    await screen.findByText('命中：别名')
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({ query: '上线', expandLinks: 1 }), expect.any(AbortSignal))
+    expect(screen.getByText('关联文档')).toBeTruthy()
+    expect(screen.getAllByText('双向')).toHaveLength(1)
+  }, 20000)
+
+  it('preserves multiword aliases on unrelated edits, omits untouched aliases on save, and enforces server alias limits (16 / 60)', async () => {
+    const value = api()
+    const { items, detail } = stubWorkspace(value)
+    const multiAliasDoc: MemoryItemSummary = {
+      ...globalItem,
+      id: 'mem_multi_alias',
+      title: '发布检查',
+      summary: '上线前核对项',
+      aliases: ['release checklist', '上线 检查'],
+    }
+    items.mockResolvedValue({ items: [multiAliasDoc], total: 1, hasMore: false })
+    detail.mockResolvedValue({ item: detailOf(multiAliasDoc, '# 发布检查\n初始正文') })
+    const updateSpy = vi.spyOn(value, 'updateMemoryItem').mockImplementation(async (id, input) => ({
+      item: {
+        ...detailOf(multiAliasDoc, input.content),
+        id,
+        aliases: input.aliases ?? multiAliasDoc.aliases,
+        version: input.expectedVersion + 1,
+      },
+    }))
+
+    renderWorkspace(value)
+    fireEvent.click(await screen.findByRole('button', { name: /发布检查/ }))
+    await screen.findByDisplayValue('发布检查')
+    expect((screen.getByLabelText('检索别名') as HTMLInputElement).value).toBe('release checklist, 上线 检查')
+
+    // Unrelated body edit: aliases must be omitted from update payload so multiword aliases are never corrupted
+    fireEvent.input(screen.getByRole('textbox', { name: '记忆正文' }), { target: { textContent: '# 发布检查\n补充正文' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存版本 3。')
+    const firstPayload = updateSpy.mock.calls[0]?.[1]
+    expect(firstPayload).toBeDefined()
+    expect('aliases' in (firstPayload ?? {})).toBe(false)
+
+    // Updating aliases splits only on commas / Chinese commas, preserving internal spaces
+    fireEvent.change(screen.getByLabelText('检索别名'), {
+      target: { value: 'release checklist, prod deploy，值班 手册, postmortem notes' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('已保存版本 4。')
+    expect(updateSpy).toHaveBeenLastCalledWith(
+      'mem_multi_alias',
+      expect.objectContaining({
+        aliases: ['release checklist', 'prod deploy', '值班 手册', 'postmortem notes'],
+      }),
+    )
+
+    // Enforce max 16 aliases and max 60 chars per alias
+    fireEvent.change(screen.getByLabelText('检索别名'), {
+      target: { value: Array.from({ length: 17 }, (_, i) => `alias ${i}`).join(', ') },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText('检索别名最多 16 个。')
+
+    fireEvent.change(screen.getByLabelText('检索别名'), {
+      target: { value: 'a'.repeat(61) },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText(/不能超过 60 个字符/)
+  }, 20000)
+
+  it('routes non-memory platform links as clickable chips even when resolved is false, clears stale rows on scope switch, and loads unloaded tree children on expand', async () => {
+    const value = api()
+    const { items, detail } = stubWorkspace(value)
+    const onOpenResource = vi.fn()
+    const parentNode: MemoryItemSummary = { ...globalItem, id: 'mem_parent_paged', title: '分页父文档', summary: '有未加载子文档', childCount: 1 }
+    const childNode: MemoryItemSummary = { ...globalItem, id: 'mem_child_paged', parentId: 'mem_parent_paged', title: '延迟加载子文档', summary: '第二页子文档', pinned: false }
+    const pendingProject = deferred<{ items: MemoryItemSummary[]; total: number; hasMore: boolean }>()
+
+    items.mockImplementation((input = {}) => {
+      if (input.scope === 'project' && input.projectId === 'project_1') {
+        return pendingProject.promise
+      }
+      if ((input.offset ?? 0) === 0) {
+        return Promise.resolve({ items: [parentNode], total: 2, hasMore: true })
+      }
+      return Promise.resolve({ items: [childNode], total: 2, hasMore: false })
+    })
+    detail.mockResolvedValue({
+      item: {
+        ...detailOf(parentNode, '# 分页父文档\n正文'),
+        links: [
+          { kind: 'table', targetId: 'tbl_99', label: '排班表', resolved: false, title: '排班表' },
+          { kind: 'drive_file', targetId: 'vol_1:/spec.pdf', label: '规范文档', resolved: false },
+          { kind: 'memory', targetId: '', label: '不存在的记忆', resolved: false },
+        ],
+      },
+    })
+
+    renderWorkspace(value, { onOpenResource })
+    await screen.findByRole('button', { name: /分页父文档/ })
+
+    // Incomplete page tree: parent with childCount > 0 and hasMoreItems shows expander that triggers loadMore()
+    const expandBtn = screen.getByRole('button', { name: '展开子文档' })
+    fireEvent.click(expandBtn)
+    await screen.findByRole('button', { name: /延迟加载子文档/ })
+
+    // Open parent -> check outgoing links panel
+    fireEvent.click(screen.getByRole('button', { name: /分页父文档/ }))
+    await screen.findByDisplayValue('分页父文档')
+    const relations = screen.getByRole('complementary', { name: '文档关联与大纲' })
+    const tableChip = within(relations).getByRole('button', { name: /排班表/ })
+    const driveChip = within(relations).getByRole('button', { name: /规范文档/ })
+    expect(within(relations).getByText('未解析')).toBeTruthy()
+    fireEvent.click(tableChip)
+    expect(onOpenResource).toHaveBeenCalledWith(expect.objectContaining({ resourceKind: 'table', resourceId: 'tbl_99', title: '排班表' }))
+    fireEvent.click(driveChip)
+    expect(onOpenResource).toHaveBeenCalledWith(expect.objectContaining({ resourceKind: 'drive_file', resourceId: 'vol_1:/spec.pdf', title: '规范文档' }))
+
+    // Switching scopes immediately clears stale rows while next scope request is loading or after error
+    fireEvent.click(nav().getByRole('button', { name: /测试项目/ }))
+    expect(screen.queryByRole('button', { name: /分页父文档/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /延迟加载子文档/ })).toBeNull()
+    pendingProject.reject(new ApiError('项目记忆加载失败', 500, 'INTERNAL'))
+    await screen.findByText('项目记忆加载失败')
+    expect(screen.queryByRole('button', { name: /分页父文档/ })).toBeNull()
+  }, 20000)
+
+  it('omits numeric counts from KB directory/tree/relations, defers unloaded-parent children cleanly, and scrolls TOC accurately for formatted and duplicate headings', async () => {
+    const value = api()
+    const { items, detail } = stubWorkspace(value)
+    const docWithToc: MemoryItemSummary = { ...globalItem, id: 'mem_toc', title: '部署手册', summary: '目录测试', childCount: 3 }
+    const deferredChild: MemoryItemSummary = { ...globalItem, id: 'mem_deferred_c', parentId: 'mem_later_parent', title: '分页子文档', summary: '父文档在下一页', pinned: false }
+    const laterParent: MemoryItemSummary = { ...globalItem, id: 'mem_later_parent', title: '下一页父文档', summary: '第二页加载的父文档', pinned: false }
+
+    items.mockImplementation(async (input = {}) => {
+      if ((input.offset ?? 0) === 0) {
+        return { items: [docWithToc, deferredChild], total: 3, hasMore: true }
+      }
+      return { items: [laterParent], total: 3, hasMore: false }
+    })
+    detail.mockResolvedValue({
+      item: {
+        ...detailOf(
+          docWithToc,
+          '# 部署手册\n\n# \n\n# 步骤\n总述\n\n## **Deploy**\n第一段\n\n## 步骤\n步骤一\n\n## 步骤\n步骤二',
+        ),
+        headings: [
+          { level: 1, text: '部署手册', slug: 'title', line: 1 },
+          { level: 1, text: '步骤', slug: 'steps-h1', line: 5 },
+          { level: 2, text: '**Deploy**', slug: 'deploy', line: 8 },
+          { level: 2, text: '步骤', slug: 'steps-1', line: 11 },
+          { level: 2, text: '步骤', slug: 'steps-2', line: 14 },
+        ],
+        links: [{ kind: 'table', targetId: 'tbl_1', label: '清单', resolved: true, title: '清单' }],
+        backlinks: [{ id: 'mem_later_parent', title: '下一页父文档' }],
+      },
+    })
+
+    renderWorkspace(value)
+    await screen.findByRole('button', { name: /部署手册/ })
+
+    // Directory header, tree rows, and left nav rail have no decorative numeric counts
+    const dirPane = document.querySelector('.memory-list') as HTMLElement
+    expect(dirPane.querySelector('.memory-tree-count')).toBeNull()
+    expect(within(dirPane).queryByText(/\d+\s*篇/)).toBeNull()
+    const navRail = screen.getByRole('complementary', { name: '信息导航' })
+    expect(navRail.querySelector('.nav-tree-count')).toBeNull()
+
+    // Unloaded-parent child is grouped under deferred load-more hint rather than promoted to root
+    const loadParentBtn = screen.getByRole('button', { name: '加载更多以显示所属父文档' })
+    expect(screen.getByRole('button', { name: /分页子文档/ }).closest('[data-depth]')?.getAttribute('data-depth')).toBe('1')
+    fireEvent.click(loadParentBtn)
+    await screen.findByRole('button', { name: /下一页父文档/ })
+    expect(screen.queryByRole('button', { name: '加载更多以显示所属父文档' })).toBeNull()
+
+    // Open doc -> relation headers have no numeric counts
+    fireEvent.click(screen.getByRole('button', { name: /部署手册/ }))
+    await screen.findByDisplayValue('部署手册')
+    const relations = screen.getByRole('complementary', { name: '文档关联与大纲' })
+    expect(relations.querySelector('.memory-relation-count')).toBeNull()
+
+    // Switch to preview and verify TOC scrolls accurately even with an empty "# ", an H1 "步骤", formatted "**Deploy**", and two H2 "步骤" headings
+    fireEvent.click(screen.getByRole('button', { name: '预览' }))
+    const previewBody = document.querySelector('.memory-preview-body') as HTMLElement
+    const h1s = Array.from(previewBody.querySelectorAll('h1')).filter((el) => Boolean(el.textContent?.trim()))
+    const h2s = Array.from(previewBody.querySelectorAll('h2')).filter((el) => Boolean(el.textContent?.trim()))
+    expect(h1s).toHaveLength(1)
+    expect(h2s).toHaveLength(3)
+    const h1Spy = vi.fn()
+    h1s[0].scrollIntoView = h1Spy
+    const h2Spies = h2s.map((el) => {
+      const spy = vi.fn()
+      el.scrollIntoView = spy
+      return spy
+    })
+
+    const tocRail = screen.getByRole('navigation', { name: '章节大纲' })
+    const tocButtons = within(tocRail).getAllByRole('button')
+    expect(tocButtons).toHaveLength(4)
+    fireEvent.click(tocButtons[1]) // ## **Deploy**
+    expect(h2Spies[0]).toHaveBeenCalledTimes(1)
+    fireEvent.click(tocButtons[2]) // first ## 步骤 (must NOT jump to # 步骤 or second ## 步骤)
+    expect(h1Spy).not.toHaveBeenCalled()
+    expect(h2Spies[1]).toHaveBeenCalledTimes(1)
+    expect(h2Spies[2]).not.toHaveBeenCalled()
+    fireEvent.click(tocButtons[3]) // second ## 步骤
+    expect(h2Spies[2]).toHaveBeenCalledTimes(1)
+
+    // Also test fallback occurrence counting when draft has an extra rendered heading (renderedHeadings.length !== previewHeadings.length)
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    fireEvent.input(screen.getByRole('textbox', { name: '记忆正文' }), {
+      target: { textContent: '# 部署手册\n\n# \n\n# 步骤\n总述\n\n## **Deploy**\n第一段\n\n## 新增小节\n补充\n\n## 步骤\n步骤一\n\n## 步骤\n步骤二' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '预览' }))
+    const fallbackBody = document.querySelector('.memory-preview-body') as HTMLElement
+    const fallbackH2s = Array.from(fallbackBody.querySelectorAll('h2')).filter((el) => Boolean(el.textContent?.trim()))
+    expect(fallbackH2s).toHaveLength(4) // **Deploy**, 新增小节, 步骤1, 步骤2
+    const fallbackSpies = fallbackH2s.map((el) => {
+      const spy = vi.fn()
+      el.scrollIntoView = spy
+      return spy
+    })
+    const fallbackTocButtons = within(screen.getByRole('navigation', { name: '章节大纲' })).getAllByRole('button')
+    fireEvent.click(fallbackTocButtons[2]) // first ## 步骤 -> must scroll to fallbackH2s[2], NOT # 步骤 or fallbackH2s[3]
+    expect(fallbackSpies[2]).toHaveBeenCalledTimes(1)
+    expect(fallbackSpies[3]).not.toHaveBeenCalled()
+    fireEvent.click(fallbackTocButtons[3]) // second ## 步骤 -> must scroll to fallbackH2s[3]
+    expect(fallbackSpies[3]).toHaveBeenCalledTimes(1)
+  }, 20000)
 })

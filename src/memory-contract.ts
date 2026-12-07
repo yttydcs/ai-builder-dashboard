@@ -36,11 +36,48 @@ export type MemoryLimits = {
   maxTokensPerUser: number
 }
 
+export type MemoryHeading = {
+  level: number
+  text: string
+  slug: string
+  line: number
+}
+
+export type MemoryLinkKind = 'memory' | 'table' | 'file' | 'drive_file' | 'script' | 'script_run' | 'session'
+
+export type MemoryLinkRef = {
+  kind: MemoryLinkKind
+  targetId: string
+  label: string
+  resolved: boolean
+  fromWikilink?: boolean
+  title?: string
+  summary?: string
+}
+
+export type MemoryNodeRef = {
+  id: string
+  scope?: MemoryScope
+  projectId?: string
+  libraryId?: string
+  parentId?: string
+  title: string
+  summary?: string
+  childCount?: number
+}
+
 export type MemoryItemSummary = {
   id: string
   scope: MemoryScope
   projectId?: string
   libraryId?: string
+  parentId?: string
+  sortOrder?: number
+  aliases?: string[]
+  childCount?: number
+  linkCount?: number
+  backlinkCount?: number
+  headings?: MemoryHeading[]
   ownerId: string
   status: MemoryStatus
   title: string
@@ -57,7 +94,47 @@ export type MemoryItemSummary = {
   updatedAt: string
 }
 
-export type MemoryItemDetail = MemoryItemSummary & { content: string }
+export type MemoryTreeNode = MemoryItemSummary & {
+  children: MemoryTreeNode[]
+}
+
+export type MemoryItemDetail = MemoryItemSummary & {
+  content: string
+  ancestors?: MemoryNodeRef[]
+  children?: MemoryNodeRef[]
+  links?: MemoryLinkRef[]
+  backlinks?: MemoryNodeRef[]
+}
+
+export type MemoryRelatedHit = {
+  item: MemoryItemSummary
+  relation: 'outgoing' | 'incoming'
+  viaIds: string[]
+}
+
+export type MemorySearchResponse = {
+  hits: MemorySearchHit[]
+  totalMatched: number
+  truncated: boolean
+  related?: MemoryRelatedHit[]
+}
+
+export type MemoryTreeInput = {
+  projectId?: string
+  libraryId?: string
+  includeGlobal?: boolean
+  rootId?: string
+  depth?: number
+  tag?: string
+  includeHeadings?: boolean
+  budgetBytes?: number
+}
+
+export type MemoryTreeResponse = {
+  nodes: MemoryTreeNode[]
+  totalMatched: number
+  truncated: boolean
+}
 
 export type MemoryRevision = {
   version: number
@@ -113,6 +190,9 @@ export type MemoryCreateInput = {
   scope: MemoryScope
   projectId?: string
   libraryId?: string
+  parentId?: string
+  sortOrder?: number
+  aliases?: string[]
   title: string
   summary: string
   tags?: string[]
@@ -127,6 +207,9 @@ export type MemoryUpdateInput = {
   title: string
   summary: string
   tags?: string[]
+  parentId?: string
+  sortOrder?: number
+  aliases?: string[]
   content: string
   status: MemoryStatus
   pinned: boolean
@@ -140,6 +223,8 @@ export type MemorySearchInput = {
   allProjects?: boolean
   status?: MemoryStatus
   tags?: string[]
+  subtreeId?: string
+  expandLinks?: number
   limit?: number
   budgetBytes?: number
 }
@@ -203,6 +288,10 @@ function integer(value: unknown, label = '数值', minimum = 0): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) throw new MemoryContractError(`记忆服务返回了无效${label}。`)
   return value
 }
+function signedInteger(value: unknown, label = '数值'): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new MemoryContractError(`记忆服务返回了无效${label}。`)
+  return value
+}
 function boolean(value: unknown, label = '状态'): boolean {
   if (typeof value !== 'boolean') throw new MemoryContractError(`记忆服务返回了无效${label}。`)
   return value
@@ -220,6 +309,83 @@ function safeId(value: unknown, prefix: string, label: string): string {
   return result
 }
 function itemId(value: unknown): string { return safeId(value, 'mem_', '记忆 ID') }
+function optionalItemId(value: unknown): string | undefined {
+  return value === undefined || value === null || value === '' ? undefined : itemId(value)
+}
+const memoryLinkKinds = new Set<MemoryLinkKind>(['memory', 'table', 'file', 'drive_file', 'script', 'script_run', 'session'])
+function linkKindValue(value: unknown): MemoryLinkKind {
+  if (typeof value !== 'string' || !memoryLinkKinds.has(value as MemoryLinkKind)) {
+    throw new MemoryContractError('记忆服务返回了未知引用类型。')
+  }
+  return value as MemoryLinkKind
+}
+function parseMemoryHeading(value: unknown): MemoryHeading | null {
+  const data = record(value, '章节标题')
+  const headingText = text(data.text, '标题文本').trim()
+  if (!headingText) return null
+  return {
+    level: integer(data.level, '标题层级', 1),
+    text: headingText,
+    slug: text(data.slug, '标题锚点'),
+    line: integer(data.line, '标题行号', 0),
+  }
+}
+function parseMemoryHeadings(value: unknown): MemoryHeading[] {
+  const parsed: MemoryHeading[] = []
+  for (const entry of list(value, '章节大纲')) {
+    const heading = parseMemoryHeading(entry)
+    if (heading) parsed.push(heading)
+  }
+  return parsed
+}
+function parseMemoryLinkRef(value: unknown): MemoryLinkRef {
+  const data = record(value, '记忆引用')
+  const fromWikilink = data.fromWikilink === undefined || data.fromWikilink === null
+    ? undefined
+    : boolean(data.fromWikilink, '双链来源')
+  const title = optionalText(data.title, '引用标题')
+  const summary = optionalText(data.summary, '引用简介')
+  return {
+    kind: linkKindValue(data.kind),
+    targetId: text(data.targetId, '引用目标 ID'),
+    label: text(data.label, '引用标签'),
+    resolved: boolean(data.resolved, '解析状态'),
+    ...(fromWikilink !== undefined ? { fromWikilink } : {}),
+    ...(title ? { title } : {}),
+    ...(summary ? { summary } : {}),
+  }
+}
+function parseMemoryNodeRef(value: unknown): MemoryNodeRef {
+  const data = record(value, '记忆节点引用')
+  const scope = data.scope === undefined || data.scope === null ? undefined : scopeValue(data.scope)
+  const projectId = optionalText(data.projectId, '项目 ID')
+  const libraryId = optionalText(data.libraryId, '记忆库 ID')
+  const parentId = optionalItemId(data.parentId)
+  const summary = optionalText(data.summary, '简介')
+  const childCount = data.childCount === undefined || data.childCount === null ? undefined : integer(data.childCount, '子文档数', 0)
+  return {
+    id: itemId(data.id),
+    ...(scope ? { scope } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(libraryId ? { libraryId } : {}),
+    ...(parentId ? { parentId } : {}),
+    title: filled(data.title, '标题'),
+    ...(summary ? { summary } : {}),
+    ...(childCount !== undefined ? { childCount } : {}),
+  }
+}
+function parseMemoryRelatedHit(value: unknown): MemoryRelatedHit {
+  const data = record(value, '关联记忆命中')
+  if (data.relation !== 'outgoing' && data.relation !== 'incoming') {
+    throw new MemoryContractError('记忆服务返回了未知关联方向。')
+  }
+  const viaIds = data.viaIds === undefined || data.viaIds === null ? [] : strings(data.viaIds, '关联路径')
+  return {
+    item: parseMemoryItemSummary(data.item),
+    relation: data.relation,
+    viaIds,
+  }
+}
 function tokenId(value: unknown): string {
   const result = filled(value, '令牌 ID')
   if ((!result.startsWith('memtok_') && !result.startsWith('pat_')) || /\s/.test(result)) {
@@ -277,12 +443,26 @@ export function parseMemoryItemSummary(value: unknown): MemoryItemSummary {
   if (scope === 'global' && (projectId || libraryId)) throw new MemoryContractError('全局记忆不能关联项目或记忆库。')
   if (scope === 'project' && !projectId) throw new MemoryContractError('项目记忆缺少项目 ID。')
   if (scope === 'library' && !libraryId) throw new MemoryContractError('独立记忆库条目缺少记忆库 ID。')
+  const parentId = optionalItemId(data.parentId)
+  const sortOrder = data.sortOrder === undefined || data.sortOrder === null ? undefined : signedInteger(data.sortOrder, '排序权重')
+  const aliases = data.aliases === undefined || data.aliases === null ? undefined : strings(data.aliases, '别名')
+  const childCount = data.childCount === undefined || data.childCount === null ? undefined : integer(data.childCount, '子文档数', 0)
+  const linkCount = data.linkCount === undefined || data.linkCount === null ? undefined : integer(data.linkCount, '引用数', 0)
+  const backlinkCount = data.backlinkCount === undefined || data.backlinkCount === null ? undefined : integer(data.backlinkCount, '被引用数', 0)
+  const headings = data.headings === undefined || data.headings === null ? undefined : parseMemoryHeadings(data.headings)
   const sourceSessionId = optionalText(data.sourceSessionId, '来源会话')
   return {
     id: itemId(data.id),
     scope,
     ...(projectId ? { projectId } : {}),
     ...(libraryId ? { libraryId } : {}),
+    ...(parentId ? { parentId } : {}),
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
+    ...(aliases !== undefined ? { aliases } : {}),
+    ...(childCount !== undefined ? { childCount } : {}),
+    ...(linkCount !== undefined ? { linkCount } : {}),
+    ...(backlinkCount !== undefined ? { backlinkCount } : {}),
+    ...(headings !== undefined ? { headings } : {}),
     ownerId: filled(data.ownerId, '所有者'),
     status: statusValue(data.status),
     title: filled(data.title, '标题'),
@@ -302,7 +482,36 @@ export function parseMemoryItemSummary(value: unknown): MemoryItemSummary {
 
 export function parseMemoryItemDetail(value: unknown): MemoryItemDetail {
   const data = record(value, '记忆详情')
-  return { ...parseMemoryItemSummary(data), content: text(data.content, '正文') }
+  const ancestors = data.ancestors === undefined || data.ancestors === null ? undefined : list(data.ancestors, '祖先路径').map(parseMemoryNodeRef)
+  const children = data.children === undefined || data.children === null ? undefined : list(data.children, '子文档').map(parseMemoryNodeRef)
+  const links = data.links === undefined || data.links === null ? undefined : list(data.links, '引用列表').map(parseMemoryLinkRef)
+  const backlinks = data.backlinks === undefined || data.backlinks === null ? undefined : list(data.backlinks, '反向引用').map(parseMemoryNodeRef)
+  return {
+    ...parseMemoryItemSummary(data),
+    content: text(data.content, '正文'),
+    ...(ancestors !== undefined ? { ancestors } : {}),
+    ...(children !== undefined ? { children } : {}),
+    ...(links !== undefined ? { links } : {}),
+    ...(backlinks !== undefined ? { backlinks } : {}),
+  }
+}
+
+export function parseMemoryTreeNode(value: unknown): MemoryTreeNode {
+  const data = record(value, '记忆树节点')
+  const children = data.children === undefined || data.children === null ? [] : list(data.children, '子节点').map(parseMemoryTreeNode)
+  return {
+    ...parseMemoryItemSummary(data),
+    children,
+  }
+}
+
+export function parseMemoryTreeResponse(value: unknown): MemoryTreeResponse {
+  const data = record(value, '记忆树')
+  return {
+    nodes: list(data.nodes, '记忆树节点').map(parseMemoryTreeNode),
+    totalMatched: integer(data.totalMatched, '匹配总数'),
+    truncated: boolean(data.truncated, '截断状态'),
+  }
 }
 
 export function parseMemoryRevision(value: unknown): MemoryRevision {
@@ -423,9 +632,17 @@ export function parseMemoryIndexResponse(value: unknown): { items: MemoryItemSum
   return { items: list(data.items, '记忆').map(parseMemoryItemSummary), totalMatched: integer(data.totalMatched, '匹配总数'), truncated: boolean(data.truncated, '截断状态') }
 }
 
-export function parseMemorySearchResponse(value: unknown): { hits: MemorySearchHit[]; totalMatched: number; truncated: boolean } {
+export function parseMemorySearchResponse(value: unknown): MemorySearchResponse {
   const data = record(value, '记忆检索')
-  return { hits: list(data.hits, '命中').map(parseMemorySearchHit), totalMatched: integer(data.totalMatched, '匹配总数'), truncated: boolean(data.truncated, '截断状态') }
+  const related = data.related === undefined || data.related === null
+    ? undefined
+    : list(data.related, '关联记忆').map(parseMemoryRelatedHit)
+  return {
+    hits: list(data.hits, '命中').map(parseMemorySearchHit),
+    totalMatched: integer(data.totalMatched, '匹配总数'),
+    truncated: boolean(data.truncated, '截断状态'),
+    ...(related !== undefined ? { related } : {}),
+  }
 }
 
 export function parseMemoryItemResponse(value: unknown): { item: MemoryItemDetail } {

@@ -122,6 +122,7 @@ export default function ConfigurationCodeEditor(props: ContentEditorProps) {
     onSave,
     disabled = false,
     readOnly: readOnlyProp = false,
+    hidePreviewToggle = false,
     id,
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledBy,
@@ -139,13 +140,14 @@ export default function ConfigurationCodeEditor(props: ContentEditorProps) {
     attributes: new Compartment(),
     placeholder: new Compartment(),
   }))
-  const [mode, setMode] = useState<'edit' | 'preview'>(() => (format === 'markdown' && readOnlyProp ? 'preview' : 'edit'))
+  const [mode, setMode] = useState<'edit' | 'preview'>(() => (format === 'markdown' && readOnlyProp && !hidePreviewToggle ? 'preview' : 'edit'))
   const [issues, setIssues] = useState<DiagnosticInfo[]>([])
   const [actionError, setActionError] = useState<string | null>(null)
   const [position, setPosition] = useState<Position>({ line: 1, column: 1, lines: 1, characters: value.length, canUndo: false, canRedo: false })
   const instanceId = useId()
   const editTab = useRef<HTMLButtonElement>(null), previewTab = useRef<HTMLButtonElement>(null)
-  const previewing = format === 'markdown' && mode === 'preview'
+  const allowInternalPreview = format === 'markdown' && !hidePreviewToggle
+  const previewing = allowInternalPreview && mode === 'preview'
   const readOnly = disabled || readOnlyProp
   const mac = isMacPlatform()
 
@@ -339,7 +341,7 @@ export default function ConfigurationCodeEditor(props: ContentEditorProps) {
   }
   const firstIssue = issues[0]
   const showTools = !readOnlyProp || format === 'json'
-  const showToolbar = showTools || format === 'markdown'
+  const showToolbar = showTools || allowInternalPreview
   const shortcutPrefix = mac ? '⌘' : 'Ctrl+'
   return <div className={`configuration-code-editor${readOnly ? ' is-readonly' : ''}`}>
     {showToolbar ? <div className="configuration-editor-toolbar" role="toolbar" aria-label="内容编辑工具">
@@ -364,13 +366,13 @@ export default function ConfigurationCodeEditor(props: ContentEditorProps) {
           <Button size="sm" variant="quiet" aria-label="增加缩进" title={`增加缩进 · ${shortcutPrefix}]`} disabled={readOnly || previewing} onMouseDown={event => event.preventDefault()} onClick={() => command(indentMore)}><IndentIncrease size={16} /></Button>
         </> : null}
       </div> : null}
-      {format === 'markdown' ? <div className="configuration-editor-mode" role="tablist" aria-label="Markdown视图" onKeyDown={tabKey}>
+      {allowInternalPreview ? <div className="configuration-editor-mode" role="tablist" aria-label="Markdown视图" onKeyDown={tabKey}>
         <button ref={editTab} id={`${instanceId}-edit-tab`} type="button" role="tab" aria-selected={!previewing} aria-controls={`${instanceId}-edit`} tabIndex={!previewing ? 0 : -1} disabled={disabled} onClick={() => setMode('edit')}>编辑</button>
         <button ref={previewTab} id={`${instanceId}-preview-tab`} type="button" role="tab" aria-selected={previewing} aria-controls={`${instanceId}-preview`} tabIndex={previewing ? 0 : -1} disabled={disabled} onClick={() => setMode('preview')}>预览</button>
       </div> : null}
     </div> : null}
-    <section id={`${instanceId}-edit`} role={format === 'markdown' ? 'tabpanel' : undefined} aria-labelledby={format === 'markdown' ? `${instanceId}-edit-tab` : undefined} hidden={previewing}><div className="configuration-code-editor-host" ref={host} /></section>
-    {format === 'markdown' ? <section id={`${instanceId}-preview`} className="configuration-markdown-preview" role="tabpanel" aria-label="Markdown预览" hidden={!previewing}>{previewing ? <Markdown remarkPlugins={markdownPlugins} skipHtml urlTransform={safePreviewUrl} components={previewComponents}>{value}</Markdown> : null}</section> : null}
+    <section id={`${instanceId}-edit`} role={allowInternalPreview ? 'tabpanel' : undefined} aria-labelledby={allowInternalPreview ? `${instanceId}-edit-tab` : undefined} hidden={previewing}><div className="configuration-code-editor-host" ref={host} /></section>
+    {allowInternalPreview ? <section id={`${instanceId}-preview`} className="configuration-markdown-preview" role="tabpanel" aria-label="Markdown预览" hidden={!previewing}>{previewing ? <Markdown remarkPlugins={markdownPlugins} skipHtml urlTransform={safePreviewUrl} components={previewComponents}>{value}</Markdown> : null}</section> : null}
     {actionError ? <p className="configuration-editor-error" role="alert">{actionError}</p> : null}
     {format === 'json' ? <div className={`configuration-json-diagnostics${firstIssue ? ' has-error' : ''}`} role="status" aria-label="JSON检查" aria-live="polite">{firstIssue ? <><span>第{firstIssue.line}行，第{firstIssue.column}列：{firstIssue.message}</span><Button size="sm" variant="quiet" aria-label="定位JSON错误" disabled={disabled} onClick={locateError}>定位</Button></> : <span>JSON 语法检查</span>}</div> : null}
     <div className="configuration-editor-status"><span>第 {position.line} 行，第 {position.column} 列 · {position.lines} 行 · {position.characters} 字符{readOnly ? ' · 只读' : ''}</span><span>{readOnly ? 'Tab 切换焦点 · 可选择并复制正文' : `Tab 切换焦点 · ${shortcutPrefix}[ / ] 缩进${onSave ? ` · ${shortcutPrefix}S 保存` : ''}`}</span></div>
