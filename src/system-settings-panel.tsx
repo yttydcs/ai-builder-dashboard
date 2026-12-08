@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Check, CloudDownload, Menu, Package, RefreshCw, RotateCcw, Save, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, Check, CloudDownload, Menu, Package, RefreshCw, RotateCcw, Save, Trash2, Upload } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { FormField, SwitchControl } from './form-controls'
 import { SectionRail } from './section-rail'
@@ -13,6 +13,7 @@ import type {
   NodeUpdateChannel,
   NodeUpdateRolloutMode,
   NodeUpdateSettings,
+  NodeUpdateSettingsInput,
   SystemSettings,
 } from './types'
 import { Button, ConfirmDialog, Modal, Notice, Tooltip, time } from './ui'
@@ -31,13 +32,30 @@ type Props = {
   onBusyChange?: (busy: boolean) => void
 }
 
-const DEFAULT_NODE_UPDATE: NodeUpdateSettings = {
+const DEFAULT_NODE_UPDATE: NodeUpdateSettingsInput = {
   channel: 'dev',
   targetVersion: '',
   releaseSourceUrl: '',
   rolloutMode: 'manual',
   requireIdle: true,
   defaultWorkerImage: '',
+  autoCheck: false,
+  checkIntervalMinutes: 30,
+  autoSetTarget: false,
+}
+
+function toEditableNodeUpdate(source: NodeUpdateSettings | NodeUpdateSettingsInput): NodeUpdateSettingsInput {
+  return {
+    channel: source.channel,
+    targetVersion: source.targetVersion,
+    releaseSourceUrl: source.releaseSourceUrl,
+    rolloutMode: source.rolloutMode,
+    requireIdle: source.requireIdle,
+    defaultWorkerImage: source.defaultWorkerImage,
+    autoCheck: source.autoCheck,
+    checkIntervalMinutes: source.checkIntervalMinutes,
+    autoSetTarget: source.autoSetTarget,
+  }
 }
 
 const CHANNEL_OPTIONS: ChoiceOption<NodeUpdateChannel>[] = [
@@ -62,14 +80,17 @@ const PLATFORM_OPTIONS: ChoiceOption<string>[] = [
 const SAFE_VERSION_RE = /^[A-Za-z0-9._-]+$/
 const CUSTOM_TARGET_VALUE = '__custom__'
 
-function sameNodeUpdate(left: NodeUpdateSettings, right: NodeUpdateSettings): boolean {
+function sameNodeUpdate(left: NodeUpdateSettingsInput, right: NodeUpdateSettingsInput): boolean {
   return (
     left.channel === right.channel &&
     left.targetVersion === right.targetVersion &&
     left.releaseSourceUrl === right.releaseSourceUrl &&
     left.rolloutMode === right.rolloutMode &&
     left.requireIdle === right.requireIdle &&
-    left.defaultWorkerImage === right.defaultWorkerImage
+    left.defaultWorkerImage === right.defaultWorkerImage &&
+    left.autoCheck === right.autoCheck &&
+    left.checkIntervalMinutes === right.checkIntervalMinutes &&
+    left.autoSetTarget === right.autoSetTarget
   )
 }
 
@@ -112,7 +133,8 @@ function SystemSettingsContent({
   onSettingsChangedRef.current = onSettingsChanged
 
   const [settings, setSettings] = useState<SystemSettings | null>(null)
-  const [draft, setDraft] = useState<NodeUpdateSettings>(DEFAULT_NODE_UPDATE)
+  const [draft, setDraft] = useState<NodeUpdateSettingsInput>(DEFAULT_NODE_UPDATE)
+  const [intervalInput, setIntervalInput] = useState('30')
   const [releases, setReleases] = useState<NodeReleaseSummary[]>([])
   const [releasesTargetVersion, setReleasesTargetVersion] = useState('')
   const [loading, setLoading] = useState(false)
@@ -153,6 +175,7 @@ function SystemSettingsContent({
   useEffect(() => {
     setSettings(null)
     setDraft(DEFAULT_NODE_UPDATE)
+    setIntervalInput('30')
     setReleases([])
     setReleasesTargetVersion('')
     setError(null)
@@ -163,7 +186,12 @@ function SystemSettingsContent({
     setDrawer(false)
   }, [identity])
 
-  const isDirty = Boolean(settings && !sameNodeUpdate(draft, settings.nodeUpdate))
+  const intervalDirty = Boolean(
+    settings &&
+    draft.autoCheck &&
+    intervalInput.trim() !== String(settings.nodeUpdate.checkIntervalMinutes),
+  )
+  const isDirty = Boolean(settings && (!sameNodeUpdate(draft, settings.nodeUpdate) || intervalDirty))
   const busy = saving || syncBusy || uploadBusy || deleteBusy
 
   useEffect(() => { onDirtyChange(isDirty || busy); return () => onDirtyChange(false) }, [isDirty, busy, onDirtyChange])
@@ -179,7 +207,9 @@ function SystemSettingsContent({
       ])
       if (signal?.aborted || !alive.current || api.identityKey !== identity) return
       setSettings(settingsRes.settings)
-      setDraft({ ...settingsRes.settings.nodeUpdate })
+      const editable = toEditableNodeUpdate(settingsRes.settings.nodeUpdate)
+      setDraft(editable)
+      setIntervalInput(String(editable.checkIntervalMinutes))
       setReleases(releasesRes.releases)
       setReleasesTargetVersion(releasesRes.targetVersion)
       setSaveError(null)
@@ -221,7 +251,7 @@ function SystemSettingsContent({
     : CUSTOM_TARGET_VALUE
 
   async function persistSettings(
-    nextNodeUpdate: NodeUpdateSettings,
+    nextNodeUpdate: NodeUpdateSettingsInput,
     successText: string,
     preserveOtherDraftFields = false,
   ) {
@@ -231,11 +261,19 @@ function SystemSettingsContent({
       setSaveError('目标版本号仅允许字母、数字、点、下划线或连字符。')
       return false
     }
+    if (
+      !Number.isInteger(nextNodeUpdate.checkIntervalMinutes) ||
+      nextNodeUpdate.checkIntervalMinutes < 5 ||
+      nextNodeUpdate.checkIntervalMinutes > 1440
+    ) {
+      setSaveError('检查间隔须为 5 到 1440 之间的整数（分钟）。')
+      return false
+    }
     setSaving(true)
     setSaveError(null)
     try {
-      const payload: NodeUpdateSettings = {
-        ...nextNodeUpdate,
+      const payload: NodeUpdateSettingsInput = {
+        ...toEditableNodeUpdate(nextNodeUpdate),
         targetVersion: trimmedTarget,
         releaseSourceUrl: nextNodeUpdate.releaseSourceUrl.trim(),
         defaultWorkerImage: nextNodeUpdate.defaultWorkerImage.trim(),
@@ -246,11 +284,13 @@ function SystemSettingsContent({
       })
       if (!alive.current || api.identityKey !== identity) return false
       setSettings(res.settings)
+      const editable = toEditableNodeUpdate(res.settings.nodeUpdate)
       setDraft(current =>
         preserveOtherDraftFields
-          ? { ...current, targetVersion: res.settings.nodeUpdate.targetVersion }
-          : { ...res.settings.nodeUpdate },
+          ? { ...current, targetVersion: editable.targetVersion }
+          : editable,
       )
+      if (!preserveOtherDraftFields) setIntervalInput(String(editable.checkIntervalMinutes))
       setReleasesTargetVersion(res.settings.nodeUpdate.targetVersion)
       onSettingsChangedRef.current?.(res.settings)
       toast.success(successText)
@@ -267,12 +307,24 @@ function SystemSettingsContent({
 
   async function handleFormSubmit(event: FormEvent) {
     event.preventDefault()
-    await persistSettings(draft, '系统设置已保存。')
+    if (!settings) return
+    let checkIntervalMinutes = draft.checkIntervalMinutes
+    if (draft.autoCheck) {
+      const trimmedInterval = intervalInput.trim()
+      if (!/^\d+$/.test(trimmedInterval)) {
+        setSaveError('检查间隔须为 5 到 1440 之间的整数（分钟）。')
+        return
+      }
+      checkIntervalMinutes = Number(trimmedInterval)
+    } else if (!Number.isInteger(checkIntervalMinutes) || checkIntervalMinutes < 5 || checkIntervalMinutes > 1440) {
+      checkIntervalMinutes = settings.nodeUpdate.checkIntervalMinutes || 30
+    }
+    await persistSettings({ ...draft, checkIntervalMinutes }, '系统设置已保存。')
   }
 
   async function handleSetReleaseTarget(version: string) {
     if (!settings) return
-    await persistSettings({ ...settings.nodeUpdate, targetVersion: version }, `已将目标版本设为 ${version}。`, true)
+    await persistSettings({ ...toEditableNodeUpdate(settings.nodeUpdate), targetVersion: version }, `已将目标版本设为 ${version}。`, true)
   }
 
   function openSyncModal() {
@@ -455,7 +507,7 @@ function SystemSettingsContent({
             {loading && !settings ? (
               <p className="rail-hint" role="status">正在加载系统设置…</p>
             ) : (
-              <form className="system-settings-card" aria-label="Node 版本与更新策略表单" onSubmit={event => void handleFormSubmit(event)}>
+              <form className="system-settings-card" aria-label="Node 版本与更新策略表单" noValidate onSubmit={event => void handleFormSubmit(event)}>
                 {saveError ? (
                   <Notice tone="error">
                     {saveError}
@@ -560,12 +612,89 @@ function SystemSettingsContent({
                       onChange={event => setDraft(current => ({ ...current, requireIdle: event.target.checked }))}
                     />
                   </div>
+
+                  <div className="system-settings-autocheck-card system-settings-span-full">
+                    <div className="system-settings-switch-row">
+                      <div className="system-settings-switch-copy">
+                        <strong>定时自动检查上游更新</strong>
+                        <span>开启后由 Controller 按间隔检查上游发布源，发现新版本时自动拉取并缓存到本地。</span>
+                      </div>
+                      <SwitchControl
+                        aria-label="定时自动检查上游更新"
+                        checked={draft.autoCheck}
+                        disabled={busy || !settings}
+                        onChange={event => {
+                          const enabled = event.target.checked
+                          setDraft(current => ({ ...current, autoCheck: enabled }))
+                          if (enabled && (!intervalInput.trim() || !/^\d+$/.test(intervalInput.trim()))) {
+                            setIntervalInput(String(draft.checkIntervalMinutes || 30))
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {draft.autoCheck ? (
+                      <div className="system-settings-autocheck-options">
+                        <FormField
+                          className="system-settings-interval-field"
+                          label="检查间隔（分钟）"
+                          htmlFor={`${formId}-check-interval`}
+                          hint="支持 5 到 1440 分钟，默认 30 分钟。"
+                        >
+                          <input
+                            id={`${formId}-check-interval`}
+                            className="mono"
+                            type="number"
+                            min={5}
+                            max={1440}
+                            step={1}
+                            value={intervalInput}
+                            disabled={busy || !settings}
+                            onChange={event => {
+                              const raw = event.target.value
+                              setIntervalInput(raw)
+                              const parsed = Number(raw)
+                              if (raw.trim() !== '' && Number.isInteger(parsed)) {
+                                setDraft(current => ({ ...current, checkIntervalMinutes: parsed }))
+                              }
+                            }}
+                          />
+                        </FormField>
+
+                        <div className="system-settings-switch-row system-settings-sub-switch">
+                          <div className="system-settings-switch-copy">
+                            <strong>同步新版本后自动设为目标版本</strong>
+                            <span>配合「空闲自动更新」可实现新版本自动入库并全网升级。</span>
+                          </div>
+                          <SwitchControl
+                            aria-label="同步新版本后自动设为目标版本"
+                            checked={draft.autoSetTarget}
+                            disabled={busy || !settings}
+                            onChange={event => setDraft(current => ({ ...current, autoSetTarget: event.target.checked }))}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
+
+                {settings?.nodeUpdate.lastCheckError ? (
+                  <div className="system-settings-check-warning" role="status">
+                    <AlertTriangle size={14} aria-hidden="true" />
+                    <span>上次自动检查异常：{settings.nodeUpdate.lastCheckError}</span>
+                  </div>
+                ) : null}
 
                 <div className="system-settings-form-footer">
                   <div className="system-settings-meta">
                     {settings ? <span className="mono">配置版本 v{settings.version}</span> : null}
                     {settings?.updatedAt ? <span>最近更新：{time(settings.updatedAt)}</span> : null}
+                    {settings?.nodeUpdate.lastCheckedAt ? <span>上次检查：{time(settings.nodeUpdate.lastCheckedAt)}</span> : null}
+                    {settings?.nodeUpdate.latestAvailableVersion ? (
+                      <span>
+                        上游最新：<code className="mono">{settings.nodeUpdate.latestAvailableVersion}</code>
+                      </span>
+                    ) : null}
                     {isDirty ? <span className="system-settings-dirty-pill">有未保存修改</span> : null}
                   </div>
                   <div className="system-settings-footer-actions">
@@ -576,7 +705,11 @@ function SystemSettingsContent({
                         variant="quiet"
                         disabled={busy || !settings}
                         onClick={() => {
-                          if (settings) setDraft({ ...settings.nodeUpdate })
+                          if (settings) {
+                            const editable = toEditableNodeUpdate(settings.nodeUpdate)
+                            setDraft(editable)
+                            setIntervalInput(String(editable.checkIntervalMinutes))
+                          }
                           setSaveError(null)
                         }}
                       >
@@ -642,10 +775,10 @@ function SystemSettingsContent({
                           <Button
                             size="sm"
                             variant={isTarget ? 'quiet' : 'default'}
-                            disabled={busy || !settings || (isTarget && !isDirty)}
+                            disabled={busy || !settings || isTarget}
                             onClick={() => void handleSetReleaseTarget(release.version)}
                           >
-                            {isTarget && !isDirty ? '已是目标版本' : '设为目标版本'}
+                            {isTarget ? '已是目标版本' : '设为目标版本'}
                           </Button>
                           <Tooltip content={isTarget ? '当前目标版本不可删除，请先切换目标版本' : `删除发布包 ${release.version}`}>
                             <Button

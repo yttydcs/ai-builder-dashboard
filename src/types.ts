@@ -147,13 +147,22 @@ export type NodeSelfUpdateMode = (typeof nodeSelfUpdateModes)[number]
 export const machineUpdateStates = ['idle', 'pending', 'downloading', 'restarting', 'failed'] as const
 export type MachineUpdateState = (typeof machineUpdateStates)[number]
 
-export type NodeUpdateSettings = {
+export type NodeUpdateSettingsInput = {
   channel: NodeUpdateChannel
   targetVersion: string
   releaseSourceUrl: string
   rolloutMode: NodeUpdateRolloutMode
   requireIdle: boolean
   defaultWorkerImage: string
+  autoCheck: boolean
+  checkIntervalMinutes: number
+  autoSetTarget: boolean
+}
+
+export type NodeUpdateSettings = NodeUpdateSettingsInput & {
+  lastCheckedAt?: string
+  lastCheckError?: string
+  latestAvailableVersion?: string
 }
 
 export type SystemSettings = {
@@ -164,7 +173,7 @@ export type SystemSettings = {
 
 export type SaveSystemSettingsInput = {
   expectedVersion: number
-  nodeUpdate: NodeUpdateSettings
+  nodeUpdate: NodeUpdateSettingsInput
 }
 
 export type NodeReleaseArtifact = {

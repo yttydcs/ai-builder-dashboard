@@ -1230,10 +1230,52 @@ describe('Phase 2 system settings & node OTA API contract', () => {
         rolloutMode: 'auto_when_idle',
         requireIdle: true,
         defaultWorkerImage: 'ghcr.io/example/node:dev',
+        autoCheck: false,
+        checkIntervalMinutes: 30,
+        autoSetTarget: false,
       },
+    })
+    const withAutoCheck = parseSystemSettings({
+      settings: {
+        version: 4,
+        nodeUpdate: {
+          channel: 'stable',
+          targetVersion: 'v1.4.0',
+          releaseSourceUrl: 'https://api.github.com/repos/yttydcs/ai-builder-node/releases',
+          rolloutMode: 'auto_when_idle',
+          requireIdle: true,
+          defaultWorkerImage: '',
+          autoCheck: true,
+          checkIntervalMinutes: 60,
+          autoSetTarget: true,
+          lastCheckedAt: '2026-12-08T16:00:00Z',
+          lastCheckError: 'rate limited',
+          latestAvailableVersion: 'v1.5.0',
+        },
+      },
+    })
+    expect(withAutoCheck.nodeUpdate).toEqual({
+      channel: 'stable',
+      targetVersion: 'v1.4.0',
+      releaseSourceUrl: 'https://api.github.com/repos/yttydcs/ai-builder-node/releases',
+      rolloutMode: 'auto_when_idle',
+      requireIdle: true,
+      defaultWorkerImage: '',
+      autoCheck: true,
+      checkIntervalMinutes: 60,
+      autoSetTarget: true,
+      lastCheckedAt: '2026-12-08T16:00:00Z',
+      lastCheckError: 'rate limited',
+      latestAvailableVersion: 'v1.5.0',
     })
     expect(() => parseSystemSettings({
       settings: { version: 1, nodeUpdate: { channel: 'nightly', rolloutMode: 'manual' } },
+    })).toThrow(ApiError)
+    expect(() => parseSystemSettings({
+      settings: { version: 1, nodeUpdate: { checkIntervalMinutes: -5 } },
+    })).toThrow(ApiError)
+    expect(() => parseSystemSettings({
+      settings: { version: 1, nodeUpdate: { autoCheck: 'yes' } },
     })).toThrow(ApiError)
 
     const releases = parseNodeReleasesResponse({
@@ -1268,6 +1310,11 @@ describe('Phase 2 system settings & node OTA API contract', () => {
         rolloutMode: 'manual',
         requireIdle: true,
         defaultWorkerImage: '',
+        autoCheck: false,
+        checkIntervalMinutes: 30,
+        autoSetTarget: false,
+        lastCheckedAt: '2026-12-08T13:50:00Z',
+        latestAvailableVersion: 'dev-22-9f0a11c',
       },
     }
     const sampleRelease = {
@@ -1303,11 +1350,30 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     const loaded = await api.systemSettings()
     expect(loaded.settings.version).toBe(2)
 
-    const saved = await api.saveSystemSettings({ expectedVersion: 2, nodeUpdate: { ...loaded.settings.nodeUpdate, targetVersion: 'dev-22-9f0a11c' } })
+    const saved = await api.saveSystemSettings({
+      expectedVersion: 2,
+      nodeUpdate: {
+        ...loaded.settings.nodeUpdate,
+        targetVersion: 'dev-22-9f0a11c',
+        autoCheck: true,
+        checkIntervalMinutes: 45,
+        autoSetTarget: true,
+      },
+    })
     expect(saved.settings.version).toBe(3)
     const putCall = calls.find(c => c.url.endsWith('/system-settings') && c.method === 'PUT')
     expect(putCall?.headers['X-CSRF-Token']).toBe('csrf-admin')
     expect(putCall?.headers['Idempotency-Key']).toBeTruthy()
+    const putBody = JSON.parse(String(putCall?.body)) as { expectedVersion: number; nodeUpdate: Record<string, unknown> }
+    expect(putBody.nodeUpdate).toMatchObject({
+      targetVersion: 'dev-22-9f0a11c',
+      autoCheck: true,
+      checkIntervalMinutes: 45,
+      autoSetTarget: true,
+    })
+    expect(putBody.nodeUpdate).not.toHaveProperty('lastCheckedAt')
+    expect(putBody.nodeUpdate).not.toHaveProperty('lastCheckError')
+    expect(putBody.nodeUpdate).not.toHaveProperty('latestAvailableVersion')
 
     const list = await api.nodeReleases()
     expect(list.releases).toHaveLength(1)

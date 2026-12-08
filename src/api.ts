@@ -507,6 +507,13 @@ export function parseNodeUpdateSettings(value: unknown): NodeUpdateSettings {
   const data = object(value, 'Node 更新设置')
   const rawChannel = data.channel === undefined || data.channel === null || data.channel === '' ? 'dev' : data.channel
   const rawRolloutMode = data.rolloutMode === undefined || data.rolloutMode === null || data.rolloutMode === '' ? 'manual' : data.rolloutMode
+  const rawInterval = data.checkIntervalMinutes === undefined || data.checkIntervalMinutes === null
+    ? 30
+    : number(data.checkIntervalMinutes, '自动检查间隔')
+  const checkIntervalMinutes = rawInterval === 0 ? 30 : rawInterval
+  const lastCheckedAt = nonEmptyOptionalString(data.lastCheckedAt, '上次检查时间')
+  const lastCheckError = nonEmptyOptionalString(data.lastCheckError, '上次检查错误')
+  const latestAvailableVersion = nonEmptyOptionalString(data.latestAvailableVersion, '上游最新版本')
   return {
     channel: oneOf(rawChannel, nodeUpdateChannels, 'Node 版本通道'),
     targetVersion: data.targetVersion === undefined || data.targetVersion === null ? '' : string(data.targetVersion, '目标版本'),
@@ -514,6 +521,12 @@ export function parseNodeUpdateSettings(value: unknown): NodeUpdateSettings {
     rolloutMode: oneOf(rawRolloutMode, nodeUpdateRolloutModes, '更新下发模式'),
     requireIdle: data.requireIdle === undefined || data.requireIdle === null ? true : boolean(data.requireIdle, '空闲保护开关'),
     defaultWorkerImage: data.defaultWorkerImage === undefined || data.defaultWorkerImage === null ? '' : string(data.defaultWorkerImage, '集群默认 Worker 镜像'),
+    autoCheck: data.autoCheck === undefined || data.autoCheck === null ? false : boolean(data.autoCheck, '定时自动检查开关'),
+    checkIntervalMinutes,
+    autoSetTarget: data.autoSetTarget === undefined || data.autoSetTarget === null ? false : boolean(data.autoSetTarget, '自动设为目标版本开关'),
+    ...(lastCheckedAt ? { lastCheckedAt } : {}),
+    ...(lastCheckError ? { lastCheckError } : {}),
+    ...(latestAvailableVersion ? { latestAvailableVersion } : {}),
   }
 }
 
@@ -525,7 +538,17 @@ export function parseSystemSettings(value: unknown): SystemSettings {
     version: data.version === undefined || data.version === null ? 0 : number(data.version, '系统设置版本'),
     ...(updatedAt ? { updatedAt } : {}),
     nodeUpdate: data.nodeUpdate === undefined || data.nodeUpdate === null
-      ? { channel: 'dev', targetVersion: '', releaseSourceUrl: '', rolloutMode: 'manual', requireIdle: true, defaultWorkerImage: '' }
+      ? {
+          channel: 'dev',
+          targetVersion: '',
+          releaseSourceUrl: '',
+          rolloutMode: 'manual',
+          requireIdle: true,
+          defaultWorkerImage: '',
+          autoCheck: false,
+          checkIntervalMinutes: 30,
+          autoSetTarget: false,
+        }
       : parseNodeUpdateSettings(data.nodeUpdate),
   }
 }
@@ -1854,7 +1877,22 @@ export class PlatformApi {
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) {
       throw new ApiError('系统设置版本无效。', 400, 'INVALID_SYSTEM_SETTINGS')
     }
-    return this.request('/system-settings', input, signal, value => ({ settings: parseSystemSettings(value) }), { method: 'PUT' })
+    const { nodeUpdate } = input
+    const body: SaveSystemSettingsInput = {
+      expectedVersion: input.expectedVersion,
+      nodeUpdate: {
+        channel: nodeUpdate.channel,
+        targetVersion: nodeUpdate.targetVersion,
+        releaseSourceUrl: nodeUpdate.releaseSourceUrl,
+        rolloutMode: nodeUpdate.rolloutMode,
+        requireIdle: nodeUpdate.requireIdle,
+        defaultWorkerImage: nodeUpdate.defaultWorkerImage,
+        autoCheck: nodeUpdate.autoCheck,
+        checkIntervalMinutes: nodeUpdate.checkIntervalMinutes,
+        autoSetTarget: nodeUpdate.autoSetTarget,
+      },
+    }
+    return this.request('/system-settings', body, signal, value => ({ settings: parseSystemSettings(value) }), { method: 'PUT' })
   }
   async nodeReleases(signal?: AbortSignal): Promise<NodeReleasesResponse> {
     return this.request('/node-releases', undefined, signal, parseNodeReleasesResponse)

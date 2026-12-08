@@ -15,6 +15,9 @@ const initialSettings: SystemSettings = {
     rolloutMode: 'manual',
     requireIdle: true,
     defaultWorkerImage: 'ghcr.io/example/node:dev',
+    autoCheck: false,
+    checkIntervalMinutes: 30,
+    autoSetTarget: false,
   },
 }
 
@@ -203,6 +206,78 @@ describe('SystemSettingsPanel', () => {
     expect(formData.get('arch')).toBe('amd64')
     expect(formData.get('file')).toBe(file)
     await screen.findByText('v1.5.0')
+  })
+
+  it('toggles scheduled auto-check options, validates interval, submits writable fields only, and displays check status & errors', async () => {
+    const { api, systemSettings, saveSystemSettings } = makeAdminApi()
+    systemSettings.mockResolvedValue({
+      settings: {
+        ...initialSettings,
+        nodeUpdate: {
+          ...initialSettings.nodeUpdate,
+          lastCheckedAt: '2026-12-08T15:30:00Z',
+          latestAvailableVersion: 'dev-22-9f0a11c',
+          lastCheckError: '上游返回 403 rate limit',
+        },
+      },
+    })
+
+    render(<SystemSettingsPanel api={api} active navigation={<div />} onDirtyChange={vi.fn()} />)
+    await screen.findByLabelText('目标版本')
+
+    // Read-only auto-check status shown when present
+    expect(screen.getByText(/上次检查：/)).toBeTruthy()
+    expect(screen.getByText(/上游最新：/)).toBeTruthy()
+    expect(screen.getByText('上次自动检查异常：上游返回 403 rate limit')).toBeTruthy()
+
+    // Sub-options hidden while autoCheck is false
+    expect(screen.queryByLabelText('检查间隔（分钟）')).toBeNull()
+    expect(screen.queryByRole('switch', { name: '同步新版本后自动设为目标版本' })).toBeNull()
+
+    // Enable auto-check -> reveals interval & autoSetTarget
+    fireEvent.click(screen.getByRole('switch', { name: '定时自动检查上游更新' }))
+    const intervalInput = screen.getByLabelText('检查间隔（分钟）') as HTMLInputElement
+    expect(intervalInput.value).toBe('30')
+    fireEvent.change(intervalInput, { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    expect(await screen.findByText('检查间隔须为 5 到 1440 之间的整数（分钟）。')).toBeTruthy()
+    expect(saveSystemSettings).not.toHaveBeenCalled()
+
+    // Set valid interval & enable autoSetTarget
+    fireEvent.change(intervalInput, { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('switch', { name: '同步新版本后自动设为目标版本' }))
+
+    // Clicking "设为目标版本" should only submit targetVersion with persisted autoCheck=false and keep unsaved draft intact
+    const setButtons = screen.getAllByRole('button', { name: '设为目标版本' })
+    fireEvent.click(setButtons[0])
+    await waitFor(() => expect(saveSystemSettings).toHaveBeenCalledWith({
+      expectedVersion: 2,
+      nodeUpdate: expect.objectContaining({
+        targetVersion: 'dev-22-9f0a11c',
+        autoCheck: false,
+        checkIntervalMinutes: 30,
+        autoSetTarget: false,
+      }),
+    }))
+    // Unsaved auto-check draft edits remain in form
+    expect((screen.getByRole('switch', { name: '定时自动检查上游更新' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('检查间隔（分钟）') as HTMLInputElement).value).toBe('45')
+
+    // Now submit full form -> persists autoCheck, checkIntervalMinutes, autoSetTarget without read-only fields
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
+    await waitFor(() => expect(saveSystemSettings).toHaveBeenLastCalledWith({
+      expectedVersion: 3,
+      nodeUpdate: expect.objectContaining({
+        targetVersion: 'dev-22-9f0a11c',
+        autoCheck: true,
+        checkIntervalMinutes: 45,
+        autoSetTarget: true,
+      }),
+    }))
+    const lastCallPayload = saveSystemSettings.mock.calls.at(-1)?.[0].nodeUpdate as Record<string, unknown>
+    expect(lastCallPayload).not.toHaveProperty('lastCheckedAt')
+    expect(lastCallPayload).not.toHaveProperty('lastCheckError')
+    expect(lastCallPayload).not.toHaveProperty('latestAvailableVersion')
   })
 })
 
