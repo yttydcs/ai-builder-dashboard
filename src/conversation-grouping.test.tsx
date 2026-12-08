@@ -48,6 +48,30 @@ describe('raw event tool-group boundaries', () => {
     expect(messages.map((item) => item.text)).toEqual(['前一轮', '后一轮'])
   })
 
+  it('does not split streaming assistant_delta across in-place tool_result updates or background subagent tool calls', () => {
+    const subA = 'c70da021-9163-4dfe-8fc7-277fc78700b2:call_1'
+    const subB = '38f9fddd-a7b8-4ca3-aedd-a75db62cf7d6:call_2'
+    const entries = transcript([
+      event(1, 'status', { status: 'running' }),
+      tool(2, 'call_main'),
+      event(3, 'assistant_delta', undefined, '1. `monkeys-server`（Bento Execute'),
+      tool(4, subA),
+      event(5, 'tool_result', { toolCallId: subA, status: 'in_progress' }),
+      event(6, 'assistant_delta', undefined, '、ViewOntology）\n2. `mon'),
+      event(7, 'tool_result', { toolCallId: subA, status: 'completed' }),
+      event(8, 'assistant_delta', undefined, 'keys-studio`'),
+      tool(9, subB),
+      event(10, 'tool_result', { toolCallId: 'call_main', status: 'completed' }),
+      event(11, 'assistant_delta', undefined, '，完成汇总。'),
+    ])
+    const assistantItems = entries.filter((item) => item.role === 'assistant')
+    expect(assistantItems).toHaveLength(1)
+    expect(assistantItems[0].text).toBe('1. `monkeys-server`（Bento Execute、ViewOntology）\n2. `monkeys-studio`，完成汇总。')
+    const grouped = groupTranscript(entries)
+    expect(grouped.map((item) => item.role)).toEqual(['tool-group', 'assistant'])
+    expect(grouped[0].role === 'tool-group' && grouped[0].items).toHaveLength(3)
+  })
+
   it('keeps the same expanded group and original tool details when another call or result arrives', () => {
     const props = { session, eventError: null, busy: false, onAction: vi.fn(), onMachine: vi.fn(), onResume: vi.fn() }
     const first = tool(1, 'a')

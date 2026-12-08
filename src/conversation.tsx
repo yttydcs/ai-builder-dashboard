@@ -513,7 +513,6 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       }
     }
     if (['tool_call', 'tool_result'].includes(event.type)) {
-      messageTail = undefined
       const id = toolCallIdentity(event)
       const previous = id ? tools.get(id) : undefined
       if (previous) {
@@ -521,6 +520,25 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
         previous.event = event
         continue
       }
+      const isSubagentCall = Boolean(id && /^[0-9a-f-]{8,}:/i.test(id))
+      const tail = result[result.length - 1]
+      const streamingTail = tail === messageTail && tail?.role === 'assistant' && tail.event.type === 'assistant_delta'
+      if (isSubagentCall && streamingTail) {
+        const beforeTail = result[result.length - 2]
+        const subagentGroupKey = beforeTail?.role === 'detail' ? beforeTail.groupKey : groupKey
+        const item: ToolTranscriptItem = {
+          key: event.eventId,
+          role: 'detail',
+          text: event.text ?? (typeof event.data?.title === 'string' ? event.data.title : event.type === 'tool_call' ? '工具调用' : '工具结果'),
+          event,
+          events: [event],
+          groupKey: subagentGroupKey,
+        }
+        if (id) tools.set(id, item)
+        result.splice(result.length - 1, 0, item)
+        continue
+      }
+      messageTail = undefined
       const item: ToolTranscriptItem = {
         key: event.eventId,
         role: 'detail',
