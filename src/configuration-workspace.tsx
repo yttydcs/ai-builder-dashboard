@@ -12,16 +12,17 @@ import type { Configuration, ConfigurationCategory } from './resource-contract'
 import { LibraryWorkspace } from './resource-library'
 import { SectionRail } from './section-rail'
 import { SubscriptionAccounts } from './subscription-accounts'
+import { SystemSettingsPanel } from './system-settings-panel'
 import { EnsureToastProvider } from './toast'
-import type { Machine, Project, Session, SessionEvent } from './types'
+import type { Machine, Project, Session, SessionEvent, SystemSettings } from './types'
 import { DiscardConfirmDialog, Modal } from './ui'
 import { errorMessage } from './use-platform'
 import './private-profiles.css'
 
 function sameSelection(left: ConfigurationTreeSelection, right: ConfigurationTreeSelection) {
   if (left.kind !== right.kind) return false
-  if (left.kind === 'subscriptions' || left.kind === 'variables') return true
-  if (right.kind === 'subscriptions' || right.kind === 'variables') return false
+  if (left.kind === 'subscriptions' || left.kind === 'variables' || left.kind === 'system') return true
+  if (right.kind === 'subscriptions' || right.kind === 'variables' || right.kind === 'system') return false
   return left.category === right.category && (left.kind !== 'configuration' || right.kind !== 'configuration' || left.id === right.id)
 }
 type Props = {
@@ -32,14 +33,16 @@ type Props = {
   events: Readonly<Record<string, SessionEvent[]>>
   onDirtyChange: (dirty: boolean) => void
   enableCloudSkills?: boolean
+  isAdmin?: boolean
   projects?: readonly Project[]
   onCloudSkillsChanged?: (skills: CloudSkillSummary[]) => void
+  onSystemSettingsChanged?: (settings: SystemSettings) => void
 }
 
 const skillRoot = { kind: 'category', category: 'skill' } as const
 const emptyCloudSkills: readonly CloudSkillSummary[] = []
 
-export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, projects, onCloudSkillsChanged }: Props) {
+export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, onCloudSkillsChanged, onSystemSettingsChanged }: Props) {
   const [selection, setSelection] = useState<ConfigurationTreeSelection>({ kind: 'category', category: 'skill' })
   const [lastView, setLastView] = useState<ConfigurationView>({ kind: 'category', category: 'skill' })
   const [configurations, setConfigurations] = useState<Configuration[]>([])
@@ -61,16 +64,20 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
   const [variablesBusy, setVariablesBusy] = useState(false)
   const [subscriptionDirty, setSubscriptionDirty] = useState(false)
   const [subscriptionBusy, setSubscriptionBusy] = useState(false)
+  const [systemDirty, setSystemDirty] = useState(false)
+  const [systemBusy, setSystemBusy] = useState(false)
   const [pending, setPending] = useState<ConfigurationTreeSelection | null>(null)
   const [reset, setReset] = useState(0)
   const [variablesReset, setVariablesReset] = useState(0)
   const [subscriptionReset, setSubscriptionReset] = useState(0)
+  const [systemReset, setSystemReset] = useState(0)
   const [railCollapsed, setRailCollapsed] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const pendingSearchFocusRef = useRef(false)
   const markLibraryDirty = useCallback((dirty: boolean) => setLibraryDirty(dirty), [])
   const markVariablesDirty = useCallback((dirty: boolean) => setVariablesDirty(dirty), [])
   const markSubscriptionDirty = useCallback((dirty: boolean) => setSubscriptionDirty(dirty), [])
+  const markSystemDirty = useCallback((dirty: boolean) => setSystemDirty(dirty), [])
   const toggleRailCollapse = useCallback(() => setRailCollapsed(current => !current), [])
   const expandAndFocusSearch = useCallback(() => {
     pendingSearchFocusRef.current = true
@@ -106,12 +113,20 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
     })
     return () => controller.abort()
   }, [api, enableCloudSkills, cloudActivated, cloudRevision, publishCloudSkills])
-  const dirty = libraryDirty || variablesDirty || subscriptionDirty || cloudDirty
+  useEffect(() => {
+    if (!isAdmin && selection.kind === 'system') {
+      setSelection(lastView)
+      setSystemDirty(false)
+      setSystemBusy(false)
+    }
+  }, [isAdmin, selection.kind, lastView])
+  const dirty = libraryDirty || variablesDirty || subscriptionDirty || cloudDirty || (isAdmin && systemDirty)
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
-  const navigationBusy = libraryBusy || variablesBusy || subscriptionBusy || cloudBusy
+  const navigationBusy = libraryBusy || variablesBusy || subscriptionBusy || cloudBusy || (isAdmin && systemBusy)
   function change(next: ConfigurationTreeSelection, discard = false) {
     if (navigationBusy && !discard) return
+    if (next.kind === 'system' && !isAdmin) return
     setCloudDrawer(false)
     const same = sameSelection(next, selection)
     if (same && !cloudCreating) return
@@ -121,13 +136,15 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
         setSubscriptionReset(value => value + 1)
       } else if (selection.kind === 'variables') {
         setVariablesReset(value => value + 1)
+      } else if (selection.kind === 'system') {
+        setSystemReset(value => value + 1)
       } else {
-        if (next.kind === 'subscriptions' || next.kind === 'variables') setLastView(current => ({ kind: 'category', category: current.category }))
+        if (next.kind === 'subscriptions' || next.kind === 'variables' || next.kind === 'system') setLastView(current => ({ kind: 'category', category: current.category }))
         setReset(value => value + 1)
       }
     }
     setSelection(next)
-    if (next.kind !== 'subscriptions' && next.kind !== 'variables') { setLastView(next); expand(next.category, true) }
+    if (next.kind !== 'subscriptions' && next.kind !== 'variables' && next.kind !== 'system') { setLastView(next); expand(next.category, true) }
     setPending(null)
   }
   const openVariables = useCallback((prefill?: { name: string; secret: boolean }) => {
@@ -143,7 +160,8 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
   }, [dirty])
   const subscriptions = selection.kind === 'subscriptions'
   const variables = selection.kind === 'variables'
-  const libraryVisible = !subscriptions && !variables
+  const system = isAdmin && selection.kind === 'system'
+  const libraryVisible = !subscriptions && !variables && !system
   const cloudVisible = enableCloudSkills && libraryVisible && lastView.category === 'skill'
   function cloudSaved(entry: CloudSkillDetail) {
     if (!catalog) return
@@ -175,6 +193,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       onExpandedChange={expand}
       onSelect={change}
       disabled={navigationBusy}
+      includeSystem={isAdmin}
       searchInputRef={isCurrent ? searchInputRef : undefined}
     />
   )
@@ -184,6 +203,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       onSelect={change}
       onExpandSearch={expandAndFocusSearch}
       disabled={navigationBusy}
+      includeSystem={isAdmin}
     />
   )
   return <EnsureToastProvider>
@@ -199,6 +219,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
     </div> : null}
     <div className="configuration-module-content" hidden={!variables}><ConfigurationVariablesPanel key={variablesReset} api={api} active={active && variables} machines={machines} navigation={renderNavigation(variables)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} prefill={variablePrefill} onPrefillHandled={() => setVariablePrefill(null)} onVariablesChange={handleVariablesChange} onDirtyChange={markVariablesDirty} onBusyChange={setVariablesBusy} /></div>
     <div className="configuration-module-content" hidden={!subscriptions}><SubscriptionAccounts key={subscriptionReset} api={api} active={active && subscriptions} navigation={renderNavigation(subscriptions)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} machines={machines} onDirtyChange={markSubscriptionDirty} onBusyChange={setSubscriptionBusy} /></div>
+    {isAdmin ? <div className="configuration-module-content" hidden={!system}><SystemSettingsPanel key={systemReset} api={api} active={active && system} navigation={renderNavigation(system)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} onSettingsChanged={onSystemSettingsChanged} onDirtyChange={markSystemDirty} onBusyChange={setSystemBusy} /></div> : null}
     <DiscardConfirmDialog
       open={Boolean(pending && active)}
       title="放弃未保存的修改？"

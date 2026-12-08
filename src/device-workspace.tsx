@@ -12,6 +12,7 @@ import { FormField } from './form-controls'
 import type { DeviceResource } from './machine-view'
 import { MachineMetadataDialog } from './machine-metadata'
 import { MachineSettingsDialog } from './machine-settings'
+import { isMachineOtaUpgradable, isMachineUpdating, updateStatusLabel } from './node-update-helpers'
 import { NavTree, NavTreeItem } from './nav-tree'
 import { RailSearch, SectionRail } from './section-rail'
 import { SelectControl } from './select-control'
@@ -30,6 +31,7 @@ export type DeviceWorkspaceProps = {
   api: PlatformApi
   active: boolean
   machines: Machine[]
+  nodeTargetVersion?: string
   resource: DeviceResource
   onNodeSelect: (resource: DeviceResource) => void
   onEnroll?: (initialMode?: EnrollModalMode) => void
@@ -58,7 +60,7 @@ export function DeviceWorkspace(props: DeviceWorkspaceProps) {
 }
 
 function DeviceWorkspaceContent({
-  api, active, machines, resource, onNodeSelect, onEnroll, onMachineUpdated, onRefreshMachines, onDirtyChange, children, onConnectionSettings, onOpenConnection, onConnectionsChanged,
+  api, active, machines, nodeTargetVersion, resource, onNodeSelect, onEnroll, onMachineUpdated, onRefreshMachines, onDirtyChange, children, onConnectionSettings, onOpenConnection, onConnectionsChanged,
 }: DeviceWorkspaceProps) {
   const toast = useToast()
   const identity = useSyncExternalStore(api.subscribeIdentity, () => api.identityKey)
@@ -494,13 +496,15 @@ function DeviceWorkspaceContent({
             const k8sNodeSummary = machine.k8sNodeConfig ? `K8s 常驻 · ${machine.k8sNodeConfig.storageSizeGiB} GiB` : null
             const subSummary = replicaSummary ?? k8sNodeSummary
             const kindText = machine.kind === 'kubernetes_cluster' ? '弹性计划' : machine.k8sNodeConfig ? 'K8s 常用节点' : 'Node'
+            const updatingLabel = isMachineUpdating(machine) ? updateStatusLabel(machine.updateStatus) : null
+            const upgradable = isMachineOtaUpgradable(machine, nodeTargetVersion)
             return (
               <NavTreeItem
                 key={row.key}
                 nodeKey={row.key}
                 label={machine.name}
                 ariaLabel={`${machine.name} ${kindText} · ${subSummary ?? status}`}
-                tooltip={`${machine.name} · ${subSummary ?? `${kindText} · ${status}`}`}
+                tooltip={`${machine.name} · ${subSummary ?? `${kindText} · ${status}`}${machine.version ? ` · ${machine.version}` : ''}${upgradable && nodeTargetVersion ? `（可升级至 ${nodeTargetVersion}）` : ''}`}
                 icon={
                   <span className={`machine-node-icon${machine.online && !machine.revoked ? ' online' : ''}`}>
                     <MachineIcon os={machine.os} kind={machine.kind} size={16} />
@@ -512,6 +516,10 @@ function DeviceWorkspaceContent({
                     <span className="device-entry-cluster-meta">{subSummary}</span>
                   ) : !machine.online || machine.revoked ? (
                     <span className="machine-state-tag" aria-hidden="true">{status}</span>
+                  ) : updatingLabel ? (
+                    <span className="machine-state-tag machine-state-tag-updating" aria-hidden="true">更新中</span>
+                  ) : upgradable ? (
+                    <span className="machine-state-tag machine-state-tag-upgradable" aria-hidden="true">可升级</span>
                   ) : undefined
                 }
                 selected={selectedRow}

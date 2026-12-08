@@ -1,4 +1,4 @@
-import { residentAgentRoleKinds, residentAgentScopes, sessionStatuses } from './types'
+import { machineUpdateStates, nodeSelfUpdateModes, nodeUpdateChannels, nodeUpdateRolloutModes, residentAgentRoleKinds, residentAgentScopes, sessionStatuses } from './types'
 import { NativeAccountContractError, parseNativeAccountInspection } from './native-account-contract'
 import { authTransactionId, openAuthSync } from './auth-sync'
 import { parseAssetResponse, parseAssets, parseConfigurationDetail, parseConfigurationResponse, parseConfigurations, parseResourceDeleted, ResourceContractError } from './resource-contract'
@@ -232,7 +232,7 @@ import type {
   WorkspaceDiffResponse,
   WorkspaceMergeBackResult,
 } from './workspace-contract'
-import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, Member, MessageInput, Model, NativeSession, NativeSessionDetail, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SendMessageResult, Session, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -447,6 +447,17 @@ export function parseMachine(value: unknown): Machine {
     : parseK8sNodeStatus(data.k8sNodeStatus)
   const storageRelay = data.storageRelay == null ? undefined : object(data.storageRelay, '存储通道')
   const storage = data.storage == null ? undefined : storageContract(() => parseNodeStorageReport(data.storage))
+  const nodeChannel = nonEmptyOptionalString(data.nodeChannel, '节点版本通道')
+  const nodeCommit = nonEmptyOptionalString(data.nodeCommit, '节点 Commit')
+  const buildTime = nonEmptyOptionalString(data.buildTime, '节点构建时间')
+  const selfUpdateMode: NodeSelfUpdateMode | undefined = data.selfUpdateMode === undefined || data.selfUpdateMode === null || data.selfUpdateMode === ''
+    ? undefined
+    : oneOf(data.selfUpdateMode, nodeSelfUpdateModes, '节点自更新模式')
+  const updateStatus: MachineUpdateState | undefined = data.updateStatus === undefined || data.updateStatus === null || data.updateStatus === ''
+    ? undefined
+    : oneOf(data.updateStatus, machineUpdateStates, '节点更新状态')
+  const updateTargetVersion = nonEmptyOptionalString(data.updateTargetVersion, '节点目标版本')
+  const updateError = nonEmptyOptionalString(data.updateError, '节点更新错误')
   return {
     ...(relay ? { remoteRelay: { connected: relay.connected as boolean, protocolVersion: 1 as const } } : {}),
     ...(kind === undefined ? {} : { kind }),
@@ -462,6 +473,14 @@ export function parseMachine(value: unknown): Machine {
     os: string(data.os, '操作系统'),
     arch: string(data.arch, '架构'),
     version: string(data.version, '版本'),
+    ...(nodeChannel ? { nodeChannel } : {}),
+    ...(nodeCommit ? { nodeCommit } : {}),
+    ...(buildTime ? { buildTime } : {}),
+    ...(selfUpdateMode === undefined ? {} : { selfUpdateMode }),
+    ...(data.selfUpdate === undefined || data.selfUpdate === null ? {} : { selfUpdate: boolean(data.selfUpdate, '自更新能力') }),
+    ...(updateStatus === undefined ? {} : { updateStatus }),
+    ...(updateTargetVersion ? { updateTargetVersion } : {}),
+    ...(updateError ? { updateError } : {}),
     instanceId: string(data.instanceId, '实例'),
     capacity: number(data.capacity, '容量'),
     roots: array(data.roots, '目录').map(item => string(item, '目录')),
@@ -481,6 +500,140 @@ export function parseMachine(value: unknown): Machine {
     ...(storageRelay === undefined ? {} : { storageRelay: { connected: boolean(storageRelay.connected, '存储通道连接状态') } }),
     ...(data.settingsVersion === undefined ? {} : { settingsVersion: number(data.settingsVersion, '设备设置版本') }),
     ...(data.resources === undefined ? {} : { resources: machineContract(() => parseMachineResources(data.resources)) }),
+  }
+}
+
+export function parseNodeUpdateSettings(value: unknown): NodeUpdateSettings {
+  const data = object(value, 'Node 更新设置')
+  const rawChannel = data.channel === undefined || data.channel === null || data.channel === '' ? 'dev' : data.channel
+  const rawRolloutMode = data.rolloutMode === undefined || data.rolloutMode === null || data.rolloutMode === '' ? 'manual' : data.rolloutMode
+  return {
+    channel: oneOf(rawChannel, nodeUpdateChannels, 'Node 版本通道'),
+    targetVersion: data.targetVersion === undefined || data.targetVersion === null ? '' : string(data.targetVersion, '目标版本'),
+    releaseSourceUrl: data.releaseSourceUrl === undefined || data.releaseSourceUrl === null ? '' : string(data.releaseSourceUrl, '上游发布源地址'),
+    rolloutMode: oneOf(rawRolloutMode, nodeUpdateRolloutModes, '更新下发模式'),
+    requireIdle: data.requireIdle === undefined || data.requireIdle === null ? true : boolean(data.requireIdle, '空闲保护开关'),
+    defaultWorkerImage: data.defaultWorkerImage === undefined || data.defaultWorkerImage === null ? '' : string(data.defaultWorkerImage, '集群默认 Worker 镜像'),
+  }
+}
+
+export function parseSystemSettings(value: unknown): SystemSettings {
+  const outer = object(value, '系统设置')
+  const data = outer.settings !== undefined ? object(outer.settings, '系统设置') : outer
+  const updatedAt = nonEmptyOptionalString(data.updatedAt, '系统设置更新时间')
+  return {
+    version: data.version === undefined || data.version === null ? 0 : number(data.version, '系统设置版本'),
+    ...(updatedAt ? { updatedAt } : {}),
+    nodeUpdate: data.nodeUpdate === undefined || data.nodeUpdate === null
+      ? { channel: 'dev', targetVersion: '', releaseSourceUrl: '', rolloutMode: 'manual', requireIdle: true, defaultWorkerImage: '' }
+      : parseNodeUpdateSettings(data.nodeUpdate),
+  }
+}
+
+export function parseNodeReleaseArtifact(value: unknown): NodeReleaseArtifact {
+  const data = object(value, '发布包构件')
+  return {
+    filename: string(data.filename, '发布包文件名'),
+    size: number(data.size, '发布包大小'),
+    sha256: string(data.sha256, '发布包 SHA-256'),
+  }
+}
+
+export function parseNodeReleaseSummary(value: unknown): NodeReleaseSummary {
+  const data = object(value, 'Node 发布包')
+  const channel = nonEmptyOptionalString(data.channel, '发布通道')
+  const commit = nonEmptyOptionalString(data.commit, '提交哈希')
+  const builtAt = nonEmptyOptionalString(data.builtAt, '构建时间')
+  const source = nonEmptyOptionalString(data.source, '来源')
+  const rawArtifacts = data.artifacts === undefined || data.artifacts === null
+    ? {}
+    : object(data.artifacts, '发布包平台列表')
+  const artifacts: Record<string, NodeReleaseArtifact> = {}
+  for (const [platform, artifact] of Object.entries(rawArtifacts)) {
+    artifacts[platform] = parseNodeReleaseArtifact(artifact)
+  }
+  return {
+    version: identifier(data.version, '发布版本号'),
+    ...(channel ? { channel } : {}),
+    ...(commit ? { commit } : {}),
+    ...(builtAt ? { builtAt } : {}),
+    ...(source ? { source } : {}),
+    artifacts,
+  }
+}
+
+export function parseNodeReleasesResponse(value: unknown): NodeReleasesResponse {
+  const data = object(value, '发布包列表')
+  const rawReleases = data.releases === undefined || data.releases === null ? [] : array(data.releases, '发布包列表')
+  return {
+    releases: rawReleases.map(parseNodeReleaseSummary),
+    targetVersion: data.targetVersion === undefined || data.targetVersion === null ? '' : string(data.targetVersion, '当前目标版本'),
+  }
+}
+
+export function parseUpdateMachineResult(value: unknown): UpdateMachineResult {
+  const data = object(value, '节点更新结果')
+  const machine = data.machine === undefined || data.machine === null ? undefined : parseMachine(data.machine)
+  const commandId = nonEmptyOptionalString(data.commandId, '命令 ID')
+  const version = nonEmptyOptionalString(data.version ?? data.targetVersion, '目标版本')
+  return {
+    ok: data.ok === undefined ? true : boolean(data.ok, '更新结果'),
+    ...(machine ? { machine } : {}),
+    ...(commandId ? { commandId } : {}),
+    ...(version ? { version } : {}),
+  }
+}
+
+export function parseUpdateMachinesBatchResult(value: unknown): UpdateMachinesBatchResult {
+  const data = object(value, '批量节点更新结果')
+  const targetVersion = nonEmptyOptionalString(data.targetVersion ?? data.version, '目标版本')
+  const rawQueued = data.queued ?? data.updated ?? data.dispatched ?? []
+  const queued = rawQueued === null ? [] : array(rawQueued, '已排队节点').map(item => {
+    if (typeof item === 'string') return item
+    const entry = object(item, '排队节点')
+    return identifier(entry.machineId ?? entry.id, '机器 ID')
+  })
+  const rawSkipped = data.skipped ?? []
+  const skipped = rawSkipped === null ? [] : array(rawSkipped, '已跳过节点').map(item => {
+    if (typeof item === 'string') return { machineId: item }
+    const entry = object(item, '跳过节点')
+    const reason = nonEmptyOptionalString(entry.reason ?? entry.message, '跳过原因')
+    return {
+      machineId: identifier(entry.machineId ?? entry.id, '机器 ID'),
+      ...(reason ? { reason } : {}),
+    }
+  })
+  const rawFailed = data.failed ?? []
+  const failed = rawFailed === null ? [] : array(rawFailed, '失败节点').map(item => {
+    const entry = object(item, '失败节点')
+    const err = nonEmptyOptionalString(entry.error ?? entry.message, '失败原因')
+    return {
+      machineId: identifier(entry.machineId ?? entry.id, '机器 ID'),
+      ...(err ? { error: err } : {}),
+    }
+  })
+  const rawResults = data.results === undefined || data.results === null ? undefined : array(data.results, '更新明细').map((item): UpdateMachinesBatchItem => {
+    const entry = object(item, '更新明细')
+    const machineName = nonEmptyOptionalString(entry.machineName ?? entry.name, '机器名称')
+    const status = nonEmptyOptionalString(entry.status, '状态')
+    const commandId = nonEmptyOptionalString(entry.commandId, '命令 ID')
+    const version = nonEmptyOptionalString(entry.version, '版本')
+    const err = nonEmptyOptionalString(entry.error, '错误')
+    return {
+      machineId: identifier(entry.machineId ?? entry.id, '机器 ID'),
+      ...(machineName ? { machineName } : {}),
+      ...(status ? { status } : {}),
+      ...(commandId ? { commandId } : {}),
+      ...(version ? { version } : {}),
+      ...(err ? { error: err } : {}),
+    }
+  })
+  return {
+    ...(targetVersion ? { targetVersion } : {}),
+    queued,
+    skipped,
+    failed,
+    ...(rawResults ? { results: rawResults } : {}),
   }
 }
 function machineContract<T>(parse: () => T): T {
@@ -1086,6 +1239,38 @@ async function uploadWithProgress(
   }
 }
 
+async function uploadFormDataWithProgress(
+  url: string,
+  formData: FormData,
+  headers: Record<string, string>,
+  withCredentials: boolean,
+  signal: AbortSignal,
+  onProgress: (loaded: number, total: number) => void,
+): Promise<{ status: number; body: string; actor: string | null }> {
+  const xhr = new XMLHttpRequest()
+  const abort = () => xhr.abort()
+  try {
+    return await new Promise((resolve, reject) => {
+      xhr.upload.addEventListener('progress', event => onProgress(event.loaded, event.lengthComputable ? event.total : 0))
+      xhr.addEventListener('load', () => resolve({
+        status: xhr.status,
+        body: xhr.responseText,
+        actor: xhr.getResponseHeader('X-AIBuilder-Actor-Id'),
+      }))
+      xhr.addEventListener('error', () => reject(new ApiError('无法上传发布包，请检查连接后重试。')))
+      xhr.addEventListener('abort', () => reject(cancelled(signal)))
+      xhr.open('POST', url)
+      xhr.withCredentials = withCredentials
+      for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value)
+      if (signal.aborted) { reject(cancelled(signal)); return }
+      signal.addEventListener('abort', abort, { once: true })
+      xhr.send(formData)
+    })
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 export type AccountBoundary = { status: 'ready' | 'checking' | 'changed' | 'signed-out' | 'failed'; message: string }
 export type StartConversationOptions = { signal?: AbortSignal; onCreated?: (session: Session) => void }
 export class ConversationStartError extends ApiError {
@@ -1661,6 +1846,141 @@ export class PlatformApi {
       if (operation.id !== id) throw new ApiError('设备设置结果与当前请求不一致。', 0, 'INVALID_RESPONSE')
       return operation
     })
+  }
+  async systemSettings(signal?: AbortSignal): Promise<{ settings: SystemSettings }> {
+    return this.request('/system-settings', undefined, signal, value => ({ settings: parseSystemSettings(value) }))
+  }
+  async saveSystemSettings(input: SaveSystemSettingsInput, signal?: AbortSignal): Promise<{ settings: SystemSettings }> {
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) {
+      throw new ApiError('系统设置版本无效。', 400, 'INVALID_SYSTEM_SETTINGS')
+    }
+    return this.request('/system-settings', input, signal, value => ({ settings: parseSystemSettings(value) }), { method: 'PUT' })
+  }
+  async nodeReleases(signal?: AbortSignal): Promise<NodeReleasesResponse> {
+    return this.request('/node-releases', undefined, signal, parseNodeReleasesResponse)
+  }
+  async uploadNodeRelease(
+    formData: FormData,
+    options?: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void },
+  ): Promise<{ release: NodeReleaseSummary }> {
+    const signal = options?.signal
+    if (signal?.aborted) throw cancelled(signal)
+    if (this.legacy && !this.token) throw new ApiError('已断开高级连接，请重新连接。', 401, 'UNAUTHORIZED')
+    const expectedIdentity = this.revision
+    const accountRequest = !this.legacy
+    if (accountRequest && !this.accountVerified) throw this.boundaryError()
+    const expectedFence = this.requestFence
+    const expectedUser = this.user?.id
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'Idempotency-Key': requestId(),
+    }
+    if (this.token) headers.Authorization = `Bearer ${this.token}`
+    if (!this.legacy) headers['X-AIBuilder-Request'] = '1'
+    if (!this.legacy && this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken
+    if (accountRequest && expectedUser) headers['X-AIBuilder-Expected-Actor'] = expectedUser
+    const timeout = new AbortController()
+    if (accountRequest) this.privateRequests.add(timeout)
+    const abort = () => timeout.abort(signal?.reason)
+    signal?.addEventListener('abort', abort, { once: true })
+    const timer = window.setTimeout(() => timeout.abort(), 300_000)
+    try {
+      if (accountRequest && expectedUser && !this.serverSupportsActorHeader) {
+        await this.verifyResponseActor(expectedUser, expectedIdentity, expectedFence, timeout.signal, { joinInFlight: true })
+        if (this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken
+      }
+      const url = `${this.origin}/api/v1/node-releases/upload`
+      let status: number
+      let rawBody: string
+      let responseActor: string | null = null
+      if (options?.onProgress && typeof XMLHttpRequest === 'function') {
+        const uploaded = await uploadFormDataWithProgress(url, formData, headers, !this.legacy, timeout.signal, options.onProgress)
+        status = uploaded.status
+        rawBody = uploaded.body
+        responseActor = uploaded.actor
+      } else {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: formData,
+          signal: timeout.signal,
+          credentials: this.legacy ? 'omit' : 'include',
+          redirect: 'error',
+          cache: 'no-store',
+        })
+        status = response.status
+        responseActor = response.headers?.get('X-AIBuilder-Actor-Id') ?? null
+        rawBody = await response.text()
+      }
+      if (responseActor) this.serverSupportsActorHeader = true
+      if (signal?.aborted) throw cancelled(signal)
+      this.assertIdentity(expectedIdentity)
+      if (accountRequest) this.assertRequestScope(expectedIdentity, expectedFence)
+      let data: unknown
+      try {
+        data = JSON.parse(rawBody)
+      } catch {
+        if (status < 200 || status >= 300) throw new ApiError(`上传发布包失败（HTTP ${status}）。`, status, 'UPLOAD_FAILED')
+        throw new ApiError('服务未返回有效 JSON，请检查反向代理配置。', status, 'INVALID_RESPONSE')
+      }
+      if (status < 200 || status >= 300) {
+        const obj = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null
+        const nestedErr = obj && obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error)
+          ? (obj.error as Record<string, unknown>)
+          : null
+        const maybeCode = typeof nestedErr?.code === 'string' ? nestedErr.code : (typeof obj?.code === 'string' ? obj.code : undefined)
+        if (status === 401 && accountRequest) {
+          this.suspendAccount('登录状态已失效。')
+          this.stagedAuth = undefined
+          this.setBoundary('signed-out', '当前浏览器已退出登录。本页编辑仍保留。')
+          throw this.boundaryError()
+        }
+        if (status === 409 && maybeCode === 'AUTH_ACTOR_MISMATCH' && accountRequest && expectedUser) {
+          void this.recheckAccount()
+          throw this.boundaryError()
+        }
+        if (nestedErr) {
+          throw new ApiError(string(nestedErr.message, '错误说明'), status, string(nestedErr.code, '错误代码'))
+        }
+        if (obj && typeof obj.message === 'string') {
+          throw new ApiError(obj.message, status, maybeCode ?? 'UPLOAD_FAILED')
+        }
+        throw new ApiError(`上传发布包失败（HTTP ${status}）。`, status, 'UPLOAD_FAILED')
+      }
+      if (accountRequest && expectedUser && responseActor && responseActor !== expectedUser) {
+        void this.recheckAccount()
+        throw this.boundaryError()
+      }
+      const parsed = object(data, '上传发布包响应')
+      return { release: parseNodeReleaseSummary(parsed.release ?? parsed) }
+    } catch (error) {
+      if (error instanceof ApiError || signal?.aborted) throw error
+      throw new ApiError('无法上传发布包，请检查网络或稍后重试。')
+    } finally {
+      clearTimeout(timer)
+      this.privateRequests.delete(timeout)
+      signal?.removeEventListener('abort', abort)
+    }
+  }
+  async syncNodeRelease(input: SyncNodeReleaseInput = {}, signal?: AbortSignal): Promise<{ release: NodeReleaseSummary }> {
+    return this.request('/node-releases/sync', input, signal, value => {
+      const data = object(value, '同步发布包响应')
+      return { release: parseNodeReleaseSummary(data.release ?? data) }
+    }, { timeoutMs: 120_000 })
+  }
+  async deleteNodeRelease(version: string, signal?: AbortSignal): Promise<{ ok: boolean }> {
+    const trimmed = version.trim()
+    if (!trimmed) throw new ApiError('请指定要删除的版本号。', 400, 'INVALID_RELEASE_VERSION')
+    return this.request(`/node-releases/${encodeURIComponent(trimmed)}`, undefined, signal, value => {
+      const data = object(value, '删除发布包响应')
+      return { ok: data.ok === undefined ? true : boolean(data.ok, '删除状态') }
+    }, { method: 'DELETE' })
+  }
+  async updateMachine(id: string, input: UpdateMachineInput = {}, signal?: AbortSignal): Promise<UpdateMachineResult> {
+    return this.request(`/machines/${encodeURIComponent(id)}/update`, input, signal, parseUpdateMachineResult)
+  }
+  async updateMachinesBatch(input: UpdateMachinesBatchInput = {}, signal?: AbortSignal): Promise<UpdateMachinesBatchResult> {
+    return this.request('/machines/update-batch', input, signal, parseUpdateMachinesBatchResult)
   }
   private remoteAccount() {
     if (this.legacy || !this.currentUser || !this.accountVerified) throw new ApiError('请使用资源所有者账户登录。', 403, 'ACCOUNT_REQUIRED')

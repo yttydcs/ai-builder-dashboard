@@ -110,6 +110,18 @@ export function K8sNodeForm({
     const expectedIdentity = api.identityKey
     setLoadingDeps(true)
     setDepsError(null)
+    if (mode === 'create' && typeof api.systemSettings === 'function') {
+      void api.systemSettings(controller.signal)
+        .then(res => {
+          const defaultWorkerImage = res.settings.nodeUpdate.defaultWorkerImage.trim()
+          if (!defaultWorkerImage || controller.signal.aborted || !mountedRef.current || api.identityKey !== expectedIdentity) return
+          const patchImage = (prev: K8sNodeDraft): K8sNodeDraft =>
+            prev.image === '127.0.0.1:30500/ai-builder-agent-worker:latest' ? { ...prev, image: defaultWorkerImage } : prev
+          setInitialDraft(patchImage)
+          setDraft(patchImage)
+        })
+        .catch(() => {})
+    }
     void api.deviceResources(controller.signal)
       .then(res => res.entries.filter(item => item.type === 'kubernetes'))
       .then(devices => {
@@ -117,16 +129,14 @@ export function K8sNodeForm({
         setKubeDevices(devices)
         if (mode === 'create' && devices.length > 0) {
           const first = devices[0]
-          setInitialDraft(prev => (prev.deviceResourceId ? prev : {
-            ...prev,
-            deviceResourceId: first.id,
-            ...(first.namespace ? { namespace: first.namespace } : {}),
-          }))
-          setDraft(prev => (prev.deviceResourceId ? prev : {
-            ...prev,
-            deviceResourceId: first.id,
-            ...(first.namespace ? { namespace: first.namespace } : {}),
-          }))
+          const patchDevice = (prev: K8sNodeDraft): K8sNodeDraft =>
+            prev.deviceResourceId ? prev : {
+              ...prev,
+              deviceResourceId: first.id,
+              ...(first.namespace ? { namespace: first.namespace } : {}),
+            }
+          setInitialDraft(patchDevice)
+          setDraft(patchDevice)
         }
       })
       .catch(caught => {

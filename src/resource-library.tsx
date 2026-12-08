@@ -502,7 +502,7 @@ function LibraryWorkspaceContent({
         collapsedNavigation ?? (
           <ConfigurationCollapsedRail
             selection={standaloneConfigSelection}
-            onSelect={value => { if (value.kind !== 'subscriptions' && value.kind !== 'variables') choose(value.kind === 'configuration' ? value.id : null, value.category) }}
+            onSelect={value => { if (value.kind === 'category' || value.kind === 'configuration') choose(value.kind === 'configuration' ? value.id : null, value.category) }}
             onExpandSearch={expandAndFocusSearch}
             disabled={busy || createBusy}
             includeVariables={false}
@@ -540,7 +540,7 @@ function LibraryWorkspaceContent({
             onFilterChange={setFilter}
             expanded={expanded}
             onExpandedChange={(value, open) => setExpanded(current => { const next = new Set(current); if (open) next.add(value); else next.delete(value); return next })}
-            onSelect={value => { if (value.kind !== 'subscriptions' && value.kind !== 'variables') choose(value.kind === 'configuration' ? value.id : null, value.category) }}
+            onSelect={value => { if (value.kind === 'category' || value.kind === 'configuration') choose(value.kind === 'configuration' ? value.id : null, value.category) }}
             disabled={busy || createBusy}
             includeVariables={false}
             includeSubscriptions={false}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { RefObject } from 'react'
-import { Bot, Braces, FileText, Search, UserRound } from 'lucide-react'
+import { Bot, Braces, FileText, Search, SlidersHorizontal, UserRound } from 'lucide-react'
 import { matchesCloudSkill } from './cloud-skill-contract'
 import type { CloudSkillSummary } from './cloud-skill-contract'
 import { ConfigurationIcon } from './configuration-icon'
@@ -11,7 +11,7 @@ import { RailSearch } from './section-rail'
 import { Tooltip } from './ui'
 
 export type ConfigurationView = { kind: 'category'; category: ConfigurationCategory } | { kind: 'configuration'; category: ConfigurationCategory; id: string }
-export type ConfigurationTreeSelection = ConfigurationView | { kind: 'variables' } | { kind: 'subscriptions' }
+export type ConfigurationTreeSelection = ConfigurationView | { kind: 'variables' } | { kind: 'subscriptions' } | { kind: 'system' }
 type Props = {
   entries: readonly Configuration[]
   cloudSkills?: readonly CloudSkillSummary[]
@@ -24,6 +24,7 @@ type Props = {
   disabled?: boolean
   includeVariables?: boolean
   includeSubscriptions?: boolean
+  includeSystem?: boolean
   searchInputRef?: RefObject<HTMLInputElement | null>
 }
 
@@ -37,6 +38,7 @@ export function ConfigurationCollapsedRail({
   disabled = false,
   includeVariables = true,
   includeSubscriptions = true,
+  includeSystem = false,
 }: {
   selection: ConfigurationTreeSelection
   onSelect: (selection: ConfigurationTreeSelection) => void
@@ -44,6 +46,7 @@ export function ConfigurationCollapsedRail({
   disabled?: boolean
   includeVariables?: boolean
   includeSubscriptions?: boolean
+  includeSystem?: boolean
 }) {
   return (
     <>
@@ -81,7 +84,7 @@ export function ConfigurationCollapsedRail({
           </Tooltip>
         )
       })}
-      {includeVariables || includeSubscriptions ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
+      {includeVariables || includeSubscriptions || includeSystem ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
       {includeVariables ? (
         <Tooltip side="right" content="变量">
           <button
@@ -110,6 +113,20 @@ export function ConfigurationCollapsedRail({
           </button>
         </Tooltip>
       ) : null}
+      {includeSystem ? (
+        <Tooltip side="right" content="系统设置">
+          <button
+            type="button"
+            className={`rail-collapsed-icon${selection.kind === 'system' ? ' resource-selected' : ''}`}
+            aria-label="系统设置"
+            aria-current={selection.kind === 'system' ? 'page' : undefined}
+            disabled={disabled}
+            onClick={() => onSelect({ kind: 'system' })}
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      ) : null}
     </>
   )
 }
@@ -126,6 +143,7 @@ export function ConfigurationTree({
   disabled = false,
   includeVariables = true,
   includeSubscriptions = true,
+  includeSystem = false,
   searchInputRef,
 }: Props) {
   const [harnessGroupExpanded, setHarnessGroupExpanded] = useState(true)
@@ -143,7 +161,8 @@ export function ConfigurationTree({
   const harnessGroupOpen = Boolean(query) || harnessGroupExpanded
   const showVariables = includeVariables && (!query || ['配置变量', '变量', '密钥', '模板', 'var', 'secret'].some(term => term.includes(query)))
   const showSubscriptions = includeSubscriptions && (!query || ['订阅账号', '原生账号', '账号', '账号池'].some(term => term.includes(query)))
-  const hasVisible = groups.length > 0 || showVariables || showSubscriptions
+  const showSystem = includeSystem && (!query || ['系统设置', '系统', 'node', 'ota', '更新', '版本', '发布包', '镜像', 'system'].some(term => term.includes(query)))
+  const hasVisible = groups.length > 0 || showVariables || showSubscriptions || showSystem
 
   return (
     <div className="configuration-tree-navigation">
@@ -224,6 +243,16 @@ export function ConfigurationTree({
             icon={<UserRound size={15} aria-hidden="true" />}
             selected={selection.kind === 'subscriptions'}
             onSelect={() => onSelect({ kind: 'subscriptions' })}
+          />
+        ) : null}
+        {showSystem ? (
+          <NavTreeItem
+            className="configuration-tree-section"
+            nodeKey="system"
+            label="系统设置"
+            icon={<SlidersHorizontal size={15} aria-hidden="true" />}
+            selected={selection.kind === 'system'}
+            onSelect={() => onSelect({ kind: 'system' })}
           />
         ) : null}
       </NavTree>

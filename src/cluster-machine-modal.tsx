@@ -146,6 +146,18 @@ export function ClusterMachineForm({
     const expectedIdentity = api.identityKey
     setLoadingDeps(true)
     setDepsError(null)
+    if (mode === 'create' && typeof api.systemSettings === 'function') {
+      void api.systemSettings(controller.signal)
+        .then(res => {
+          const defaultWorkerImage = res.settings.nodeUpdate.defaultWorkerImage.trim()
+          if (!defaultWorkerImage || controller.signal.aborted || !mountedRef.current || api.identityKey !== expectedIdentity) return
+          const patchImage = (prev: ClusterMachineDraft): ClusterMachineDraft =>
+            prev.image === '127.0.0.1:30500/ai-builder-agent-worker:latest' ? { ...prev, image: defaultWorkerImage } : prev
+          setInitialDraft(patchImage)
+          setDraft(patchImage)
+        })
+        .catch(() => {})
+    }
     void Promise.all([
       api.deviceResources(controller.signal).then(res => res.entries.filter(item => item.type === 'kubernetes')),
       api.accountPools(controller.signal).then(res => res.accountPools).catch(() => [] as AccountPool[]),
@@ -156,16 +168,14 @@ export function ClusterMachineForm({
         setAccountPools(pools)
         if (mode === 'create' && devices.length > 0) {
           const first = devices[0]
-          setInitialDraft(prev => (prev.deviceResourceId ? prev : {
-            ...prev,
-            deviceResourceId: first.id,
-            ...(first.namespace ? { namespace: first.namespace } : {}),
-          }))
-          setDraft(prev => (prev.deviceResourceId ? prev : {
-            ...prev,
-            deviceResourceId: first.id,
-            ...(first.namespace ? { namespace: first.namespace } : {}),
-          }))
+          const patchDevice = (prev: ClusterMachineDraft): ClusterMachineDraft =>
+            prev.deviceResourceId ? prev : {
+              ...prev,
+              deviceResourceId: first.id,
+              ...(first.namespace ? { namespace: first.namespace } : {}),
+            }
+          setInitialDraft(patchDevice)
+          setDraft(patchDevice)
         }
       })
       .catch(caught => {

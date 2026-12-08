@@ -138,6 +138,96 @@ export type UpdateK8sNodeInput = {
   k8sNodeConfig?: Partial<K8sNodeConfig>
 }
 
+export const nodeUpdateChannels = ['stable', 'dev', 'pinned'] as const
+export type NodeUpdateChannel = (typeof nodeUpdateChannels)[number]
+export const nodeUpdateRolloutModes = ['manual', 'auto_when_idle'] as const
+export type NodeUpdateRolloutMode = (typeof nodeUpdateRolloutModes)[number]
+export const nodeSelfUpdateModes = ['binary', 'container', 'disabled'] as const
+export type NodeSelfUpdateMode = (typeof nodeSelfUpdateModes)[number]
+export const machineUpdateStates = ['idle', 'pending', 'downloading', 'restarting', 'failed'] as const
+export type MachineUpdateState = (typeof machineUpdateStates)[number]
+
+export type NodeUpdateSettings = {
+  channel: NodeUpdateChannel
+  targetVersion: string
+  releaseSourceUrl: string
+  rolloutMode: NodeUpdateRolloutMode
+  requireIdle: boolean
+  defaultWorkerImage: string
+}
+
+export type SystemSettings = {
+  version: number
+  updatedAt?: string
+  nodeUpdate: NodeUpdateSettings
+}
+
+export type SaveSystemSettingsInput = {
+  expectedVersion: number
+  nodeUpdate: NodeUpdateSettings
+}
+
+export type NodeReleaseArtifact = {
+  filename: string
+  size: number
+  sha256: string
+}
+
+export type NodeReleaseSummary = {
+  version: string
+  channel?: string
+  commit?: string
+  builtAt?: string
+  source?: string
+  artifacts: Record<string, NodeReleaseArtifact>
+}
+
+export type NodeReleasesResponse = {
+  releases: NodeReleaseSummary[]
+  targetVersion: string
+}
+
+export type SyncNodeReleaseInput = {
+  version?: string
+  channel?: NodeUpdateChannel | string
+  sourceUrl?: string
+}
+
+export type UpdateMachineInput = {
+  version?: string
+  force?: boolean
+}
+
+export type UpdateMachineResult = {
+  ok: boolean
+  machine?: Machine
+  commandId?: string
+  version?: string
+}
+
+export type UpdateMachinesBatchInput = {
+  machineIds?: string[]
+  version?: string
+  force?: boolean
+}
+
+export type UpdateMachinesBatchItem = {
+  machineId: string
+  machineName?: string
+  status?: string
+  commandId?: string
+  version?: string
+  error?: string
+}
+
+export type UpdateMachinesBatchResult = {
+  targetVersion?: string
+  queued: string[]
+  skipped: Array<{ machineId: string; reason?: string }>
+  failed: Array<{ machineId: string; error?: string }>
+  results?: UpdateMachinesBatchItem[]
+}
+
 export type Machine = {
   id: string
   ownerId?: string
@@ -148,6 +238,14 @@ export type Machine = {
   os: string
   arch: string
   version: string
+  nodeChannel?: string
+  nodeCommit?: string
+  buildTime?: string
+  selfUpdateMode?: NodeSelfUpdateMode
+  selfUpdate?: boolean
+  updateStatus?: MachineUpdateState
+  updateTargetVersion?: string
+  updateError?: string
   instanceId: string
   capacity: number
   roots: string[]

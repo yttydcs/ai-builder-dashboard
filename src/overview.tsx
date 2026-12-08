@@ -1,9 +1,17 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, Folder, Link2, MessageSquare, Monitor, Plus, Settings2 } from 'lucide-react'
+import { ArrowUpCircle, ArrowUpRight, Folder, Link2, MessageSquare, Monitor, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import type { Harness, Machine, Session } from './types'
 import type { MachineSection } from './workspace-state'
+import {
+  isMachineOtaUpgradable,
+  isMachineUpdating,
+  resolveNodeVersionBadge,
+  shortNodeCommit,
+  supportsBinaryOta,
+  updateStatusLabel,
+} from './node-update-helpers'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { EnsureToastProvider } from './toast'
@@ -40,6 +48,8 @@ export type OverviewProps = {
   sessions: Session[]
   machineId: string | null
   currentUserId?: string
+  nodeTargetVersion?: string
+  canManageNodeUpdate?: boolean
   actions?: ReactNode
   leadingAction?: ReactNode
   showTitle?: boolean
@@ -54,6 +64,8 @@ export type OverviewProps = {
   onMachine: (id: string) => void
   onOpenMachine?: (machineId: string, options?: { section?: MachineSection; harnessId?: string }) => void
   onMachineSettings?: (machineId: string) => void
+  onUpdateMachine?: (machine: Machine) => Promise<void> | void
+  onBatchUpdateMachines?: (machineIds: string[]) => Promise<void> | void
 }
 
 export function Overview(props: OverviewProps) {
@@ -70,6 +82,8 @@ function OverviewContent({
   sessions,
   machineId,
   currentUserId,
+  nodeTargetVersion,
+  canManageNodeUpdate = false,
   actions,
   leadingAction,
   showTitle = true,
@@ -84,12 +98,44 @@ function OverviewContent({
   onMachine,
   onOpenMachine,
   onMachineSettings,
+  onUpdateMachine,
+  onBatchUpdateMachines,
 }: OverviewProps) {
   const [filterId, setFilterId] = useState(machineId ?? '')
+  const [updatingIds, setUpdatingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [batchUpdating, setBatchUpdating] = useState(false)
   const activeFilter = machineId ?? filterId
   const visible = activeFilter ? machines.filter((machine) => machine.id === activeFilter) : machines
   const visibleSessions = activeFilter ? sessions.filter((session) => session.machineId === activeFilter) : sessions
   const running = visibleSessions.filter((session) => ['running', 'waiting_permission'].includes(session.status))
+  const upgradableMachines = useMemo(
+    () => visible.filter(machine => isMachineOtaUpgradable(machine, nodeTargetVersion)),
+    [visible, nodeTargetVersion],
+  )
+
+  async function triggerMachineUpdate(machine: Machine) {
+    if (!onUpdateMachine || updatingIds.has(machine.id)) return
+    setUpdatingIds(current => new Set([...current, machine.id]))
+    try {
+      await onUpdateMachine(machine)
+    } finally {
+      setUpdatingIds(current => {
+        const next = new Set(current)
+        next.delete(machine.id)
+        return next
+      })
+    }
+  }
+
+  async function triggerBatchUpdate() {
+    if (!onBatchUpdateMachines || batchUpdating || upgradableMachines.length === 0) return
+    setBatchUpdating(true)
+    try {
+      await onBatchUpdateMachines(upgradableMachines.map(machine => machine.id))
+    } finally {
+      setBatchUpdating(false)
+    }
+  }
 
   const openMachineDetail = (id: string, options?: { section?: MachineSection; harnessId?: string }) => {
     if (onOpenMachine) onOpenMachine(id, options)
@@ -143,6 +189,33 @@ function OverviewContent({
             ) : null}
             {connected && (machines.length > 0 || addDeviceAction) ? (
               <>
+                {canManageNodeUpdate && onBatchUpdateMachines && machines.length > 0 ? (
+                  <Tooltip
+                    content={
+                      upgradableMachines.length > 0
+                        ? `将向 ${upgradableMachines.length} 台在线且支持 OTA 的落后节点下发更新${nodeTargetVersion ? `（${nodeTargetVersion}）` : ''}`
+                        : nodeTargetVersion
+                          ? '当前没有可 OTA 升级的在线落后节点'
+                          : '请先在「配置 → 系统设置」中设置目标版本'
+                    }
+                  >
+                    <Button
+                      variant={upgradableMachines.length > 0 ? 'primary' : 'quiet'}
+                      size="sm"
+                      disabled={upgradableMachines.length === 0 || batchUpdating}
+                      onClick={() => void triggerBatchUpdate()}
+                    >
+                      {batchUpdating
+                        ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
+                        : <ArrowUpCircle size={14} aria-hidden="true" />}
+                      {batchUpdating
+                        ? '正在下发批量更新…'
+                        : upgradableMachines.length > 0
+                          ? `批量更新落后节点 (${upgradableMachines.length})`
+                          : '批量更新落后节点'}
+                    </Button>
+                  </Tooltip>
+                ) : null}
                 {addDeviceAction ?? <Button variant="default" size="sm" onClick={onEnroll}><Link2 size={14} aria-hidden="true" />接入机器</Button>}
                 {machines.length ? (
                   <Button variant="primary" size="sm" aria-label="在工作台新建会话" disabled={!hasReadyMachine} onClick={() => onCreate(activeFilter || undefined)}>
@@ -183,6 +256,29 @@ function OverviewContent({
               const isShared = Boolean(currentUserId && machine.ownerId && machine.ownerId !== currentUserId)
               const availableHarnesses = machine.harnesses.filter((harness) => harness.available)
               const replicaSummary = clusterReplicaSummary(machine)
+              const versionBadge = resolveNodeVersionBadge(machine, nodeTargetVersion)
+              const shortCommit = shortNodeCommit(machine.nodeCommit)
+              const binaryOtaCapable = supportsBinaryOta(machine) && !machine.revoked
+              const serverUpdating = isMachineUpdating(machine)
+              const localUpdating = updatingIds.has(machine.id)
+              const updating = serverUpdating || localUpdating
+              const updateStateText = updateStatusLabel(machine.updateStatus)
+              const canTriggerUpdate = Boolean(
+                canManageNodeUpdate &&
+                onUpdateMachine &&
+                binaryOtaCapable &&
+                isOnline &&
+                !updating &&
+                nodeTargetVersion &&
+                (versionBadge.kind === 'outdated' || machine.updateStatus === 'failed'),
+              )
+              const updateDisabledReason = !isOnline
+                ? '节点当前离线，无法下发更新'
+                : !nodeTargetVersion
+                  ? '尚未在系统设置中配置目标版本'
+                  : versionBadge.kind === 'up_to_date'
+                    ? '当前节点已是目标版本'
+                    : undefined
               return (
                 <article className="machine-card" key={`node:${machine.id}`}>
                   <div className="machine-card-top">
@@ -230,6 +326,26 @@ function OverviewContent({
                     />
                   </div>
 
+                  <div className="machine-card-version-row">
+                    <span className="machine-version-tag mono">{machine.version || '未知版本'}</span>
+                    {shortCommit ? <code className="machine-commit-tag mono">{shortCommit}</code> : null}
+                    <span className={`node-version-badge node-version-badge-${versionBadge.tone}`}>
+                      {versionBadge.label}
+                    </span>
+                    {serverUpdating && updateStateText ? (
+                      <span className="node-version-badge node-version-badge-info" role="status">
+                        <RefreshCw size={11} className="account-spin" aria-hidden="true" />
+                        {updateStateText}
+                        {machine.updateTargetVersion ? ` · ${machine.updateTargetVersion}` : ''}
+                      </span>
+                    ) : null}
+                  </div>
+                  {machine.updateError ? (
+                    <p className="machine-card-update-error" role="alert">
+                      更新失败：{machine.updateError}
+                    </p>
+                  ) : null}
+
                   <div className="harness-chips">
                     {availableHarnesses.length ? availableHarnesses.map((harness) => (
                       <OverviewHarnessChip
@@ -246,6 +362,22 @@ function OverviewContent({
                       <Button variant="default" size="sm" aria-label={`在 ${machine.name} 新建会话`} disabled={!canStart} onClick={() => onCreate(machine.id)}>
                         <Plus size={14} aria-hidden="true" />新建对话
                       </Button>
+                    ) : null}
+                    {canManageNodeUpdate && onUpdateMachine && binaryOtaCapable ? (
+                      <Tooltip content={updateDisabledReason ?? `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
+                        <Button
+                          variant={canTriggerUpdate ? 'default' : 'quiet'}
+                          size="sm"
+                          aria-label={`更新节点 ${machine.name}`}
+                          disabled={!canTriggerUpdate}
+                          onClick={() => void triggerMachineUpdate(machine)}
+                        >
+                          {updating
+                            ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
+                            : <ArrowUpCircle size={14} aria-hidden="true" />}
+                          {updating ? (updateStateText ?? '更新中…') : '更新节点'}
+                        </Button>
+                      </Tooltip>
                     ) : null}
                     <Button variant="primary" size="sm" aria-label={`查看 ${machine.name} 详情`} onClick={() => openMachineDetail(machine.id)}>
                       查看详情

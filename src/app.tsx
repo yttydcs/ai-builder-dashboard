@@ -10,6 +10,7 @@ import type {
   CreateWorkspaceInput,
   InspectInput,
   InspectResult,
+  Machine,
   MessageAttachment,
   MessageInput,
   MessageReference,
@@ -25,6 +26,7 @@ import type {
   Session,
   SessionEvent,
   StartConversationInput,
+  SystemSettings,
   UpdateResidentAgentInput,
   User,
   Workspace,
@@ -900,6 +902,68 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     foregroundSessionIds,
     { readySharedSessionIds, onShareExpired: handleShareExpired },
   )
+
+  const isSiteAdmin = Boolean(!api.hasLegacyCredential && activeUser?.isSiteAdmin)
+  const [systemSettingsState, setSystemSettingsState] = useState<{ identity: string; settings: SystemSettings } | null>(null)
+  const devicesVisited = visitedSections.has('devices')
+  const nodeTargetVersion = systemSettingsState?.identity === identityKey
+    ? systemSettingsState.settings.nodeUpdate.targetVersion.trim()
+    : ''
+
+  useEffect(() => {
+    if (!isSiteAdmin || authPhase !== 'authenticated' || accountLocked || !devicesVisited) return
+    const expectedIdentity = api.identityKey
+    const controller = new AbortController()
+    void api.systemSettings(controller.signal).then(({ settings }) => {
+      if (!controller.signal.aborted && api.identityKey === expectedIdentity) {
+        setSystemSettingsState({ identity: expectedIdentity, settings })
+      }
+    }).catch(() => {
+      // Non-blocking: older controllers or transient errors simply omit targetVersion comparison.
+    })
+    return () => controller.abort()
+  }, [api, isSiteAdmin, authPhase, accountLocked, devicesVisited, section])
+
+  const handleSystemSettingsChanged = useCallback((settings: SystemSettings) => {
+    if (api.identityKey === identityKey) {
+      setSystemSettingsState({ identity: identityKey, settings })
+    }
+  }, [api, identityKey])
+
+  const handleUpdateMachine = useCallback(async (machine: Machine) => {
+    try {
+      const res = await api.updateMachine(machine.id, nodeTargetVersion ? { version: nodeTargetVersion } : {})
+      const target = res.version || nodeTargetVersion
+      toast.success(`已向「${machine.name}」下发更新任务${target ? `（${target}）` : ''}。`)
+      void platform.refresh().catch(() => {})
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }, [api, nodeTargetVersion, platform, toast])
+
+  const handleBatchUpdateMachines = useCallback(async (machineIds: string[]) => {
+    try {
+      const res = await api.updateMachinesBatch({
+        ...(machineIds.length > 0 ? { machineIds } : {}),
+        ...(nodeTargetVersion ? { version: nodeTargetVersion } : {}),
+      })
+      const queuedCount = res.queued.length
+      const skippedCount = res.skipped.length
+      const failedCount = res.failed.length
+      if (queuedCount > 0 && failedCount === 0) {
+        toast.success(`已向 ${queuedCount} 台落后节点下发更新任务${skippedCount > 0 ? `（跳过 ${skippedCount} 台）` : ''}。`)
+      } else if (queuedCount > 0 && failedCount > 0) {
+        toast.info(`已排队 ${queuedCount} 台，${failedCount} 台失败${skippedCount > 0 ? `，跳过 ${skippedCount} 台` : ''}。`)
+      } else if (failedCount > 0) {
+        toast.error(`批量更新失败：${res.failed[0]?.error || `${failedCount} 台节点未能下发更新。`}`)
+      } else {
+        toast.info('当前没有需要下发更新的节点。')
+      }
+      void platform.refresh().catch(() => {})
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }, [api, nodeTargetVersion, platform, toast])
 
   useEffect(() => {
     if (api.hasLegacyCredential || authPhase !== 'authenticated' || accountLocked || !activeUser?.id) return
@@ -4686,7 +4750,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       </div>
 
       <div className="primary-section" id="section-devices" tabIndex={-1} hidden={section !== 'devices'}>
-        {visitedSections.has('devices') ? <DeviceWorkspace key={`${identityKey}:devices`} api={api} active={section === 'devices'} machines={platform.machines} resource={deviceResource} onNodeSelect={next => open(next)} onEnroll={(initialMode) => { setEnrollInitialMode(initialMode ?? 'node'); setView('enroll') }} onMachineUpdated={platform.updateMachineMetadata} onRefreshMachines={platform.refresh} onConnectionSettings={remote.configure} onConnectionsChanged={() => { remote.refresh(); ensureOwnerDevices(true) }} onOpenConnection={device => { if (device.type === 'kubernetes') open({ kind: 'kubernetes', deviceId: device.id }); else void remote.start(device, 'ssh').then(session => open({ kind: 'terminal', sessionId: session.id }, 'tab')).catch(caught => toast.error(errorMessage(caught))) }} onDirtyChange={markDeviceDirty}>{(mobileDeviceNavButton, nodeActive, deviceContext) => (
+        {visitedSections.has('devices') ? <DeviceWorkspace key={`${identityKey}:devices`} api={api} active={section === 'devices'} machines={platform.machines} nodeTargetVersion={nodeTargetVersion} resource={deviceResource} onNodeSelect={next => open(next)} onEnroll={(initialMode) => { setEnrollInitialMode(initialMode ?? 'node'); setView('enroll') }} onMachineUpdated={platform.updateMachineMetadata} onRefreshMachines={platform.refresh} onConnectionSettings={remote.configure} onConnectionsChanged={() => { remote.refresh(); ensureOwnerDevices(true) }} onOpenConnection={device => { if (device.type === 'kubernetes') open({ kind: 'kubernetes', deviceId: device.id }); else void remote.start(device, 'ssh').then(session => open({ kind: 'terminal', sessionId: session.id }, 'tab')).catch(caught => toast.error(errorMessage(caught))) }} onDirtyChange={markDeviceDirty}>{(mobileDeviceNavButton, nodeActive, deviceContext) => (
         <main className="module-main" aria-label="设备">
           {platform.error ? <div className="page-error"><Notice tone="error">{platform.error}<Button variant="quiet" size="sm" onClick={() => void perform(async () => { await platform.refresh() })}>重试连接</Button></Notice></div> : null}
           {deviceResource.kind === 'machines' ? (
@@ -4696,6 +4760,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               sessions={allSessions}
               machineId={deviceResource.machineId ?? null}
               currentUserId={api.currentUser?.id}
+              nodeTargetVersion={nodeTargetVersion}
+              canManageNodeUpdate={isSiteAdmin}
               leadingAction={mobileDeviceNavButton}
               addDeviceAction={deviceContext.addDeviceAction}
               connections={deviceContext.connections}
@@ -4708,6 +4774,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               onMachine={(id) => open({ kind: 'machine', machineId: id })}
               onOpenMachine={(id, options) => open({ kind: 'machine', machineId: id, ...options })}
               onMachineSettings={inspectMachine}
+              onUpdateMachine={handleUpdateMachine}
+              onBatchUpdateMachines={handleBatchUpdateMachines}
             />
           ) : (
             <MachineView
@@ -4719,6 +4787,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               sessions={allSessions}
               projectError={deviceResource.projectId ? projectDetailErrors[deviceResource.projectId] : null}
               currentUserId={api.currentUser?.id}
+              nodeTargetVersion={nodeTargetVersion}
+              canManageNodeUpdate={isSiteAdmin}
               accountPools={ownerAccountPools}
               leadingAction={mobileDeviceNavButton}
               active={nodeActive}
@@ -4734,6 +4804,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               onEditDescription={deviceContext.editDescription}
               onEditCapacity={deviceContext.editCapacity}
               onClusterUpdated={() => { void platform.refresh().catch(() => {}) }}
+              onUpdateMachine={handleUpdateMachine}
             />
           )}
         </main>
@@ -4765,7 +4836,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           />
         </div>
       ) : null}
-      {visitedSections.has('configuration') ? <div className="primary-section" id="section-configuration" tabIndex={-1} hidden={section !== 'configuration'} key={`${identityKey}:configuration`}><ConfigurationWorkspace api={api} enableCloudSkills={cloudSkillsEnabled} projects={projects} onCloudSkillsChanged={setCloudSkills} onDirtyChange={markConfigurationDirty} active={section === 'configuration'} machines={platform.machines} sessions={allSessions} events={platform.eventsBySession} /></div> : null}
+      {visitedSections.has('configuration') ? <div className="primary-section" id="section-configuration" tabIndex={-1} hidden={section !== 'configuration'} key={`${identityKey}:configuration`}><ConfigurationWorkspace api={api} enableCloudSkills={cloudSkillsEnabled} isAdmin={isSiteAdmin} onSystemSettingsChanged={handleSystemSettingsChanged} projects={projects} onCloudSkillsChanged={setCloudSkills} onDirtyChange={markConfigurationDirty} active={section === 'configuration'} machines={platform.machines} sessions={allSessions} events={platform.eventsBySession} /></div> : null}
       {visitedSections.has('information') ? <div className="primary-section" id="section-information" tabIndex={-1} hidden={section !== 'information'} key={`${identityKey}:information`}><MemoryWorkspace api={api} active={section === 'information'} enableUnifiedDrive={true} machines={platform.machines} residentAgents={residentAgents} devices={ownerDevices} onDirtyChange={markMemoryDirty} sessions={allSessions} projects={projects} projectDetails={projectDetails} currentUserId={activeUser?.id} events={platform.eventsBySession} focusTarget={memoryFocusTarget} tableFocusTarget={tableFocusTarget} driveFocusTarget={driveFocusTarget} onOpenSession={(sessionId) => open({ kind: 'session', sessionId })} onOpenResource={handleOpenResource} onCloudSkillsChanged={refreshCloudSkills} onTablesChanged={() => {
         for (const key of [...referenceFetchedRef.current]) {
           if (key.startsWith('__tables__:')) referenceFetchedRef.current.delete(key)

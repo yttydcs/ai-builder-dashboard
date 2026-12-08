@@ -1,8 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowUpRight, FolderKanban, HardDrive, Pencil, Plus, RefreshCw, RotateCcw, Server, Settings2, SlidersHorizontal, Trash2, UserRound } from 'lucide-react'
+import { ArrowLeft, ArrowUpCircle, ArrowUpRight, FolderKanban, HardDrive, Pencil, Plus, RefreshCw, RotateCcw, Server, Settings2, SlidersHorizontal, Trash2, UserRound } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { AccountPool } from './account-sync-contract'
+import {
+  isMachineUpdating,
+  resolveNodeVersionBadge,
+  shortNodeCommit,
+  supportsBinaryOta,
+  updateStatusLabel,
+} from './node-update-helpers'
 import type { InspectInput, InspectResult, Machine, Operation, Project, ProjectDetail, Session } from './types'
 import type { MachineSection, Resource } from './workspace-state'
 import { resolveMachineSection } from './workspace-state'
@@ -32,6 +39,7 @@ const sections: { id: MachineSection; label: string }[] = [{ id: 'details', labe
 type MachineViewProps = {
   api?: PlatformApi; hasLegacyCredential?: boolean
   machine?: Machine; resource: MachineResource; projects: Project[]; projectDetails: Record<string, ProjectDetail>; sessions: Session[]; currentUserId?: string
+  nodeTargetVersion?: string; canManageNodeUpdate?: boolean
   accountPools?: readonly AccountPool[]
   actions?: ReactNode; leadingAction?: ReactNode; showTitle?: boolean; active?: boolean; projectError?: string | null
   onLoadProject: (id: string, force?: boolean) => void
@@ -40,6 +48,7 @@ type MachineViewProps = {
   onStartChat: (context: NewContext) => void; onOpenProject: (id: string) => void; onOpenSession: (session: Session) => void
   onNavigate: (resource: MachineResource) => void; onBack: () => void; onSettings: () => void; onEditDescription?: (machine: Machine) => void; onEditCapacity?: (machine: Machine) => void
   onClusterUpdated?: (machine: Machine) => void
+  onUpdateMachine?: (machine: Machine) => Promise<void> | void
 }
 
 export function MachineView(props: MachineViewProps) {
@@ -50,8 +59,8 @@ export function MachineView(props: MachineViewProps) {
   )
 }
 
-function MachineViewContent({ api, hasLegacyCredential = false, machine, resource, projects, projectDetails, sessions, currentUserId, accountPools, actions, leadingAction, showTitle = true, active = true,
-  projectError, onLoadProject, onInspect, onCancelInspect, onStartChat, onOpenProject, onOpenSession, onNavigate, onBack, onSettings, onEditDescription, onEditCapacity, onClusterUpdated,
+function MachineViewContent({ api, hasLegacyCredential = false, machine, resource, projects, projectDetails, sessions, currentUserId, nodeTargetVersion, canManageNodeUpdate = false, accountPools, actions, leadingAction, showTitle = true, active = true,
+  projectError, onLoadProject, onInspect, onCancelInspect, onStartChat, onOpenProject, onOpenSession, onNavigate, onBack, onSettings, onEditDescription, onEditCapacity, onClusterUpdated, onUpdateMachine,
 }: MachineViewProps) {
   const toast = useToast()
   const section = resolveMachineSection(resource.section)
@@ -62,6 +71,7 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
   const [deleteK8sStorage, setDeleteK8sStorage] = useState(false)
   const [reconciling, setReconciling] = useState(false)
   const [nodeActionBusy, setNodeActionBusy] = useState(false)
+  const [otaUpdating, setOtaUpdating] = useState(false)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -149,6 +159,28 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
   const isCluster = machine.kind === 'kubernetes_cluster'
   const isK8sNode = !isCluster && Boolean(machine.k8sNodeConfig)
   const clusterReady = machine.clusterStatus?.readyReplicas ?? 0
+  const versionBadge = resolveNodeVersionBadge(machine, nodeTargetVersion)
+  const shortCommit = shortNodeCommit(machine.nodeCommit)
+  const binaryOtaCapable = !isCluster && !isK8sNode && supportsBinaryOta(machine) && !machine.revoked
+  const serverUpdating = isMachineUpdating(machine)
+  const updatingNode = serverUpdating || otaUpdating
+  const updateStateText = updateStatusLabel(machine.updateStatus)
+  const canTriggerNodeUpdate = Boolean(
+    canManageNodeUpdate &&
+    onUpdateMachine &&
+    binaryOtaCapable &&
+    online &&
+    !updatingNode &&
+    nodeTargetVersion &&
+    (versionBadge.kind === 'outdated' || machine.updateStatus === 'failed'),
+  )
+  const updateDisabledReason = !online
+    ? '节点当前离线，无法下发更新'
+    : !nodeTargetVersion
+      ? '尚未在系统设置中配置目标版本'
+      : versionBadge.kind === 'up_to_date'
+        ? '当前节点已是目标版本'
+        : undefined
   const statusLabel = machine.revoked
     ? '已撤销'
     : isCluster
@@ -159,6 +191,16 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
           ? '在线'
           : '离线'
   const statusClass = machine.revoked ? 'status-error' : online ? 'status-idle' : 'status-disconnected'
+
+  async function handleOtaUpdate() {
+    if (!onUpdateMachine || !machine || !canTriggerNodeUpdate) return
+    setOtaUpdating(true)
+    try {
+      await onUpdateMachine(machine)
+    } finally {
+      if (mountedRef.current) setOtaUpdating(false)
+    }
+  }
 
   async function handleReconcile() {
     if (!api || !machine || reconciling) return
@@ -247,6 +289,21 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
             </Button>
           </>
         ) : null}
+        {binaryOtaCapable && canManageNodeUpdate && onUpdateMachine ? (
+          <Tooltip content={updateDisabledReason ?? `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
+            <Button
+              variant={canTriggerNodeUpdate ? 'primary' : 'quiet'}
+              size="sm"
+              disabled={!canTriggerNodeUpdate}
+              onClick={() => void handleOtaUpdate()}
+            >
+              {updatingNode
+                ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
+                : <ArrowUpCircle size={14} aria-hidden="true" />}
+              {updatingNode ? (updateStateText ?? '更新中…') : '更新节点'}
+            </Button>
+          </Tooltip>
+        ) : null}
         {isOwner ? <Button variant="quiet" size="sm" onClick={onSettings}><Settings2 size={14} aria-hidden="true" />机器管理</Button> : null}
         {actions}
       </div>
@@ -284,7 +341,32 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
                   {machine.k8sNodeStatus?.lastError ? <Notice tone="error">{machine.k8sNodeStatus.lastError}</Notice> : null}
                 </section>
               ) : null}
-              <dl className="machine-info"><div><dt>系统</dt><dd>{machine.os}</dd></div><div><dt>架构</dt><dd>{machine.arch}</dd></div><div><dt>Node 版本</dt><dd>{machine.version}</dd></div><div><dt>最近连接</dt><dd>{time(machine.lastSeen)}</dd></div></dl>
+              <dl className="machine-info">
+                <div><dt>系统</dt><dd>{machine.os}</dd></div>
+                <div><dt>架构</dt><dd>{machine.arch}</dd></div>
+                <div>
+                  <dt>Node 版本</dt>
+                  <dd className="machine-info-version">
+                    <span className="mono">{machine.version || '未知版本'}</span>
+                    {shortCommit ? <code className="machine-commit-tag mono">{shortCommit}</code> : null}
+                    {machine.nodeChannel ? <span className="machine-channel-tag">{machine.nodeChannel}</span> : null}
+                    <span className={`node-version-badge node-version-badge-${versionBadge.tone}`}>{versionBadge.label}</span>
+                  </dd>
+                </div>
+                <div><dt>最近连接</dt><dd>{time(machine.lastSeen)}</dd></div>
+              </dl>
+              {serverUpdating && updateStateText ? (
+                <Notice>
+                  <RefreshCw size={14} className="account-spin" aria-hidden="true" />
+                  <span>
+                    {updateStateText}
+                    {machine.updateTargetVersion ? `（目标版本：${machine.updateTargetVersion}）` : ''}
+                  </span>
+                </Notice>
+              ) : null}
+              {machine.updateError ? (
+                <Notice tone="error">节点更新失败：{machine.updateError}</Notice>
+              ) : null}
               <MachineResourcesDetails machine={machine} currentUserId={currentUserId} isLegacy={isLegacy} onEditCapacity={onEditCapacity} />
               {machine.storage ? (() => {
                 const disk = resolveQuotaSummary({ totalBytes: machine.storage.totalBytes, freeBytes: machine.storage.freeBytes })

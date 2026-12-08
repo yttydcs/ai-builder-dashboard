@@ -1249,6 +1249,96 @@ button svg { flex-shrink: 0 }
 .machine-card-identity p { font-size: 11.5px; color: var(--muted-foreground); margin: 2px 0 0; overflow-wrap: anywhere }
 .machine-card-top .icon-button { width: 28px; height: 28px; min-height: 28px }
 
+.machine-card-version-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  min-width: 0;
+}
+.machine-version-tag {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.machine-commit-tag,
+.machine-channel-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  max-width: 100%;
+}
+.node-version-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.node-version-badge-success {
+  color: var(--success);
+  border-color: color-mix(in oklch, var(--success) 38%, var(--border));
+  background: color-mix(in oklch, var(--success) 10%, var(--surface));
+}
+.node-version-badge-info {
+  color: var(--foreground);
+  border-color: color-mix(in oklch, var(--accent) 45%, var(--border));
+  background: color-mix(in oklch, var(--accent-soft) 75%, var(--surface));
+}
+.node-version-badge-warning {
+  color: var(--foreground);
+  border-color: color-mix(in oklch, var(--warning) 48%, var(--border));
+  background: color-mix(in oklch, var(--warning) 12%, var(--surface));
+}
+.node-version-badge-error {
+  color: var(--destructive);
+  border-color: color-mix(in oklch, var(--destructive) 42%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 10%, var(--surface));
+}
+.machine-card-update-error {
+  margin: 8px 0 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in oklch, var(--destructive) 36%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 8%, var(--surface));
+  color: var(--destructive);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.machine-info-version {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.machine-state-tag-upgradable {
+  color: var(--foreground);
+  border-color: color-mix(in oklch, var(--accent) 42%, var(--border));
+  background: color-mix(in oklch, var(--accent-soft) 75%, var(--surface));
+}
+.machine-state-tag-updating {
+  color: var(--warning);
+  border-color: color-mix(in oklch, var(--warning) 42%, var(--border));
+  background: color-mix(in oklch, var(--warning) 12%, var(--surface));
+}
+
 .harness-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 14px }
 .harness-chip-button,
 .harness-chips span {

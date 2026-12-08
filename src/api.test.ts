@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseMachine, parseResidentAgent, parseSession, PlatformApi, sessionAttachmentUrl } from './api'
+import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseMachine, parseNodeReleasesResponse, parseResidentAgent, parseSession, parseSystemSettings, PlatformApi, sessionAttachmentUrl } from './api'
 import { parseEventSource, parseMessageChannel, parseMessageRoute, parsePlatformEvent } from './message-contract'
 import { parseScriptRun, parseScriptSummary } from './script-contract'
 import { parseTableSummary } from './table-contract'
@@ -1160,5 +1160,183 @@ describe('resident agents & tiered message flow contracts', () => {
       handoffUpToSequence: 12,
       handoffMode: 'branch',
     })
+  })
+})
+
+describe('Phase 2 system settings & node OTA API contract', () => {
+  const baseMachine = {
+    id: 'm-1',
+    name: 'Host A',
+    os: 'linux',
+    arch: 'amd64',
+    version: 'dev-21-2b4851b',
+    instanceId: 'inst-1',
+    capacity: 4,
+    roots: ['/work'],
+    harnesses: [],
+    lastSeen: '2026-12-08T14:00:00Z',
+    online: true,
+    revoked: false,
+  }
+
+  it('parses machine OTA version, mode, status and error fields and rejects invalid enums', () => {
+    const parsed = parseMachine({
+      ...baseMachine,
+      nodeChannel: 'dev',
+      nodeCommit: '2b4851b999999',
+      buildTime: '2026-12-08T12:00:00Z',
+      selfUpdateMode: 'binary',
+      selfUpdate: true,
+      updateStatus: 'downloading',
+      updateTargetVersion: 'dev-22-9f0a11c',
+      updateError: 'checksum mismatch',
+    })
+    expect(parsed).toMatchObject({
+      nodeChannel: 'dev',
+      nodeCommit: '2b4851b999999',
+      buildTime: '2026-12-08T12:00:00Z',
+      selfUpdateMode: 'binary',
+      selfUpdate: true,
+      updateStatus: 'downloading',
+      updateTargetVersion: 'dev-22-9f0a11c',
+      updateError: 'checksum mismatch',
+    })
+    expect(() => parseMachine({ ...baseMachine, selfUpdateMode: 'ssh' })).toThrow(ApiError)
+    expect(() => parseMachine({ ...baseMachine, updateStatus: 'unknown_state' })).toThrow(ApiError)
+  })
+
+  it('parses SystemSettings and NodeReleases responses strictly', () => {
+    const settings = parseSystemSettings({
+      settings: {
+        version: 3,
+        updatedAt: '2026-12-08T14:00:00Z',
+        nodeUpdate: {
+          channel: 'dev',
+          targetVersion: 'dev-21-2b4851b',
+          releaseSourceUrl: 'https://api.github.com/repos/yttydcs/ai-builder-node/releases',
+          rolloutMode: 'auto_when_idle',
+          requireIdle: true,
+          defaultWorkerImage: 'ghcr.io/example/node:dev',
+        },
+      },
+    })
+    expect(settings).toEqual({
+      version: 3,
+      updatedAt: '2026-12-08T14:00:00Z',
+      nodeUpdate: {
+        channel: 'dev',
+        targetVersion: 'dev-21-2b4851b',
+        releaseSourceUrl: 'https://api.github.com/repos/yttydcs/ai-builder-node/releases',
+        rolloutMode: 'auto_when_idle',
+        requireIdle: true,
+        defaultWorkerImage: 'ghcr.io/example/node:dev',
+      },
+    })
+    expect(() => parseSystemSettings({
+      settings: { version: 1, nodeUpdate: { channel: 'nightly', rolloutMode: 'manual' } },
+    })).toThrow(ApiError)
+
+    const releases = parseNodeReleasesResponse({
+      targetVersion: 'dev-21-2b4851b',
+      releases: [{
+        version: 'dev-21-2b4851b',
+        channel: 'dev',
+        commit: '2b4851b',
+        builtAt: '2026-12-08T13:00:00Z',
+        source: 'github',
+        artifacts: {
+          'linux/amd64': { filename: 'ai-builder-node-linux-amd64', size: 12345678, sha256: 'a'.repeat(64) },
+        },
+      }],
+    })
+    expect(releases.targetVersion).toBe('dev-21-2b4851b')
+    expect(releases.releases[0].artifacts['linux/amd64']).toEqual({
+      filename: 'ai-builder-node-linux-amd64',
+      size: 12345678,
+      sha256: 'a'.repeat(64),
+    })
+  })
+
+  it('calls systemSettings, saveSystemSettings, nodeReleases, sync, upload, delete and machine OTA routes with proper methods & headers', async () => {
+    const sampleSettings = {
+      version: 2,
+      updatedAt: '2026-12-08T14:00:00Z',
+      nodeUpdate: {
+        channel: 'dev',
+        targetVersion: 'dev-21-2b4851b',
+        releaseSourceUrl: 'https://api.github.com/repos/yttydcs/ai-builder-node/releases',
+        rolloutMode: 'manual',
+        requireIdle: true,
+        defaultWorkerImage: '',
+      },
+    }
+    const sampleRelease = {
+      version: 'dev-22-9f0a11c',
+      channel: 'dev',
+      artifacts: {
+        'linux/amd64': { filename: 'node-linux-amd64', size: 1024, sha256: 'b'.repeat(64) },
+      },
+    }
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body: unknown }> = []
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      calls.push({ url: String(input), method, headers, body: init?.body })
+      if (input.endsWith('/auth/me')) return response({ user: { ...user, isSiteAdmin: true }, csrfToken: 'csrf-admin' })
+      if (input.endsWith('/system-settings') && method === 'GET') return response({ settings: sampleSettings })
+      if (input.endsWith('/system-settings') && method === 'PUT') return response({ settings: { ...sampleSettings, version: 3 } })
+      if (input.endsWith('/node-releases') && method === 'GET') return response({ releases: [sampleRelease], targetVersion: 'dev-21-2b4851b' })
+      if (input.endsWith('/node-releases/sync') && method === 'POST') return response({ release: sampleRelease })
+      if (input.endsWith('/node-releases/upload') && method === 'POST') return response({ release: sampleRelease })
+      if (input.includes('/node-releases/dev-22-9f0a11c') && method === 'DELETE') return response({ ok: true })
+      if (input.endsWith('/machines/m-1/update') && method === 'POST') return response({ ok: true, commandId: 'cmd-ota-1', version: 'dev-22-9f0a11c' })
+      if (input.endsWith('/machines/update-batch') && method === 'POST') {
+        return response({ targetVersion: 'dev-22-9f0a11c', queued: ['m-1', 'm-2'], skipped: [{ machineId: 'm-3', reason: 'up to date' }], failed: [] })
+      }
+      return response({})
+    })
+    vi.stubGlobal('fetch', fetcher)
+
+    const api = new PlatformApi('https://controller.example')
+    await api.me()
+
+    const loaded = await api.systemSettings()
+    expect(loaded.settings.version).toBe(2)
+
+    const saved = await api.saveSystemSettings({ expectedVersion: 2, nodeUpdate: { ...loaded.settings.nodeUpdate, targetVersion: 'dev-22-9f0a11c' } })
+    expect(saved.settings.version).toBe(3)
+    const putCall = calls.find(c => c.url.endsWith('/system-settings') && c.method === 'PUT')
+    expect(putCall?.headers['X-CSRF-Token']).toBe('csrf-admin')
+    expect(putCall?.headers['Idempotency-Key']).toBeTruthy()
+
+    const list = await api.nodeReleases()
+    expect(list.releases).toHaveLength(1)
+
+    const synced = await api.syncNodeRelease({ version: 'dev-22-9f0a11c', channel: 'dev' })
+    expect(synced.release.version).toBe('dev-22-9f0a11c')
+
+    const formData = new FormData()
+    formData.append('version', 'dev-22-9f0a11c')
+    formData.append('os', 'linux')
+    formData.append('arch', 'amd64')
+    formData.append('file', new Blob(['binary-payload'], { type: 'application/octet-stream' }), 'ai-builder-node')
+    const uploaded = await api.uploadNodeRelease(formData)
+    expect(uploaded.release.version).toBe('dev-22-9f0a11c')
+    const uploadCall = calls.find(c => c.url.endsWith('/node-releases/upload'))
+    expect(uploadCall?.method).toBe('POST')
+    expect(uploadCall?.headers['X-CSRF-Token']).toBe('csrf-admin')
+    expect(uploadCall?.headers['Idempotency-Key']).toBeTruthy()
+    expect(uploadCall?.headers['Content-Type']).toBeUndefined()
+    expect(uploadCall?.body).toBeInstanceOf(FormData)
+
+    const deleted = await api.deleteNodeRelease('dev-22-9f0a11c')
+    expect(deleted.ok).toBe(true)
+
+    const single = await api.updateMachine('m-1', { version: 'dev-22-9f0a11c' })
+    expect(single).toMatchObject({ ok: true, commandId: 'cmd-ota-1', version: 'dev-22-9f0a11c' })
+
+    const batch = await api.updateMachinesBatch({ machineIds: ['m-1', 'm-2'], version: 'dev-22-9f0a11c' })
+    expect(batch.queued).toEqual(['m-1', 'm-2'])
+    expect(batch.skipped).toEqual([{ machineId: 'm-3', reason: 'up to date' }])
   })
 })
