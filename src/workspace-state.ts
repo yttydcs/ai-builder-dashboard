@@ -18,6 +18,7 @@ export type Resource = RemoteResource
       projectId?: string
       machineId?: string
       harnessId?: string
+      workspaceId?: string
       cwd?: string
       modelId?: string
       requireModelReview?: boolean
@@ -204,6 +205,7 @@ export function hasExplicitNewContext(resource: Resource): boolean {
     resource.projectId ||
     resource.machineId ||
     resource.harnessId ||
+    resource.workspaceId ||
     resource.cwd ||
     resource.modelId ||
     resource.requireModelReview ||

@@ -18,6 +18,7 @@ import type {
   ClusterImagePullPolicy,
   ClusterMachineConfig,
   ClusterWorkspaceStorage,
+  ClusterWorkspaceStorageAccessMode,
   Machine,
 } from './types'
 import { Button, DiscardConfirmDialog, Modal, Notice } from './ui'
@@ -39,6 +40,8 @@ export type ClusterMachineDraft = {
   maxReplicas: string
   idleTtlSeconds: string
   workspaceStorage: ClusterWorkspaceStorage
+  workspaceStorageAccessMode: ClusterWorkspaceStorageAccessMode
+  existingPvcName: string
   storageClassName: string
   storageSizeGiB: string
   accountPoolIds: Record<string, string>
@@ -59,8 +62,10 @@ function createInitialDraft(apiOrigin: string, machine?: Machine): ClusterMachin
     maxReplicas: String(cfg?.maxReplicas ?? 4),
     idleTtlSeconds: String(cfg?.idleTtlSeconds ?? 600),
     workspaceStorage: cfg?.workspaceStorage ?? 'platform',
+    workspaceStorageAccessMode: cfg?.workspaceStorageAccessMode ?? (cfg?.workspaceStorage === 'pvc' && cfg.maxReplicas > 1 ? 'rwx' : 'rwo'),
+    existingPvcName: cfg?.existingPvcName ?? '',
     storageClassName: cfg?.storageClassName ?? '',
-    storageSizeGiB: String(cfg?.storageSizeGiB ?? 20),
+    storageSizeGiB: String(cfg?.storageSizeGiB ?? 40),
     accountPoolIds: { ...(cfg?.accountPoolIds ?? {}) },
   }
 }
@@ -81,6 +86,8 @@ export function isClusterDraftDirty(current: ClusterMachineDraft, initial: Clust
     current.maxReplicas !== initial.maxReplicas ||
     current.idleTtlSeconds !== initial.idleTtlSeconds ||
     current.workspaceStorage !== initial.workspaceStorage ||
+    current.workspaceStorageAccessMode !== initial.workspaceStorageAccessMode ||
+    current.existingPvcName !== initial.existingPvcName ||
     current.storageClassName !== initial.storageClassName ||
     current.storageSizeGiB !== initial.storageSizeGiB ||
     normPools(current.accountPoolIds) !== normPools(initial.accountPoolIds)
@@ -272,13 +279,21 @@ export function ClusterMachineForm({
       return
     }
     let storageSizeGiB: number | undefined
+    const trimmedExistingPvc = draft.existingPvcName.trim()
     if (draft.workspaceStorage === 'pvc') {
-      const parsedGiB = Number.parseInt(draft.storageSizeGiB.trim(), 10)
-      if (!Number.isSafeInteger(parsedGiB) || parsedGiB < 1 || parsedGiB > 1024) {
-        setError('PVC 容量须为 1 至 1024 GiB 之间的整数。')
+      if (trimmedExistingPvc && !/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(trimmedExistingPvc)) {
+        setError('已有 PVC 名称须符合 Kubernetes 资源命名规范（小写字母、数字、连字符或点）。')
         return
       }
-      storageSizeGiB = parsedGiB
+      const rawSize = draft.storageSizeGiB.trim()
+      if (!trimmedExistingPvc || rawSize) {
+        const parsedGiB = Number.parseInt(rawSize, 10)
+        if (!Number.isSafeInteger(parsedGiB) || parsedGiB < 1 || parsedGiB > 1024) {
+          setError('PVC 容量须为 1 至 1024 GiB 之间的整数。')
+          return
+        }
+        storageSizeGiB = parsedGiB
+      }
     }
 
     const cleanedAccountPoolIds: Record<string, string> = {}
@@ -297,11 +312,17 @@ export function ClusterMachineForm({
       maxReplicas,
       idleTtlSeconds,
       workspaceStorage: draft.workspaceStorage,
-      ...(draft.workspaceStorage === 'pvc' && draft.storageClassName.trim()
-        ? { storageClassName: draft.storageClassName.trim() }
-        : {}),
-      ...(draft.workspaceStorage === 'pvc' && storageSizeGiB !== undefined
-        ? { storageSizeGiB }
+      ...(draft.workspaceStorage === 'pvc'
+        ? {
+            workspaceStorageAccessMode: draft.workspaceStorageAccessMode,
+            ...(trimmedExistingPvc ? { existingPvcName: trimmedExistingPvc } : mode === 'edit' ? { existingPvcName: '' } : {}),
+            ...(draft.storageClassName.trim()
+              ? { storageClassName: draft.storageClassName.trim() }
+              : mode === 'edit'
+                ? { storageClassName: '' }
+                : {}),
+            ...(storageSizeGiB !== undefined ? { storageSizeGiB } : {}),
+          }
         : {}),
       ...(Object.keys(cleanedAccountPoolIds).length > 0 ? { accountPoolIds: cleanedAccountPoolIds } : {}),
     }
@@ -554,38 +575,86 @@ export function ClusterMachineForm({
               aria-pressed={draft.workspaceStorage === 'pvc'}
               onClick={() => setDraft(cur => ({ ...cur, workspaceStorage: 'pvc' }))}
             >
-              <strong>Kubernetes PVC 持久卷</strong>
-              <span>为 Worker 工作区挂载独立持久卷声明</span>
+              <strong>Kubernetes PVC 共享持久卷</strong>
+              <span>工作区目录直接落盘到集群共享 PVC，支持同节点多 Pod 共享挂载</span>
             </button>
           </div>
         </FormField>
 
         {draft.workspaceStorage === 'pvc' ? (
-          <div className="profile-fields">
-            <FormField label="StorageClass（可选）" htmlFor={`${formId}-sc`} hint="留空则使用集群默认 StorageClass。">
-              <input
-                id={`${formId}-sc`}
-                className="mono"
-                maxLength={120}
-                placeholder="例如：local-path"
-                value={draft.storageClassName}
-                onChange={event => setDraft(cur => ({ ...cur, storageClassName: event.target.value }))}
-              />
-            </FormField>
-            <FormField label="容量 GiB" required htmlFor={`${formId}-size`}>
-              <input
-                id={`${formId}-size`}
-                type="number"
-                min={1}
-                max={1024}
-                value={draft.storageSizeGiB}
-                onChange={event => {
-                  setDraft(cur => ({ ...cur, storageSizeGiB: event.target.value }))
-                  setError(null)
-                }}
-              />
-            </FormField>
-          </div>
+          <>
+            <div className="profile-fields">
+              <FormField
+                label="PVC 访问模式"
+                required
+                hint="单节点 K3s 集群可选 RWO，允许多个同节点 Pod 共享挂载同一块持久卷；跨多节点调度可选 RWX。"
+              >
+                <SelectControl
+                  label="PVC 访问模式"
+                  value={draft.workspaceStorageAccessMode}
+                  disabled={busy}
+                  options={[
+                    {
+                      value: 'rwo',
+                      label: '单节点共享 (RWO)',
+                      description: '适配单节点 K3s，允许多个同节点 Worker Pod 共享挂载',
+                    },
+                    {
+                      value: 'rwx',
+                      label: '多节点共享 (RWX)',
+                      description: '适配 NFS / CephFS / Longhorn 等跨节点共享存储',
+                    },
+                  ]}
+                  onChange={value => {
+                    setDraft(cur => ({ ...cur, workspaceStorageAccessMode: value as ClusterWorkspaceStorageAccessMode }))
+                    setError(null)
+                  }}
+                />
+              </FormField>
+              <FormField
+                label="复用已有 PVC 名称（可选）"
+                htmlFor={`${formId}-existing-pvc`}
+                hint="留空则自动创建共享 PVC；若填写集群内已存在的 PVC，将直接挂载且删除集群时绝不删除该卷。"
+              >
+                <input
+                  id={`${formId}-existing-pvc`}
+                  className="mono"
+                  maxLength={253}
+                  placeholder="留空则自动创建"
+                  value={draft.existingPvcName}
+                  onChange={event => {
+                    setDraft(cur => ({ ...cur, existingPvcName: event.target.value }))
+                    setError(null)
+                  }}
+                />
+              </FormField>
+            </div>
+            <div className="profile-fields">
+              <FormField label="StorageClass（可选）" htmlFor={`${formId}-sc`} hint="留空则使用集群默认 StorageClass；复用已有 PVC 时可不填。">
+                <input
+                  id={`${formId}-sc`}
+                  className="mono"
+                  maxLength={120}
+                  placeholder="例如：local-path"
+                  value={draft.storageClassName}
+                  onChange={event => setDraft(cur => ({ ...cur, storageClassName: event.target.value }))}
+                />
+              </FormField>
+              <FormField label="容量 GiB" required={!draft.existingPvcName.trim()} htmlFor={`${formId}-size`}>
+                <input
+                  id={`${formId}-size`}
+                  type="number"
+                  min={1}
+                  max={1024}
+                  value={draft.storageSizeGiB}
+                  onChange={event => {
+                    setDraft(cur => ({ ...cur, storageSizeGiB: event.target.value }))
+                    setError(null)
+                  }}
+                />
+              </FormField>
+            </div>
+          </>
         ) : null}
 
         {hasAnyPool ? (

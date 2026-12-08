@@ -149,7 +149,8 @@ export function WorkspaceRail({
 
   const query = search.trim().toLowerCase()
   const hasQuery = query.length > 0
-  const projectMap = new Map(projects.map((item) => [item.id, item]))
+  const visibleProjects = projects.filter((item) => !item.isPersonal && item.id !== 'personal')
+  const projectMap = new Map(visibleProjects.map((item) => [item.id, item]))
   const machineIds = new Set(machines.map((item) => item.id))
   const machineMap = new Map(machines.map((item) => [item.id, item]))
   const allSessionsById = new Map(sessions.map((item) => [item.id, item]))
@@ -330,7 +331,7 @@ export function WorkspaceRail({
       sessions: hasQuery ? (matchingSessions.length > 0 ? matchingSessions : machineSessions) : machineSessions,
     }]
   })
-  const visibleProjectGroups = projects.flatMap((project) => {
+  const visibleProjectGroups = visibleProjects.flatMap((project) => {
     const projectAgents = projectAgentsByProject.get(project.id) ?? []
     const projectAgentTree = buildResidentAgentTree(projectAgents)
     const matchingAgentTree = filterResidentTree(projectAgentTree)
@@ -770,7 +771,7 @@ export function WorkspaceRail({
   const showCollapsedDivider =
     collapsed &&
     showProjects &&
-    projects.length > 0 &&
+    visibleProjects.length > 0 &&
     showMachines &&
     (machines.length > 0 || (remoteActive && Boolean(remote?.devices.length)))
 
@@ -867,7 +868,7 @@ export function WorkspaceRail({
       <div className="rail-resources">
         {collapsed ? (
           <>
-            {showProjects ? projects.map((project) => (
+            {showProjects ? visibleProjects.map((project) => (
               <Tooltip
                 key={project.id}
                 side="right"
@@ -1124,7 +1125,7 @@ export function WorkspaceRail({
               <p className="rail-hint" role="status">勾选上方图标以展示项目、机器或归档会话。</p>
             ) : noSearchResults ? (
               <p className="rail-hint" role="status">没有匹配的工作区资源</p>
-            ) : !machines.length && (!remoteActive || !remote?.devices.length) && !projects.length && !hasQuery ? (
+            ) : !machines.length && (!remoteActive || !remote?.devices.length) && !visibleProjects.length && !hasQuery ? (
               <p className="rail-hint">前往「设备」接入电脑。</p>
             ) : null}
           </>

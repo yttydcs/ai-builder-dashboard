@@ -77,8 +77,15 @@ export function ClusterMachinePanel({
   const provisioningReplicas = status?.provisioningReplicas ?? 0
   const minReplicas = cfg?.minReplicas ?? 0
   const idleTtlSeconds = cfg?.idleTtlSeconds ?? 600
+  const pvcAccessLabel = cfg?.workspaceStorageAccessMode === 'rwx' ? '多节点共享 RWX' : '单节点共享 RWO'
+  const pvcDetailParts = cfg?.workspaceStorage === 'pvc'
+    ? [
+        pvcAccessLabel,
+        cfg.existingPvcName ? `复用 ${cfg.existingPvcName}` : cfg.storageSizeGiB ? `${cfg.storageSizeGiB} GiB` : '',
+      ].filter(Boolean)
+    : []
   const storageLabel = cfg?.workspaceStorage === 'pvc'
-    ? `PVC 持久卷${cfg.storageSizeGiB ? ` (${cfg.storageSizeGiB} GiB)` : ''}`
+    ? `PVC 共享卷 (${pvcDetailParts.join(' · ')})`
     : '平台加密归档'
   const workers = status?.workers ?? []
 

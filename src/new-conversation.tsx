@@ -1,10 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { CloudSkillSummary } from './cloud-skill-contract'
-import { ArrowUpRight, Boxes, Folder, FolderKanban, GitBranch, MessageSquarePlus, Monitor, Plus, Terminal, UserRound, X } from 'lucide-react'
-import type { ComposerAttachmentItem, Machine, MessageAttachment, MessageInput, OpenSession, Project, ProjectDetail, Session, StartConversationInput } from './types'
-import { buildCloudSkillTokens, canCreateProjectSession, canManageProject, defaultManagedProjectRoot, deriveSessionTitle, isDirectoryWithinRoots, mergeComposerTokens, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
+import { ArrowUpRight, Boxes, FolderKanban, MessageSquarePlus, Monitor, Plus, Terminal, UserRound, X } from 'lucide-react'
+import type {
+  ComposerAttachmentItem,
+  CreateWorkspaceInput,
+  Machine,
+  MessageAttachment,
+  MessageInput,
+  OpenSession,
+  Project,
+  ProjectDetail,
+  Session,
+  StartConversationInput,
+  Workspace,
+  WorkspaceProbeResponse,
+} from './types'
+import { buildCloudSkillTokens, canCreateProjectSession, canManageProject, defaultManagedProjectRoot, deriveSessionTitle, isDirectoryWithinRoots, mergeComposerTokens, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
 import type { ComposerReferenceOption } from './composer-helpers'
+import { isPersonalWorkspace } from './workspace-contract'
 import { catalogAutoRefreshSignal, describeCatalogStatus, hasModelSettingsFailure, isClusterOwner, isModelSettingsUnloaded } from './catalog-status'
 import type { CatalogCacheEntry, EnsureCatalogFn } from './catalog-status'
 import { Composer } from './composer'
@@ -12,9 +26,12 @@ import { harnessLabel } from './harness-label'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { isCapacityBlockingSession } from './session-state'
-import { Button, Notice, PresenceDot, Tooltip } from './ui'
+import { Button, Notice, PresenceDot } from './ui'
 import { HarnessIcon } from './harness-icon'
 import { clusterReplicaSummary, MachineIcon } from './machine-icon'
+import { WorkspacePicker } from './workspace-picker'
+import type { WorkspacePickerItem } from './workspace-picker'
+import { CreateMainWorkspaceModal, DeriveBranchWorkspaceModal } from './workspace-modals'
 
 export const QUICK_START_PROMPTS = [
   {
@@ -43,6 +60,7 @@ export type NewConversationSnapshot = {
   projectId: string
   machineId: string
   harnessId: string
+  workspaceId?: string
   cwd: string
   modelId: string
   modelReviewed: boolean
@@ -51,6 +69,7 @@ export type NewConversationSnapshot = {
   nativeChoices?: { scope: string; values: Record<string, string> }
   attachments?: ComposerAttachmentItem[]
   resolvedMachineId?: string
+  resolvedWorkspaceId?: string
   resolvedCwd?: string
 }
 export type NewConversationDraftSnapshot = NewConversationSnapshot
@@ -59,6 +78,8 @@ type Props = {
   machines: Machine[]
   sessions: Session[]
   projects: Project[]
+  workspaces?: readonly Workspace[]
+  workspacesLoading?: boolean
   cloudSkills?: readonly CloudSkillSummary[]
   projectDetails: Record<string, ProjectDetail>
   currentUserId?: string
@@ -71,6 +92,7 @@ type Props = {
   initialProjectId?: string
   initialMachineId?: string
   initialHarnessId?: string
+  initialWorkspaceId?: string
   initialCwd?: string
   initialModelId?: string
   requireModelReview?: boolean
@@ -78,6 +100,10 @@ type Props = {
   resumeTitle?: string
   onClearResume?: () => void
   onLoadProject: (projectId: string) => void
+  onLoadWorkspaces?: (params: { projectId?: string; machineId?: string }) => void
+  onEnsurePersonalWorkspace?: (machineId: string) => Promise<Workspace | null>
+  onCreateWorkspace?: (input: CreateWorkspaceInput) => Promise<Workspace>
+  onProbeMachine?: (machineId: string, cwd?: string, signal?: AbortSignal) => Promise<WorkspaceProbeResponse>
   inspectCache: Record<string, CatalogCacheEntry>
   onEnsureCatalog: EnsureCatalogFn
   onStart: (input: StartConversationInput, message: MessageInput) => Promise<boolean>
@@ -101,6 +127,8 @@ export function NewConversationPage({
   machines,
   sessions,
   projects,
+  workspaces = [],
+  workspacesLoading = false,
   cloudSkills,
   projectDetails,
   currentUserId,
@@ -113,6 +141,7 @@ export function NewConversationPage({
   initialProjectId = '',
   initialMachineId = '',
   initialHarnessId = '',
+  initialWorkspaceId = '',
   initialCwd = '',
   initialModelId = '',
   requireModelReview = false,
@@ -120,6 +149,10 @@ export function NewConversationPage({
   resumeTitle,
   onClearResume,
   onLoadProject,
+  onLoadWorkspaces,
+  onEnsurePersonalWorkspace,
+  onCreateWorkspace,
+  onProbeMachine,
   inspectCache,
   onEnsureCatalog,
   onStart,
@@ -138,24 +171,24 @@ export function NewConversationPage({
   workspaceActions,
   showTitle = true,
 }: Props) {
+  const visibleProjects = useMemo(
+    () => projects.filter((item) => !item.isPersonal && item.id !== 'personal'),
+    [projects],
+  )
   const [projectId, setProjectId] = useState(() => snapshot?.projectId ?? initialProjectId)
   const [machineId, setMachineId] = useState(() => snapshot?.machineId ?? initialMachineId)
   const [harnessId, setHarnessId] = useState(() => snapshot?.harnessId ?? initialHarnessId)
+  const [workspaceId, setWorkspaceId] = useState(() => snapshot?.workspaceId ?? initialWorkspaceId)
   const [cwd, setCwd] = useState(() => snapshot?.cwd ?? initialCwd)
   const [modelId, setModelId] = useState(() => snapshot?.modelId ?? initialModelId)
   const [modelReviewed, setModelReviewed] = useState(() => snapshot?.modelReviewed ?? !requireModelReview)
-  const [worktree, setWorktree] = useState(() => {
-    if (snapshot?.worktree !== undefined) return Boolean(snapshot.worktree)
-    const initialProj = initialProjectId
-      ? (projectDetails[initialProjectId]?.project ?? projects.find((item) => item.id === initialProjectId))
-      : undefined
-    return Boolean(initialProj?.defaultWorktree)
-  })
-  const worktreeTouchedRef = useRef(snapshot?.worktree !== undefined)
+  const [workspaceModal, setWorkspaceModal] = useState<'derive' | 'create-main' | null>(null)
+  const [ensuredPersonalWorkspace, setEnsuredPersonalWorkspace] = useState<Record<string, Workspace>>({})
+  const ensuredPersonalAttemptedRef = useRef<Set<string>>(new Set())
   const [autoApprove, setAutoApprove] = useState(() => {
     if (snapshot?.autoApprove !== undefined) return Boolean(snapshot.autoApprove)
     const initialProj = initialProjectId
-      ? (projectDetails[initialProjectId]?.project ?? projects.find((item) => item.id === initialProjectId))
+      ? (projectDetails[initialProjectId]?.project ?? visibleProjects.find((item) => item.id === initialProjectId))
       : undefined
     return Boolean(initialProj?.defaultAutoApprove)
   })
@@ -174,6 +207,10 @@ export function NewConversationPage({
   onSnapshotChangeRef.current = onSnapshotChange
   const hasSnapshotRef = useRef(Boolean(snapshot))
   hasSnapshotRef.current = Boolean(snapshot)
+  const onLoadWorkspacesRef = useRef(onLoadWorkspaces)
+  onLoadWorkspacesRef.current = onLoadWorkspaces
+  const onEnsurePersonalWorkspaceRef = useRef(onEnsurePersonalWorkspace)
+  onEnsurePersonalWorkspaceRef.current = onEnsurePersonalWorkspace
 
   useEffect(() => {
     mountedRef.current = true
@@ -195,6 +232,10 @@ export function NewConversationPage({
   }, [initialHarnessId])
 
   useEffect(() => {
+    if (!hasSnapshotRef.current && initialWorkspaceId) setWorkspaceId(initialWorkspaceId)
+  }, [initialWorkspaceId])
+
+  useEffect(() => {
     if (!hasSnapshotRef.current && initialCwd) setCwd(initialCwd)
   }, [initialCwd])
 
@@ -206,13 +247,10 @@ export function NewConversationPage({
     if (projectId) onLoadProject(projectId)
   }, [projectId, onLoadProject])
 
-  const activeProject = projects.find((item) => item.id === projectId)
+  const activeProject = visibleProjects.find((item) => item.id === projectId)
   const activeProjectDetail = projectId ? projectDetails[projectId] : undefined
   const projectDefaultAutoApprove = Boolean(
     projectId && (activeProjectDetail?.project.defaultAutoApprove ?? activeProject?.defaultAutoApprove),
-  )
-  const projectDefaultWorktree = Boolean(
-    projectId && (activeProjectDetail?.project.defaultWorktree ?? activeProject?.defaultWorktree),
   )
 
   useEffect(() => {
@@ -220,12 +258,6 @@ export function NewConversationPage({
       setAutoApprove(projectDefaultAutoApprove)
     }
   }, [projectId, projectDefaultAutoApprove])
-
-  useEffect(() => {
-    if (!worktreeTouchedRef.current) {
-      setWorktree(projectDefaultWorktree)
-    }
-  }, [projectId, projectDefaultWorktree])
   const activeCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const session of sessions) {
@@ -288,6 +320,68 @@ export function NewConversationPage({
   const effectiveMachineId = machineId || machineSelection.machine?.id || ''
 
   const selectedMachine = scopedMachines.find((item) => item.id === effectiveMachineId)
+  const machineOnline = Boolean(selectedMachine && selectedMachine.online && !selectedMachine.revoked)
+
+  const mergedWorkspaces = useMemo(() => {
+    const byId = new Map<string, Workspace>()
+    for (const ws of workspaces) byId.set(ws.id, ws)
+    for (const ws of Object.values(ensuredPersonalWorkspace)) {
+      if (!byId.has(ws.id)) byId.set(ws.id, ws)
+    }
+    return [...byId.values()]
+  }, [workspaces, ensuredPersonalWorkspace])
+
+  const scopedWorkspaces = useMemo(() => {
+    if (!selectedMachine) return []
+    return mergedWorkspaces
+      .filter((ws) => {
+        if (ws.machineId !== selectedMachine.id || ws.status === 'deleting') return false
+        if (!projectId) return isPersonalWorkspace(ws)
+        return ws.projectId === projectId && !ws.isPersonal
+      })
+      .sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'main' ? -1 : 1
+        if (a.kind === 'main' && Boolean(a.isDefault) !== Boolean(b.isDefault)) {
+          return a.isDefault ? -1 : 1
+        }
+        if (a.kind === 'branch') return b.updatedAt.localeCompare(a.updatedAt)
+        return a.name.localeCompare(b.name)
+      })
+  }, [mergedWorkspaces, selectedMachine, projectId])
+
+  useEffect(() => {
+    if (!effectiveMachineId || !onLoadWorkspacesRef.current) return
+    onLoadWorkspacesRef.current({
+      projectId: projectId || 'personal',
+      machineId: effectiveMachineId,
+    })
+  }, [projectId, effectiveMachineId])
+
+  const hasPersonalDefaultOnMachine = useMemo(
+    () => scopedWorkspaces.some((ws) => isPersonalWorkspace(ws) && ws.kind === 'main' && ws.isDefault),
+    [scopedWorkspaces],
+  )
+
+  useEffect(() => {
+    if (projectId || !selectedMachine || !machineOnline || hasPersonalDefaultOnMachine) return
+    const ensureFn = onEnsurePersonalWorkspaceRef.current
+    if (!ensureFn) return
+    const attemptKey = selectedMachine.id
+    if (ensuredPersonalAttemptedRef.current.has(attemptKey)) return
+    ensuredPersonalAttemptedRef.current.add(attemptKey)
+    let cancelled = false
+    void ensureFn(selectedMachine.id)
+      .then((ws) => {
+        if (cancelled || !mountedRef.current || !ws) return
+        setEnsuredPersonalWorkspace((current) => ({ ...current, [selectedMachine.id]: ws }))
+      })
+      .catch(() => {
+        // Keep machine root fallback usable if personal workspace ensure fails transiently.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, selectedMachine, machineOnline, hasPersonalDefaultOnMachine])
 
   const directoryChoices = useMemo(() => {
     if (!selectedMachine) return []
@@ -321,29 +415,72 @@ export function NewConversationPage({
     return []
   }, [selectedMachine, projectId, activeProjectDetail, initialCwd, initialMachineId, currentUserId])
 
+  const workspacePickerItems: WorkspacePickerItem[] = useMemo(() => {
+    if (!selectedMachine) return []
+    const items: WorkspacePickerItem[] = scopedWorkspaces.map((ws) => ({
+      key: ws.id,
+      workspaceId: ws.id,
+      name: ws.name,
+      kind: ws.kind,
+      path: ws.path,
+      branchName: ws.branchName,
+      originLabel: ws.parentWorkspaceName || (ws.originPath ? summarizeDirectoryLabel(ws.originPath) : undefined),
+      isDefault: ws.isDefault,
+      disabled: ws.status !== 'ready',
+      workspace: ws,
+    }))
+    for (const choice of directoryChoices) {
+      const alreadyListed = items.some((item) => sameDirectoryPath(item.path, choice.value, selectedMachine.os))
+      if (!alreadyListed) {
+        items.push({
+          key: `path:${choice.value}`,
+          name: choice.label,
+          kind: 'main',
+          path: choice.value,
+        })
+      }
+    }
+    return items
+  }, [selectedMachine, scopedWorkspaces, directoryChoices])
+
+  const selectedWorkspaceItem = useMemo(() => {
+    if (!selectedMachine) return undefined
+    if (workspaceId) {
+      return workspacePickerItems.find((item) => item.workspaceId === workspaceId)
+    }
+    if (cwd) {
+      return workspacePickerItems.find((item) => sameDirectoryPath(item.path, cwd, selectedMachine.os))
+    }
+    return workspacePickerItems.find((item) => item.kind === 'main' && item.isDefault && !item.disabled)
+      ?? workspacePickerItems.find((item) => item.kind === 'main' && !item.disabled)
+      ?? workspacePickerItems.find((item) => !item.disabled)
+      ?? workspacePickerItems[0]
+  }, [selectedMachine, workspaceId, cwd, workspacePickerItems])
+
+  const effectiveWorkspaceId = selectedWorkspaceItem?.workspaceId ?? ''
   const effectiveCwd = useMemo(() => {
+    if (workspaceId && selectedWorkspaceItem) return selectedWorkspaceItem.path
     if (cwd) return cwd
-    return directoryChoices[0]?.value ?? ''
-  }, [cwd, directoryChoices])
+    return selectedWorkspaceItem?.path ?? directoryChoices[0]?.value ?? ''
+  }, [workspaceId, selectedWorkspaceItem, cwd, directoryChoices])
 
   useEffect(() => {
     onSnapshotChangeRef.current?.({
       projectId,
       machineId,
       harnessId,
+      ...(workspaceId ? { workspaceId } : {}),
       cwd,
       modelId,
       modelReviewed,
-      ...(worktreeTouchedRef.current ? { worktree } : worktree ? { worktree: true } : {}),
       ...(autoApproveTouchedRef.current ? { autoApprove } : autoApprove ? { autoApprove: true } : {}),
       nativeChoices,
       ...(attachments.length ? { attachments } : {}),
       ...(effectiveMachineId ? { resolvedMachineId: effectiveMachineId } : {}),
+      ...(effectiveWorkspaceId ? { resolvedWorkspaceId: effectiveWorkspaceId } : {}),
       ...(effectiveCwd ? { resolvedCwd: effectiveCwd } : {}),
     })
-  }, [projectId, machineId, harnessId, cwd, modelId, modelReviewed, worktree, autoApprove, nativeChoices, attachments, effectiveMachineId, effectiveCwd])
-
-  const effectiveWorktree = !resumeSessionId && worktree
+  }, [projectId, machineId, harnessId, workspaceId, cwd, modelId, modelReviewed, autoApprove, nativeChoices, attachments, effectiveMachineId, effectiveWorkspaceId, effectiveCwd])
 
   const effectiveHarnessId = useMemo(() => {
     if (!selectedMachine) return ''
@@ -359,10 +496,14 @@ export function NewConversationPage({
 
   const selectedHarness = selectedMachine?.harnesses.find((item) => item.id === effectiveHarnessId)
   const selectedHarnessLabel = selectedHarness ? harnessLabel(selectedHarness, selectedMachine?.harnesses ?? []) : ''
-  const cwdAllowed = Boolean(effectiveCwd && selectedMachine && (projectId
-    ? directoryChoices.some((item) => item.value === effectiveCwd)
-    : isDirectoryWithinRoots(effectiveCwd, selectedMachine.roots, selectedMachine.os)))
-  const machineOnline = Boolean(selectedMachine && selectedMachine.online && !selectedMachine.revoked)
+  const cwdAllowed = Boolean(
+    selectedMachine && (
+      (effectiveWorkspaceId && selectedWorkspaceItem && !selectedWorkspaceItem.disabled) ||
+      (!effectiveWorkspaceId && !workspaceId && effectiveCwd && (projectId
+        ? directoryChoices.some((item) => item.value === effectiveCwd)
+        : isDirectoryWithinRoots(effectiveCwd, selectedMachine.roots, selectedMachine.os)))
+    ),
+  )
   const machineActiveCount = selectedMachine ? activeCounts.get(selectedMachine.id) ?? 0 : 0
   const effectiveMachineCapacity = selectedMachine
     ? (selectedMachine.kind === 'kubernetes_cluster'
@@ -423,13 +564,13 @@ export function NewConversationPage({
   const personalScopeValue = '__personal__'
   const projectOptions: ChoiceOption<string>[] = useMemo(() => [
     { value: personalScopeValue, label: '个人对话', icon: <UserRound size={13} /> },
-    ...projects.map((project) => ({
+    ...visibleProjects.map((project) => ({
       value: project.id,
       label: project.name,
       description: project.myRole === 'viewer' ? '只读权限，不可创建会话' : undefined,
       icon: <FolderKanban size={13} />,
     })),
-  ], [projects])
+  ], [visibleProjects])
 
   const machineOptions: ChoiceOption<string>[] = useMemo(() => scopedMachines.map((machine) => {
     const isOnline = machine.online && !machine.revoked
@@ -471,13 +612,6 @@ export function NewConversationPage({
       icon: <HarnessIcon harness={item} />,
     })), [selectedMachine])
 
-  const directoryOptions: ChoiceOption<string>[] = useMemo(() => directoryChoices.map((item) => ({
-    value: item.value,
-    label: item.label,
-    description: item.description,
-    icon: <Folder size={13} />,
-  })), [directoryChoices])
-
   async function handleSubmit(message: MessageInput): Promise<boolean> {
     if (!ready || isSubmitting || submitLock.current || !selectedMachine || !selectedHarness) return false
     submitLock.current = true
@@ -494,10 +628,10 @@ export function NewConversationPage({
         cwd: effectiveCwd,
         title: resumeTitle ? `${resumeTitle} · 继续` : deriveSessionTitle(message.text, attachmentFallback),
         ...(projectId ? { projectId } : {}),
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(message.modelId ? { modelId: message.modelId } : {}),
         ...(message.configOptions ? { configOptions: message.configOptions } : {}),
         ...(resumeSessionId ? { resumeSessionId } : {}),
-        ...(effectiveWorktree ? { worktree: true } : projectDefaultWorktree ? { worktree: false } : {}),
         autoApprove: effectiveAutoApprove,
       }
       const nextMessage: MessageInput = effectiveAutoApprove ? { ...message, autoApprove: true } : message
@@ -525,6 +659,7 @@ export function NewConversationPage({
         title: resumeTitle ? `${resumeTitle} · 继续` : '继续原生对话',
         resumeSessionId,
         ...(projectId ? { projectId } : {}),
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(validModelId ? { modelId: validModelId } : {}),
         ...(Object.keys(composerConfiguration.values).length ? { configOptions: composerConfiguration.values } : {}),
         autoApprove: effectiveAutoApprove,
@@ -578,6 +713,17 @@ export function NewConversationPage({
     statusWarning = <Notice tone="warning">所选机器未配置允许的工作目录。</Notice>
   }
 
+  const canDeriveWorkspace = Boolean(!resumeSessionId && selectedMachine && onCreateWorkspace && !viewerBlocked)
+  const canCreateMainWorkspace = Boolean(
+    !resumeSessionId &&
+    selectedMachine &&
+    onCreateWorkspace &&
+    !viewerBlocked &&
+    (!projectId || canCreateProjectSession(activeProject?.myRole)),
+  )
+  const isClusterMachine = selectedMachine?.kind === 'kubernetes_cluster'
+  const showWorkspacePicker = Boolean(selectedMachine && (workspacePickerItems.length > 0 || canDeriveWorkspace || canCreateMainWorkspace))
+
   const contextControls = (
     <div className="new-chat-pickers">
       <SelectControl
@@ -593,6 +739,7 @@ export function NewConversationPage({
           setProjectId(nextProjectId)
           setMachineId('')
           setHarnessId('')
+          setWorkspaceId('')
           setCwd('')
           setModelId('')
           autoApproveTouchedRef.current = false
@@ -613,50 +760,33 @@ export function NewConversationPage({
         onChange={(next) => {
           setMachineId(next)
           setHarnessId('')
+          setWorkspaceId('')
           setCwd('')
           setModelId('')
           setError(null)
         }}
         footerAction={!projectId ? { label: '管理执行机器…', onSelect: onOpenMachines } : undefined}
       />
-      {directoryChoices.length > 0 ? (
+      {showWorkspacePicker ? (
         <span className="picker-host">
-          <SelectControl
-            compact
-            compactTier="secondary"
-            showPopoverHeader
-            triggerIcon={<Folder size={13} />}
-            triggerTitle={effectiveCwd || undefined}
-            label="工作目录"
-            value={effectiveCwd}
-            options={directoryOptions}
-            placeholder="选择目录"
-            onChange={(next) => {
-              setCwd(next)
+          <WorkspacePicker
+            items={workspacePickerItems}
+            selectedKey={selectedWorkspaceItem?.key ?? ''}
+            loading={workspacesLoading}
+            placeholder="选择工作区"
+            onSelect={(item) => {
+              setWorkspaceId(item.workspaceId ?? '')
+              setCwd(item.path)
               setModelId('')
               setError(null)
             }}
+            onDeriveBranch={canDeriveWorkspace ? () => setWorkspaceModal('derive') : undefined}
+            deriveDisabled={!machineOnline || scopedWorkspaces.length === 0}
+            onCreateMain={canCreateMainWorkspace ? () => setWorkspaceModal('create-main') : undefined}
+            createMainLabel={isClusterMachine ? '初始化主工作区…' : '绑定主工作区目录…'}
+            createMainDisabled={!machineOnline}
           />
         </span>
-      ) : null}
-      {!resumeSessionId && selectedMachine ? (
-        <Tooltip content="默认在项目主工作目录运行（复用构建缓存）；开启后签出独立 Git Worktree 分支并行运行">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={effectiveWorktree}
-            aria-label="启用独立 Git Worktree 隔离"
-            className={`worktree-toggle-chip${effectiveWorktree ? ' is-active' : ''}`}
-            disabled={isSubmitting}
-            onClick={() => {
-              worktreeTouchedRef.current = true
-              setWorktree((current) => !current)
-            }}
-          >
-            <GitBranch size={12} aria-hidden="true" />
-            <span>Worktree</span>
-          </button>
-        </Tooltip>
       ) : null}
       <span className="composer-bar-divider" aria-hidden="true" />
       <SelectControl
@@ -862,6 +992,42 @@ export function NewConversationPage({
         ) : null}
       </div>
       </div>
+      {workspaceModal === 'derive' && selectedMachine && onCreateWorkspace ? (
+        <DeriveBranchWorkspaceModal
+          sourceWorkspaces={scopedWorkspaces}
+          defaultParentWorkspaceId={
+            selectedWorkspaceItem?.workspace?.kind === 'main'
+              ? selectedWorkspaceItem.workspace.id
+              : scopedWorkspaces.find((ws) => ws.kind === 'main')?.id ?? selectedWorkspaceItem?.workspaceId
+          }
+          projectId={projectId || undefined}
+          projectName={activeProject?.name}
+          machine={selectedMachine}
+          onSubmit={(input) => onCreateWorkspace(input)}
+          onCreated={(created) => {
+            setWorkspaceId(created.id)
+            setCwd(created.path)
+            setModelId('')
+            setError(null)
+          }}
+          close={() => setWorkspaceModal(null)}
+        />
+      ) : null}
+      {workspaceModal === 'create-main' && selectedMachine && onCreateWorkspace ? (
+        <CreateMainWorkspaceModal
+          machine={selectedMachine}
+          project={activeProject}
+          onProbeMachine={onProbeMachine}
+          onSubmit={(input) => onCreateWorkspace(input)}
+          onCreated={(created) => {
+            setWorkspaceId(created.id)
+            setCwd(created.path)
+            setModelId('')
+            setError(null)
+          }}
+          close={() => setWorkspaceModal(null)}
+        />
+      ) : null}
     </div>
   )
 }

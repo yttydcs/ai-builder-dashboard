@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, X, Zap } from 'lucide-react'
-import type { ComposerAttachmentItem, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, StartConversationInput, Token, User } from './types'
+import type { ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
 import { canCreateProjectSession, formatAttachmentSize, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
@@ -10,6 +10,8 @@ import { catalogAutoRefreshSignal } from './catalog-status'
 import type { EnsureCatalogFn, EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { GitDiffModal } from './git-diff-modal'
 export { GitDiffModal } from './git-diff-modal'
+import { WorkspaceDetailModal } from './workspace-detail-modal'
+export { WorkspaceDetailModal } from './workspace-detail-modal'
 import type { ComposerReferenceOption } from './composer-helpers'
 import { UserAvatar, isSafeAvatarUrl } from './user-avatar'
 import { sessionAttachmentUrl } from './api'
@@ -1301,7 +1303,23 @@ function ConversationContextPopover({
               <dt>目录</dt>
               <dd className="conversation-info-path mono">{session.cwd}</dd>
             </div>
-            {session.worktree ? (
+            {session.workspaceName ? (
+              <div className="conversation-info-row">
+                <dt>工作区</dt>
+                <dd className="conversation-info-harness">
+                  {session.workspaceKind === 'branch' ? <GitBranch size={12} aria-hidden="true" /> : <Folder size={12} aria-hidden="true" />}
+                  <span>{session.workspaceName}</span>
+                  {session.workspaceBranch ? <span className="conversation-info-tag mono">{session.workspaceBranch}</span> : null}
+                </dd>
+              </div>
+            ) : null}
+            {session.workspaceOriginPath ? (
+              <div className="conversation-info-row">
+                <dt>派生源</dt>
+                <dd className="conversation-info-path mono">{session.workspaceOriginPath}</dd>
+              </div>
+            ) : null}
+            {session.worktree && !session.workspaceId ? (
               <div className="conversation-info-row">
                 <dt>Worktree</dt>
                 <dd className="conversation-info-harness">
@@ -1362,6 +1380,14 @@ type ConversationProps = {
   onLoadDiff?: (signal: AbortSignal) => Promise<GitDiffResponse>
   onLoadChildDiff?: (childSessionId: string, signal: AbortSignal) => Promise<GitDiffResponse>
   onCleanupWorktree?: (force?: boolean) => Promise<void>
+  workspace?: Workspace
+  onLoadWorkspace?: (workspaceId: string, signal: AbortSignal) => Promise<Workspace>
+  onLoadWorkspaceDiff?: (workspaceId: string, signal: AbortSignal) => Promise<WorkspaceDiffResponse>
+  onMergeBackWorkspace?: (workspaceId: string, input?: MergeBackWorkspaceInput) => Promise<WorkspaceMergeBackResult>
+  onDeleteWorkspace?: (workspaceId: string, force?: boolean) => Promise<void>
+  onDeriveWorkspace?: (input: CreateBranchWorkspaceInput) => Promise<Workspace>
+  onOpenNewSessionInWorkspace?: (workspace: Workspace) => void
+  onWorkspaceMutated?: () => void
   projectName?: string
   currentUser?: User
   events: SessionEvent[]
@@ -1458,6 +1484,14 @@ function ConversationInner({
   onLoadDiff,
   onLoadChildDiff,
   onCleanupWorktree,
+  workspace,
+  onLoadWorkspace,
+  onLoadWorkspaceDiff,
+  onMergeBackWorkspace,
+  onDeleteWorkspace,
+  onDeriveWorkspace,
+  onOpenNewSessionInWorkspace,
+  onWorkspaceMutated,
   projectName,
   currentUser,
   events,
@@ -1538,7 +1572,28 @@ function ConversationInner({
   const [answered, setAnswered] = useState<Set<string>>(new Set())
   const [queuedItems, setQueuedItems] = useState<QueuedFollowup[]>([])
   const [diffTarget, setDiffTarget] = useState<{ kind: 'self' } | { kind: 'child'; sessionId: string; title: string } | null>(null)
+  const [workspaceDetailOpen, setWorkspaceDetailOpen] = useState(false)
   const [previewAttachment, setPreviewAttachment] = useState<(MessageAttachment & { platformAsset?: boolean }) | null>(null)
+
+  const effectiveWorkspace = useMemo<Workspace | null>(() => {
+    if (workspace) return workspace
+    if (!session.workspaceId) return null
+    return {
+      id: session.workspaceId,
+      projectId: session.projectId ?? '',
+      isPersonal: !session.projectId,
+      machineId: session.machineId,
+      machineName: machine?.name,
+      name: session.workspaceName || summarizeDirectoryLabel(session.cwd) || '工作区',
+      kind: session.workspaceKind ?? (session.worktree ? 'branch' : 'main'),
+      path: session.cwd,
+      originPath: session.workspaceOriginPath,
+      branchName: session.workspaceBranch || session.worktreeBranch,
+      status: 'ready',
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    }
+  }, [workspace, session, machine?.name])
   const effectiveApiOrigin = apiOrigin ?? (typeof window !== 'undefined' ? window.location.origin : '')
   const resolveAttachmentUrl = useCallback(
     (assetId: string, preview: boolean) =>
@@ -1652,6 +1707,7 @@ function ConversationInner({
     setUnknownConfirmed(false)
     setQueuedItems([])
     setDiffTarget(null)
+    setWorkspaceDetailOpen(false)
     setPreviewAttachment(null)
     setHighlightedKey(null)
     lastReportedFocusRef.current = 0
@@ -1965,6 +2021,7 @@ function ConversationInner({
           ? '等待机器恢复在线后可发送消息。'
           : '发送消息开始这次对话。'
   const showEmptyState = !items.length && (starting || !['running', 'waiting_permission'].includes(session.status))
+  const nativeOnlyArchive = machine?.clusterConfig?.workspaceStorage === 'pvc'
 
   return (
     <>
@@ -1974,7 +2031,7 @@ function ConversationInner({
           <HarnessIcon harness={harness} size={16} />
           <h2 className={showTitle ? undefined : 'sr-only'}>{session.title}</h2>
           <Status status={session.status} />
-          {session.worktree ? (
+          {!effectiveWorkspace && session.worktree ? (
             <Tooltip content={`Git Worktree 分支：${session.worktreeBranch || 'Worktree'}`}>
               <span className="worktree-pill">
                 <GitBranch size={11} aria-hidden="true" />
@@ -1986,8 +2043,8 @@ function ConversationInner({
             <Tooltip
               content={
                 session.archiveUpdatedAt
-                  ? `会话与工作区已由平台加密归档（${time(session.archiveUpdatedAt)}），跨弹性 Pod 唤醒时自动还原`
-                  : '会话与工作区已由平台加密归档，跨弹性 Pod 唤醒时自动还原'
+                  ? `${nativeOnlyArchive ? '原生会话' : '会话与工作区'}已由平台加密归档（${time(session.archiveUpdatedAt)}），跨弹性 Pod 唤醒时自动还原`
+                  : `${nativeOnlyArchive ? '原生会话' : '会话与工作区'}已由平台加密归档，跨弹性 Pod 唤醒时自动还原`
               }
             >
               <span className="platform-archive-pill">
@@ -2011,6 +2068,31 @@ function ConversationInner({
             />
           ) : null}
         </div>
+        {effectiveWorkspace ? (
+          <Tooltip
+            content={[
+              effectiveWorkspace.name,
+              effectiveWorkspace.branchName ? `分支：${effectiveWorkspace.branchName}` : null,
+              effectiveWorkspace.originPath ? `派生自：${effectiveWorkspace.originPath}` : null,
+              effectiveWorkspace.path,
+            ].filter(Boolean).join(' · ')}
+          >
+            <button
+              type="button"
+              className={`conversation-workspace-btn${effectiveWorkspace.kind === 'branch' ? ' is-branch' : ''}`}
+              aria-label={`工作区 ${effectiveWorkspace.name}`}
+              onClick={() => setWorkspaceDetailOpen(true)}
+            >
+              {effectiveWorkspace.kind === 'branch'
+                ? <GitBranch size={14} aria-hidden="true" />
+                : <Folder size={14} aria-hidden="true" />}
+              <span className="conversation-workspace-name">{effectiveWorkspace.name}</span>
+              {effectiveWorkspace.branchName && effectiveWorkspace.branchName !== effectiveWorkspace.name ? (
+                <span className="conversation-workspace-branch mono">{effectiveWorkspace.branchName}</span>
+              ) : null}
+            </button>
+          </Tooltip>
+        ) : null}
         {!hidePresenceBar && viewers && viewers.length > 0 ? (
           <SessionPresenceBar
             viewers={viewers}
@@ -2053,7 +2135,7 @@ function ConversationInner({
               <ExternalLink size={14} />
             </Button>
           ) : null}
-          {onLoadDiff ? (
+          {onLoadDiff || (effectiveWorkspace && onLoadWorkspaceDiff) ? (
             <Button
               variant="quiet"
               size="sm"
@@ -2061,7 +2143,13 @@ function ConversationInner({
               aria-label="代码变更"
               title={online ? '查看当前工作区代码变更' : '机器离线，无法读取代码变更'}
               disabled={!online || effectiveBusy}
-              onClick={() => setDiffTarget({ kind: 'self' })}
+              onClick={() => {
+                if (effectiveWorkspace && onLoadWorkspaceDiff) {
+                  setWorkspaceDetailOpen(true)
+                } else {
+                  setDiffTarget({ kind: 'self' })
+                }
+              }}
             >
               <FileDiff size={14} />
               <span className="conversation-diff-label">代码变更</span>
@@ -2582,6 +2670,43 @@ function ConversationInner({
           />
         )}
       </div>
+
+      {workspaceDetailOpen && effectiveWorkspace ? (
+        <WorkspaceDetailModal
+          key={`ws:${effectiveWorkspace.id}:${session.id}`}
+          workspace={effectiveWorkspace}
+          currentSession={session}
+          sessions={sessions}
+          machine={machine}
+          projectName={projectName}
+          readOnly={readOnly}
+          online={online}
+          loadWorkspace={onLoadWorkspace}
+          loadDiff={onLoadWorkspaceDiff}
+          onMergeBack={onMergeBackWorkspace}
+          onDeleteWorkspace={onDeleteWorkspace}
+          onDeriveWorkspace={onDeriveWorkspace}
+          onOpenSession={onOpenSession}
+          onNewSessionInWorkspace={onOpenNewSessionInWorkspace}
+          onAskAgent={!readOnly ? async (prompt) => {
+            if (canSend || canQueue) {
+              const ok = await send({ text: prompt, ...(canQueue && !canSend ? { queueIfBusy: true } : {}) })
+              if (ok) toast.success(canQueue && !canSend ? '已将工作区指令加入排队。' : '已向当前会话发送工作区指令。')
+              return ok
+            }
+            setText(prompt)
+            toast.info('已将工作区指令填入输入框。')
+            return true
+          } : undefined}
+          onWorkspaceDeleted={() => {
+            onWorkspaceMutated?.()
+          }}
+          onWorkspaceDerived={() => {
+            onWorkspaceMutated?.()
+          }}
+          close={() => setWorkspaceDetailOpen(false)}
+        />
+      ) : null}
 
       {diffTarget?.kind === 'self' && onLoadDiff ? (
         <GitDiffModal

@@ -534,4 +534,110 @@ describe('Stage 2B K8s Elastic Cluster Machine UI', () => {
     expect(restoredEl?.textContent).toContain('原生会话还原')
     expect(restoredEl?.textContent).toContain('aib-worker-cluster-k3s-1-e5f6')
   })
+
+  it('supports Mode-A shared PVC (RWO with maxReplicas > 1, RWX option, and optional existingPvcName) in ClusterMachineModal and ClusterMachinePanel', async () => {
+    const api = new PlatformApi('https://controller.example.test')
+    vi.spyOn(api, 'currentUser', 'get').mockReturnValue({ id: 'owner', name: 'Owner', email: 'owner@example.test' })
+    vi.spyOn(api, 'accountVerified', 'get').mockReturnValue(true)
+    const exampleKubeDevice: DeviceProfile = {
+      id: 'dev_k3s_example',
+      name: '示例 K3s 集群',
+      type: 'kubernetes',
+      endpoint: 'https://k3s.example.test:6443',
+      namespace: 'ai-builder-agents',
+      version: 1,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-08T00:00:00Z',
+    }
+    vi.spyOn(api, 'deviceResources').mockResolvedValue({ entries: [exampleKubeDevice], limits })
+    vi.spyOn(api, 'accountPools').mockResolvedValue({ accountPools: [] })
+    vi.spyOn(api, 'configurationVariables').mockResolvedValue({ version: 1, variables: [], builtins: [], machineOrigins: {} })
+
+    const pvcClusterMachine: Machine = {
+      ...standbyClusterMachine,
+      id: 'cluster_pvc_mode_a',
+      name: 'Mode-A K3s 共享盘集群',
+      clusterConfig: {
+        deviceResourceId: exampleKubeDevice.id,
+        namespace: 'ai-builder-agents',
+        image: 'registry.example.test/ai-builder-agent-worker:latest',
+        imagePullPolicy: 'IfNotPresent',
+        controllerUrl: 'https://controller.example.test',
+        minReplicas: 0,
+        maxReplicas: 6,
+        idleTtlSeconds: 600,
+        workspaceStorage: 'pvc',
+        workspaceStorageAccessMode: 'rwo',
+        existingPvcName: 'shared-workspaces-pvc',
+        storageSizeGiB: 40,
+      },
+    }
+    const createCluster = vi.spyOn(api, 'createClusterMachine').mockResolvedValue({ machine: pvcClusterMachine })
+    const onClusterCreated = vi.fn()
+    const close = vi.fn()
+
+    const { container } = render(
+      <EnrollmentDialog api={api} close={close} initialMode="cluster" onClusterCreated={onClusterCreated} />,
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: '创建 K8s 弹性计划' })
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /^关联 Kubernetes 集群/ }).textContent).toContain('示例 K3s 集群'),
+    )
+
+    fireEvent.change(within(dialog).getByLabelText(/集群节点名称/), { target: { value: 'Mode-A K3s 共享盘集群' } })
+    fireEvent.change(within(dialog).getByLabelText(/Worker 容器镜像/), { target: { value: 'registry.example.test/ai-builder-agent-worker:latest' } })
+    fireEvent.change(within(dialog).getByLabelText(/最大并发 Pod/), { target: { value: '6' } })
+
+    // Switch storage to PVC and verify Mode-A RWO + RWX + existingPvcName controls without blocking maxReplicas > 1
+    fireEvent.click(within(dialog).getByRole('button', { name: /Kubernetes PVC 共享持久卷/ }))
+    const accessPicker = within(dialog).getByRole('button', { name: /^PVC 访问模式/ })
+    expect(accessPicker.textContent).toContain('单节点共享 (RWO)')
+    fireEvent.click(accessPicker)
+    expect(screen.getByRole('option', { name: /单节点共享 \(RWO\)/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /多节点共享 \(RWX\)/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('option', { name: /单节点共享 \(RWO\)/ }))
+
+    fireEvent.change(within(dialog).getByLabelText(/复用已有 PVC 名称/), { target: { value: 'shared-workspaces-pvc' } })
+    expect(container.querySelectorAll('[title]')).toHaveLength(0)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建弹性集群' }))
+    await waitFor(() =>
+      expect(createCluster).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Mode-A K3s 共享盘集群',
+          clusterConfig: expect.objectContaining({
+            maxReplicas: 6,
+            workspaceStorage: 'pvc',
+            workspaceStorageAccessMode: 'rwo',
+            existingPvcName: 'shared-workspaces-pvc',
+            storageSizeGiB: 40,
+          }),
+        }),
+        expect.any(AbortSignal),
+      ),
+    )
+
+    cleanup()
+    render(
+      <MachineView
+        api={api}
+        machine={pvcClusterMachine}
+        resource={{ kind: 'machine', machineId: pvcClusterMachine.id, section: 'details' }}
+        projects={[]}
+        projectDetails={{}}
+        sessions={[]}
+        currentUserId="owner"
+        onLoadProject={vi.fn()}
+        onInspect={vi.fn()}
+        onStartChat={vi.fn()}
+        onOpenProject={vi.fn()}
+        onOpenSession={vi.fn()}
+        onNavigate={vi.fn()}
+        onBack={vi.fn()}
+        onSettings={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('PVC 共享卷 (单节点共享 RWO · 复用 shared-workspaces-pvc)')).toBeTruthy()
+  })
 })

@@ -7,6 +7,7 @@ import type {
   AuthStatus,
   ComposerAttachmentItem,
   CreateResidentAgentInput,
+  CreateWorkspaceInput,
   InspectInput,
   InspectResult,
   MessageAttachment,
@@ -26,6 +27,7 @@ import type {
   StartConversationInput,
   UpdateResidentAgentInput,
   User,
+  Workspace,
   WorkspaceFileEntry,
 } from './types'
 import type { Credential, DeviceProfile, DeviceType } from './device-resource-contract'
@@ -505,6 +507,9 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
 
   const [projects, setProjects] = useState<Project[]>([])
   const [projectsError, setProjectsError] = useState<string | null>(null)
+  const [workspacesById, setWorkspacesById] = useState<Record<string, Workspace>>({})
+  const [workspacesLoading, setWorkspacesLoading] = useState(false)
+  const workspaceList = useMemo(() => Object.values(workspacesById), [workspacesById])
   const [residentAgents, setResidentAgents] = useState<ResidentAgent[]>([])
   const [residentAgentModal, setResidentAgentModal] = useState<
     | { mode: 'create'; scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }
@@ -754,6 +759,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setPopoutClosePrompt(false)
     setProjects([])
     setProjectsError(null)
+    setWorkspacesById({})
+    setWorkspacesLoading(false)
     setResidentAgents([])
     lastResidentSyncSigRef.current = ''
     setResidentAgentModal(null)
@@ -1177,7 +1184,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     const expectedIdentity = api.identityKey
     const signal = identityAbortRef.current.signal
     try {
-      const list = await api.projects(signal)
+      const rawList = await api.projects(signal)
+      const list = rawList.filter((item) => !item.isPersonal && item.id !== 'personal')
       if (api.identityKey !== expectedIdentity || signal.aborted) return
       const validIds = new Set(list.map((item) => item.id))
       for (const id of projectLoadedRef.current) {
@@ -1215,6 +1223,73 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       }
     }
   }, [api, authPhase])
+
+  const loadWorkspaces = useCallback(async (params: { projectId?: string; machineId?: string } = {}) => {
+    if (authPhase !== 'authenticated' || api.hasLegacyCredential) return
+    const expectedIdentity = api.identityKey
+    const signal = identityAbortRef.current.signal
+    setWorkspacesLoading(true)
+    try {
+      const list = await api.listWorkspaces(params, signal)
+      if (api.identityKey !== expectedIdentity || signal.aborted) return
+      setWorkspacesById((current) => {
+        const next: Record<string, Workspace> = {}
+        const targetProjectId = params.projectId
+        const targetMachineId = params.machineId
+        for (const [id, existing] of Object.entries(current)) {
+          const matchesMachine = !targetMachineId || existing.machineId === targetMachineId
+          const matchesProject = !targetProjectId
+            ? true
+            : targetProjectId === 'personal'
+              ? Boolean(existing.isPersonal || !existing.projectId)
+              : existing.projectId === targetProjectId
+          if (!(matchesMachine && matchesProject)) {
+            next[id] = existing
+          }
+        }
+        for (const ws of list) {
+          next[ws.id] = ws
+        }
+        return next
+      })
+    } catch {
+      // Gracefully keep machine/location fallback when Controller doesn't expose /workspaces yet.
+    } finally {
+      if (api.identityKey === expectedIdentity && !signal.aborted) {
+        setWorkspacesLoading(false)
+      }
+    }
+  }, [api, authPhase])
+
+  const ensurePersonalWorkspace = useCallback(async (machineId: string): Promise<Workspace | null> => {
+    if (authPhase !== 'authenticated' || api.hasLegacyCredential) return null
+    const expectedIdentity = api.identityKey
+    const signal = identityAbortRef.current.signal
+    try {
+      const ws = await api.ensurePersonalWorkspace(machineId, signal)
+      if (api.identityKey !== expectedIdentity || signal.aborted) return null
+      setWorkspacesById((current) => ({ ...current, [ws.id]: ws }))
+      return ws
+    } catch {
+      return null
+    }
+  }, [api, authPhase])
+
+  const createWorkspaceAction = useCallback(async (input: CreateWorkspaceInput): Promise<Workspace> => {
+    const created = await api.createWorkspace(input)
+    setWorkspacesById((current) => ({ ...current, [created.id]: created }))
+    return created
+  }, [api])
+
+  const deleteWorkspaceAction = useCallback(async (workspaceId: string, force = false): Promise<void> => {
+    await api.deleteWorkspace(workspaceId, force)
+    setWorkspacesById((current) => {
+      if (!(workspaceId in current)) return current
+      const next = { ...current }
+      delete next[workspaceId]
+      return next
+    })
+  }, [api])
 
   const hasReachableNewDraft = useMemo(
     () => !isPopoutMode && workspace.tabs.some((tab) => panesOf(tab.root).some((pane) => pane.resource.kind === 'new' && (Boolean(newDrafts[pane.id]?.trim()) || Boolean(newComposeByPane[pane.id]?.attachments?.length)))),
@@ -3349,6 +3424,32 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
                 await api.cleanupSessionWorktree(session.id, force)
                 void platform.refresh().catch(() => {})
               } : undefined}
+              workspace={session.workspaceId ? workspacesById[session.workspaceId] : undefined}
+              onLoadWorkspace={!api.hasLegacyCredential ? async (workspaceId, signal) => {
+                const ws = await api.getWorkspace(workspaceId, signal)
+                setWorkspacesById((current) => ({ ...current, [ws.id]: ws }))
+                return ws
+              } : undefined}
+              onLoadWorkspaceDiff={!api.hasLegacyCredential ? (workspaceId, signal) => api.getWorkspaceDiff(workspaceId, signal) : undefined}
+              onMergeBackWorkspace={canControlSession(session) && !api.hasLegacyCredential ? (workspaceId, input) => api.mergeBackWorkspace(workspaceId, input) : undefined}
+              onDeleteWorkspace={canControlSession(session) && !api.hasLegacyCredential ? deleteWorkspaceAction : undefined}
+              onDeriveWorkspace={canControlSession(session) && !api.hasLegacyCredential ? createWorkspaceAction : undefined}
+              onOpenNewSessionInWorkspace={(ws) => {
+                open({
+                  kind: 'new',
+                  ...(!ws.isPersonal && ws.projectId ? { projectId: ws.projectId } : {}),
+                  machineId: ws.machineId,
+                  workspaceId: ws.id,
+                  cwd: ws.path,
+                }, 'tab')
+              }}
+              onWorkspaceMutated={() => {
+                void loadWorkspaces({
+                  projectId: session.projectId || 'personal',
+                  machineId: session.machineId,
+                })
+                void platform.refresh().catch(() => {})
+              }}
               projectName={project?.name}
               currentUser={activeUser}
               events={platform.eventsBySession[session.id] ?? []}
@@ -3915,6 +4016,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           machines={platform.machines}
           sessions={allSessions}
           projects={projects}
+          workspaces={workspaceList}
+          workspacesLoading={workspacesLoading}
           cloudSkills={cloudSkills}
           projectDetails={projectDetails}
           currentUserId={api.currentUser?.id}
@@ -3933,6 +4036,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
                 prev.projectId === next.projectId &&
                 prev.machineId === next.machineId &&
                 prev.harnessId === next.harnessId &&
+                prev.workspaceId === next.workspaceId &&
                 prev.cwd === next.cwd &&
                 prev.modelId === next.modelId &&
                 prev.modelReviewed === next.modelReviewed &&
@@ -3941,6 +4045,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
                 prev.nativeChoices === next.nativeChoices &&
                 prev.attachments === next.attachments &&
                 prev.resolvedMachineId === next.resolvedMachineId &&
+                prev.resolvedWorkspaceId === next.resolvedWorkspaceId &&
                 prev.resolvedCwd === next.resolvedCwd
               ) {
                 return current
@@ -3952,6 +4057,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           initialProjectId={resource.projectId}
           initialMachineId={resource.machineId}
           initialHarnessId={resource.harnessId}
+          initialWorkspaceId={resource.workspaceId}
           initialCwd={resource.cwd}
           initialModelId={resource.modelId}
           requireModelReview={resource.requireModelReview}
@@ -3962,6 +4068,10 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             setWorkspace((current) => replacePaneResource(current, pane.id, { kind: 'new' }))
           }}
           onLoadProject={(id) => loadProject(id)}
+          onLoadWorkspaces={(params) => { void loadWorkspaces(params) }}
+          onEnsurePersonalWorkspace={!api.hasLegacyCredential ? ensurePersonalWorkspace : undefined}
+          onCreateWorkspace={!api.hasLegacyCredential ? createWorkspaceAction : undefined}
+          onProbeMachine={(machineId, cwd, signal) => api.probeMachineWorkspace(machineId, cwd ? { cwd } : {}, signal)}
           inspectCache={catalogCache}
           onEnsureCatalog={ensureCatalog}
           onStart={(input, message) => startFromPane(pane.id, resource, input, message)}

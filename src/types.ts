@@ -1,6 +1,27 @@
 import type { NodeStorageReport } from './storage-contract'
+import type { GitPushPolicy, WorkspaceKind } from './workspace-contract'
 
 export type { NodeStorageReport } from './storage-contract'
+export type {
+  CreateBranchWorkspaceInput,
+  CreateMainWorkspaceInput,
+  CreateWorkspaceInput,
+  GitPushPolicy,
+  ListWorkspacesParams,
+  MergeBackWorkspaceInput,
+  UpdateWorkspaceInput,
+  Workspace,
+  WorkspaceDiffResponse,
+  WorkspaceKind,
+  WorkspaceMergeBackRepoResult,
+  WorkspaceMergeBackResult,
+  WorkspaceMergeStrategy,
+  WorkspaceNonGitChange,
+  WorkspaceRepoDiff,
+  WorkspaceRepoSnapshot,
+  WorkspaceSessionRef,
+  WorkspaceStatus,
+} from './workspace-contract'
 
 export type Capabilities = {
   prompt: boolean
@@ -24,6 +45,7 @@ export type Harness = {
 
 export type MachineKind = 'node' | 'kubernetes_cluster'
 export type ClusterWorkspaceStorage = 'platform' | 'pvc'
+export type ClusterWorkspaceStorageAccessMode = 'rwo' | 'rwx'
 export type ClusterImagePullPolicy = 'IfNotPresent' | 'Always' | 'Never'
 export type ClusterWorkerPhase = 'provisioning' | 'ready' | 'busy' | 'draining' | 'error'
 export type K8sNodePhase = 'provisioning' | 'ready' | 'offline' | 'revoked' | 'error'
@@ -39,6 +61,8 @@ export type ClusterMachineConfig = {
   maxReplicas: number
   idleTtlSeconds: number
   workspaceStorage: ClusterWorkspaceStorage
+  workspaceStorageAccessMode?: ClusterWorkspaceStorageAccessMode
+  existingPvcName?: string
   storageClassName?: string
   storageSizeGiB?: number
   accountPoolIds?: Record<string, string>
@@ -270,6 +294,11 @@ export type Session = {
   delegationDepth?: number
   routedCrossMachine?: boolean
   handoffFromSessionId?: string
+  workspaceId?: string
+  workspaceName?: string
+  workspaceKind?: WorkspaceKind
+  workspaceOriginPath?: string
+  workspaceBranch?: string
   worktree?: boolean
   worktreeBranch?: string
   autoApprove?: boolean
@@ -378,7 +407,20 @@ export type SendMessageResult = {
   envelopeId?: string
 }
 
-export type OpenSession = { machineId: string; harnessId: string; cwd: string; title: string; resumeSessionId?: string; projectId?: string; modelId?: string; configOptions?: Record<string, string>; handoffFromSessionId?: string; worktree?: boolean; autoApprove?: boolean }
+type SessionOpenOptions = {
+  harnessId: string
+  resumeSessionId?: string
+  projectId?: string
+  modelId?: string
+  configOptions?: Record<string, string>
+  handoffFromSessionId?: string
+  worktree?: boolean
+  autoApprove?: boolean
+}
+export type OpenSession = SessionOpenOptions & { title: string } & (
+  { machineId: string; cwd: string; workspaceId?: string } |
+  { workspaceId: string; machineId?: string; cwd?: string }
+)
 export type MessageInput = {
   text: string
   modelId?: string
@@ -390,7 +432,7 @@ export type MessageInput = {
   queueIfBusy?: boolean
   autoApprove?: boolean
 }
-export type StartConversationInput = Omit<OpenSession, 'title'> & { title?: string }
+export type StartConversationInput = SessionOpenOptions & { machineId: string; cwd: string; workspaceId?: string; title?: string }
 export type PermissionOption = { id: string; name: string; kind?: string }
 export type PermissionRequest = { requestId: string; title: string; options: PermissionOption[]; details?: Record<string, unknown> }
 
@@ -520,11 +562,13 @@ export type Project = {
   id: string
   name: string
   description?: string
+  isPersonal?: boolean
   defaultMachineId?: string
   defaultHarnessId?: string
   defaultModelId?: string
   defaultAutoApprove?: boolean
   defaultWorktree?: boolean
+  gitPushPolicy?: GitPushPolicy
   superAgentSessionId?: string
   gitCredentialId?: string
   gitCredentialIds?: Record<string, string>
@@ -566,6 +610,7 @@ export type CreateProjectInput = {
   description?: string
   gitCredentialId?: string
   gitCredentialIds?: Record<string, string>
+  gitPushPolicy?: GitPushPolicy
   repoManifest?: RepoManifest
   memoryLibraryIds?: string[]
   initialLocations?: ProjectLocationInput[]
@@ -578,6 +623,7 @@ export type UpdateProjectInput = {
   defaultModelId?: string
   defaultAutoApprove?: boolean
   defaultWorktree?: boolean
+  gitPushPolicy?: GitPushPolicy
   superAgentSessionId?: string
   gitCredentialId?: string
   gitCredentialIds?: Record<string, string>

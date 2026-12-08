@@ -213,10 +213,37 @@ import { MachineSettingsContractError, parseMachineResources, parseMachineSettin
 import type { MachineSettingsInput, MachineSettingsOperation } from './types'
 import { RemoteContractError, parseRemoteSettings, parseRemoteSessionResponse, parseRemoteSessions, parseRemoteDeleted, parseRemoteOperation, parseRemoteAttach, remoteObject, remoteInteger, remoteId, remoteTransportAllowed } from './remote-contract'
 import type { RemoteBinding, RemoteOpenInput, RemoteQueryInput, RemoteActionInput } from './remote-contract'
+import {
+  WorkspaceContractError,
+  gitPushPolicies,
+  parseWorkspaceDeleteResponse,
+  parseWorkspaceDiffResponse,
+  parseWorkspaceMergeBackResult,
+  parseWorkspaceResponse,
+  parseWorkspacesResponse,
+  workspaceKinds,
+} from './workspace-contract'
+import type {
+  CreateWorkspaceInput,
+  ListWorkspacesParams,
+  MergeBackWorkspaceInput,
+  UpdateWorkspaceInput,
+  Workspace,
+  WorkspaceDiffResponse,
+  WorkspaceMergeBackResult,
+} from './workspace-contract'
 import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, GitDiffFile, GitDiffResponse, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, Member, MessageInput, Model, NativeSession, NativeSessionDetail, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SendMessageResult, Session, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status = 0, readonly code = 'CONNECTION_FAILED') { super(message); this.name = 'ApiError' }
+  constructor(
+    message: string,
+    readonly status = 0,
+    readonly code = 'CONNECTION_FAILED',
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
 }
 
 export { storageContentUrl, storageMirrorUrl, storageWebdavUrl } from './storage-contract'
@@ -302,6 +329,12 @@ function parseClusterMachineConfig(value: unknown): ClusterMachineConfig {
   const data = object(value, '集群配置')
   const rawPullPolicy = data.imagePullPolicy === undefined || data.imagePullPolicy === '' ? 'IfNotPresent' : data.imagePullPolicy
   const rawStorage = data.workspaceStorage === undefined || data.workspaceStorage === '' ? 'platform' : data.workspaceStorage
+  const rawAccessMode = data.workspaceStorageAccessMode === undefined || data.workspaceStorageAccessMode === null || data.workspaceStorageAccessMode === ''
+    ? undefined
+    : oneOf(data.workspaceStorageAccessMode, ['rwo', 'rwx'] as const, 'PVC 访问模式')
+  const existingPvcName = data.existingPvcName === undefined || data.existingPvcName === null || data.existingPvcName === ''
+    ? undefined
+    : string(data.existingPvcName, '已有 PVC 名称')
   const rawIdleTtl = data.idleTtlSeconds !== undefined ? data.idleTtlSeconds : data.idleTTLSeconds
   const idleTtlSeconds = rawIdleTtl === undefined ? 600 : number(rawIdleTtl, '空闲回收时长')
   const env = data.env === undefined || data.env === null
@@ -321,6 +354,8 @@ function parseClusterMachineConfig(value: unknown): ClusterMachineConfig {
     maxReplicas: number(data.maxReplicas, '最大副本数'),
     idleTtlSeconds,
     workspaceStorage: oneOf(rawStorage, ['platform', 'pvc'] as const, '工作区存储方式'),
+    ...(rawAccessMode === undefined ? {} : { workspaceStorageAccessMode: rawAccessMode }),
+    ...(existingPvcName === undefined ? {} : { existingPvcName }),
     storageClassName: optionalString(data.storageClassName, 'StorageClass'),
     ...(data.storageSizeGiB === undefined ? {} : { storageSizeGiB: number(data.storageSizeGiB, 'PVC 容量') }),
     ...(accountPoolIds === undefined ? {} : { accountPoolIds }),
@@ -472,7 +507,14 @@ export function parseSession(value: unknown): Session {
   const queuedInboxCount = data.queuedInboxCount === undefined ? undefined : number(data.queuedInboxCount, '排队消息数')
   const delegationDepth = data.delegationDepth === undefined ? undefined : number(data.delegationDepth, '委派深度')
   const sharedAccess = data.sharedAccess === undefined || data.sharedAccess === null ? undefined : parseSharedAccess(data.sharedAccess)
-  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
+  const workspaceId = nonEmptyOptionalString(data.workspaceId, '工作区 ID')
+  const workspaceName = nonEmptyOptionalString(data.workspaceName, '工作区名称')
+  const workspaceKind = data.workspaceKind === undefined || data.workspaceKind === null || data.workspaceKind === ''
+    ? undefined
+    : oneOf(data.workspaceKind, workspaceKinds, '工作区类型')
+  const workspaceOriginPath = nonEmptyOptionalString(data.workspaceOriginPath, '工作区派生源路径')
+  const workspaceBranch = nonEmptyOptionalString(data.workspaceBranch, '工作区分支')
+  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(workspaceId ? { workspaceId } : {}), ...(workspaceName ? { workspaceName } : {}), ...(workspaceKind ? { workspaceKind } : {}), ...(workspaceOriginPath ? { workspaceOriginPath } : {}), ...(workspaceBranch ? { workspaceBranch } : {}), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
 }
 function parsePublicShareSession(value: unknown): Session {
   const data = object(value, '公开分享会话')
@@ -679,15 +721,20 @@ function parseProject(value: unknown): Project {
           string(credId, 'Git 凭据 ID'),
         ]),
       )
+  const gitPushPolicy = data.gitPushPolicy === undefined || data.gitPushPolicy === null || data.gitPushPolicy === ''
+    ? undefined
+    : oneOf(data.gitPushPolicy, gitPushPolicies, 'Git 推送策略')
   return {
     id: identifier(data.id, '项目 ID'),
     name: string(data.name, '项目名称'),
     description: optionalString(data.description, '项目说明'),
+    ...(data.isPersonal === undefined ? {} : { isPersonal: boolean(data.isPersonal, '个人默认空间标识') }),
     defaultMachineId: optionalString(data.defaultMachineId, '默认机器'),
     defaultHarnessId: optionalString(data.defaultHarnessId, '默认 Harness'),
     defaultModelId: optionalString(data.defaultModelId, '默认模型'),
     ...(data.defaultAutoApprove === undefined ? {} : { defaultAutoApprove: boolean(data.defaultAutoApprove, '默认跳过审批') }),
     ...(data.defaultWorktree === undefined ? {} : { defaultWorktree: boolean(data.defaultWorktree, '默认启用 Worktree') }),
+    ...(gitPushPolicy === undefined ? {} : { gitPushPolicy }),
     superAgentSessionId: optionalString(data.superAgentSessionId, '常驻总控会话'),
     gitCredentialId: optionalString(data.gitCredentialId, 'Git 凭据'),
     ...(gitCredentialIds === undefined ? {} : { gitCredentialIds }),
@@ -1403,10 +1450,27 @@ export class PlatformApi {
         if (!statusAllowed) {
           if (nestedErr) {
             const errorCode = string(nestedErr.code, '错误代码')
-            throw new ApiError(string(nestedErr.message, '错误说明'), response.status, errorCode)
+            const details = nestedErr.details
+            const fields = Object.fromEntries(Object.entries(nestedErr).filter(([key]) => !['code', 'message', 'details'].includes(key)))
+            const extraDetails = {
+              ...(details && typeof details === 'object' && !Array.isArray(details) ? details : {}),
+              ...fields,
+            }
+            throw new ApiError(
+              string(nestedErr.message, '错误说明'),
+              response.status,
+              errorCode,
+              Object.keys(extraDetails).length > 0 ? extraDetails : undefined,
+            )
           }
           if (obj && topLevelCode && typeof obj.message === 'string') {
-            throw new ApiError(obj.message, response.status, topLevelCode)
+            const extraDetails = Object.fromEntries(Object.entries(obj).filter(([key]) => key !== 'code' && key !== 'message'))
+            throw new ApiError(
+              obj.message,
+              response.status,
+              topLevelCode,
+              Object.keys(extraDetails).length > 0 ? extraDetails : undefined,
+            )
           }
           const error = object(object(data, '错误').error, '错误详情')
           const errorCode = string(error.code, '错误代码')
@@ -1427,7 +1491,7 @@ export class PlatformApi {
       if (fingerprint !== undefined) this.pending.delete(fingerprint)
       return result
     } catch (error) {
-      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
+      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError || signal?.aborted) throw error
       throw new ApiError('无法连接服务。请检查网络或稍后重试。')
     } finally {
@@ -2057,6 +2121,106 @@ export class PlatformApi {
     })
   }
   async open(input: OpenSession, signal?: AbortSignal): Promise<Session> { return this.request('/sessions', input, signal, parseSession) }
+  async createSession(input: OpenSession, signal?: AbortSignal): Promise<Session> { return this.open(input, signal) }
+  private workspaceContract<T>(parse: () => T): T {
+    try { return parse() } catch (caught) { if (caught instanceof WorkspaceContractError) throw new ApiError(caught.message, 0, 'INVALID_RESPONSE'); throw caught }
+  }
+  async listWorkspaces(params: ListWorkspacesParams = {}, signal?: AbortSignal): Promise<Workspace[]> {
+    const query = new URLSearchParams()
+    if (params.projectId !== undefined && params.projectId.trim()) query.set('projectId', params.projectId.trim())
+    if (params.machineId !== undefined && params.machineId.trim()) query.set('machineId', params.machineId.trim())
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    const result = await this.request(`/workspaces${suffix}`, undefined, signal, (value) => this.workspaceContract(() => parseWorkspacesResponse(value)))
+    return result.workspaces
+  }
+  async createWorkspace(input: CreateWorkspaceInput, signal?: AbortSignal): Promise<Workspace> {
+    if (!input.name.trim()) throw new ApiError('请填写工作区名称。', 400, 'INVALID_WORKSPACE_INPUT')
+    if (input.kind === 'main' && !input.machineId.trim()) throw new ApiError('请选择目标执行机器。', 400, 'INVALID_WORKSPACE_INPUT')
+    if (input.kind === 'branch' && !input.parentWorkspaceId.trim()) throw new ApiError('请选择派生源工作区。', 400, 'INVALID_WORKSPACE_INPUT')
+    const result = await this.request(
+      '/workspaces',
+      input,
+      signal,
+      (value) => this.workspaceContract(() => parseWorkspaceResponse(value)),
+      { timeoutMs: 70_000 },
+    )
+    return result.workspace
+  }
+  async ensurePersonalWorkspace(machineId: string, signal?: AbortSignal): Promise<Workspace> {
+    const trimmed = machineId.trim()
+    if (!trimmed) throw new ApiError('请选择执行机器。', 400, 'INVALID_WORKSPACE_INPUT')
+    const result = await this.request(
+      '/workspaces/ensure-personal',
+      { machineId: trimmed },
+      signal,
+      (value) => this.workspaceContract(() => parseWorkspaceResponse(value)),
+      { timeoutMs: 70_000 },
+    )
+    if (result.workspace.machineId !== trimmed) throw new ApiError('返回的个人工作区与目标机器不一致。', 0, 'INVALID_RESPONSE')
+    return result.workspace
+  }
+  async getWorkspace(id: string, signal?: AbortSignal): Promise<Workspace> {
+    const trimmed = id.trim()
+    if (!trimmed) throw new ApiError('工作区标识无效。', 400, 'INVALID_WORKSPACE_INPUT')
+    const result = await this.request(
+      `/workspaces/${encodeURIComponent(trimmed)}`,
+      undefined,
+      signal,
+      (value) => this.workspaceContract(() => parseWorkspaceResponse(value)),
+    )
+    if (result.workspace.id !== trimmed) throw new ApiError('返回的工作区与请求不一致。', 0, 'INVALID_RESPONSE')
+    return result.workspace
+  }
+  async updateWorkspace(id: string, input: UpdateWorkspaceInput, signal?: AbortSignal): Promise<Workspace> {
+    const trimmed = id.trim()
+    if (!trimmed) throw new ApiError('工作区标识无效。', 400, 'INVALID_WORKSPACE_INPUT')
+    const result = await this.request(
+      `/workspaces/${encodeURIComponent(trimmed)}`,
+      input,
+      signal,
+      (value) => this.workspaceContract(() => parseWorkspaceResponse(value)),
+      { method: 'PATCH' },
+    )
+    if (result.workspace.id !== trimmed) throw new ApiError('更新后的工作区与请求不一致。', 0, 'INVALID_RESPONSE')
+    return result.workspace
+  }
+  async deleteWorkspace(id: string, force = false, signal?: AbortSignal): Promise<{ deleted: boolean; id: string }> {
+    const trimmed = id.trim()
+    if (!trimmed) throw new ApiError('工作区标识无效。', 400, 'INVALID_WORKSPACE_INPUT')
+    const result = await this.request(
+      `/workspaces/${encodeURIComponent(trimmed)}?force=${force ? 'true' : 'false'}`,
+      undefined,
+      signal,
+      (value) => this.workspaceContract(() => parseWorkspaceDeleteResponse(value)),
+      { method: 'DELETE', timeoutMs: 70_000 },
+    )
+    if (!result.deleted || result.id !== trimmed) throw new ApiError('服务未确认删除该工作区。', 0, 'INVALID_RESPONSE')
+    return result
+  }
+  async getWorkspaceDiff(id: string, signal?: AbortSignal): Promise<WorkspaceDiffResponse> {
+    const trimmed = id.trim()
+    if (!trimmed) throw new ApiError('工作区标识无效。', 400, 'INVALID_WORKSPACE_INPUT')
+    const result = await this.request(
+      `/workspaces/${encodeURIComponent(trimmed)}/diff`,
+      undefined,
+      signal,
+      (value) => this.workspaceContract(() => parseWorkspaceDiffResponse(value)),
+      { timeoutMs: 70_000 },
+    )
+    if (result.workspaceId !== trimmed) throw new ApiError('返回的工作区变更与请求不一致。', 0, 'INVALID_RESPONSE')
+    return result
+  }
+  async mergeBackWorkspace(id: string, input: MergeBackWorkspaceInput = {}, signal?: AbortSignal): Promise<WorkspaceMergeBackResult> {
+    const trimmed = id.trim()
+    if (!trimmed) throw new ApiError('工作区标识无效。', 400, 'INVALID_WORKSPACE_INPUT')
+    return this.request(
+      `/workspaces/${encodeURIComponent(trimmed)}/merge-back`,
+      input,
+      signal,
+      (value) => this.workspaceContract(() => parseWorkspaceMergeBackResult(value)),
+      { timeoutMs: 70_000 },
+    )
+  }
   async archiveSession(id: string, signal?: AbortSignal): Promise<Session> {
     const result = await this.request(`/sessions/${encodeURIComponent(id)}/archive`, {}, signal, parseSession)
     if (result.id !== id) throw new ApiError('返回的会话与请求不一致。', 0, 'INVALID_RESPONSE')

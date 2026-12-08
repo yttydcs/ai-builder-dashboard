@@ -157,7 +157,7 @@ describe('NewConversationPage', () => {
     expect(view.container.querySelector('.new-chat-context-meta')).toBeNull()
     const scopeTrigger = screen.getByRole('button', { name: '对话范围 个人对话' })
     const machineTrigger = screen.getByRole('button', { name: '执行机器 开发电脑' })
-    const dirTrigger = screen.getByRole('button', { name: '工作目录 Projects' })
+    const dirTrigger = screen.getByRole('button', { name: '工作区 Projects' })
     const harnessTrigger = screen.getByRole('button', { name: 'Harness Codex CLI' })
     expect(scopeTrigger).toBeTruthy()
     expect(harnessTrigger).toBeTruthy()
@@ -182,8 +182,8 @@ describe('NewConversationPage', () => {
     expect(harnessTrigger.textContent).toContain('Codex CLI')
 
     fireEvent.click(dirTrigger)
-    expect(document.querySelector('.choice-picker-header')?.textContent).toBe('工作目录')
-    expect(screen.getByRole('option', { name: /Projects/ }).textContent).toContain('C:\\Projects')
+    expect(document.querySelector('.choice-picker-header')?.textContent).toBe('工作区')
+    expect(screen.getByRole('option', { name: /Projects/ }).getAttribute('data-tooltip')).toBe('C:\\Projects')
 
     fireEvent.click(screen.getByRole('button', { name: '代码审查' }))
     const textarea = screen.getByLabelText('新对话消息') as HTMLTextAreaElement
@@ -223,7 +223,7 @@ describe('NewConversationPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /^对话范围/ }))
     fireEvent.click(screen.getByRole('option', { name: '共享项目' }))
     expect((screen.getByLabelText('新对话消息') as HTMLTextAreaElement).value).toBe('检查边界条件')
-    expect(screen.getByRole('button', { name: /^工作目录/ }).textContent).toContain('仓库 A')
+    expect(screen.getByRole('button', { name: /^工作区 / }).textContent).toContain('仓库 A')
 
     fireEvent.click(screen.getByRole('button', { name: /^模型/ }))
     fireEvent.click(screen.getByRole('button', { name: '选择模型 o4-mini' }))
@@ -518,7 +518,7 @@ describe('NewConversationPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
     await screen.findByText('启动失败')
 
-    fireEvent.click(screen.getByRole('button', { name: /^工作目录/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^工作区 / }))
     fireEvent.click(screen.getByRole('option', { name: /docs/ }))
     expect(screen.queryByText('启动失败')).toBeNull()
   })
@@ -592,37 +592,45 @@ describe('NewConversationPage', () => {
     expect(screen.getByRole('button', { name: 'Harness Codex CLI' })).toBeTruthy()
   })
 
-  it('supports manual Worktree toggle and defaults managed workspaces to primary checkout until toggled', async () => {
+  it('replaces standalone Worktree toggle with unified WorkspacePicker supporting main & branch workspaces and passing workspaceId', async () => {
     const onStart = vi.fn().mockResolvedValue(true)
-    const managedProject: Project = { ...project, id: 'p-managed', name: '托管项目' }
-    const managedDetails: Record<string, ProjectDetail> = {
-      ...details,
-      'p-managed': {
-        project: managedProject,
-        members: [],
-        locations: [
-          {
-            id: 'loc-m',
-            projectId: 'p-managed',
-            machineId: 'm-1',
-            cwd: 'C:\\Projects\\.aib-workspaces\\projects\\p-managed',
-            name: '托管仓',
-            mode: 'managed',
-            syncStatus: 'ready',
-            createdAt: '2026-12-01T00:00:00Z',
-          },
-        ],
-      },
+    const mainWs = {
+      id: 'ws_main_1',
+      projectId: 'p-1',
+      isDefault: true,
+      machineId: 'm-1',
+      name: '仓库 A',
+      kind: 'main' as const,
+      path: 'C:\\Projects\\repo-a',
+      status: 'ready' as const,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    }
+    const branchWs = {
+      id: 'ws_branch_1',
+      projectId: 'p-1',
+      machineId: 'm-1',
+      name: 'feat-auth',
+      kind: 'branch' as const,
+      path: 'C:\\Projects\\.aib-workspaces\\ws_branch_1',
+      parentWorkspaceId: 'ws_main_1',
+      parentWorkspaceName: '仓库 A',
+      originPath: 'C:\\Projects\\repo-a',
+      branchName: 'ws/feat-auth',
+      status: 'ready' as const,
+      createdAt: '2026-12-02T00:00:00Z',
+      updatedAt: '2026-12-02T00:00:00Z',
     }
 
-    const view = render(
+    render(
       <NewConversationPage
         machines={[ownedMachine]}
         sessions={[]}
-        projects={[project, managedProject]}
-        projectDetails={managedDetails}
+        projects={[project]}
+        workspaces={[mainWs, branchWs]}
+        projectDetails={details}
         currentUserId="u-1"
-        draft="在独立分支实现特性"
+        draft="在分支工作区实现特性"
         onDraftChange={vi.fn()}
         initialProjectId="p-1"
         onLoadProject={vi.fn()}
@@ -636,58 +644,27 @@ describe('NewConversationPage', () => {
       />,
     )
 
-    // Attached location starts with Worktree off; toggling on forwards worktree: true
-    const toggle = screen.getByRole('switch', { name: /Worktree/ }) as HTMLButtonElement
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    expect(toggle.disabled).toBe(false)
-    fireEvent.click(toggle)
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
-    expect(onStart).toHaveBeenCalledWith(
-      expect.objectContaining({ worktree: true, projectId: 'p-1' }),
-      expect.objectContaining({ text: '在独立分支实现特性' }),
-    )
+    // No standalone Worktree boolean toggle switch anymore
+    expect(screen.queryByRole('switch', { name: /Worktree/ })).toBeNull()
 
-    // Managed project defaults to primary checkout (Worktree unchecked) and allows optional Worktree toggle
-    onStart.mockClear()
-    view.unmount()
-    render(
-      <NewConversationPage
-        machines={[ownedMachine]}
-        sessions={[]}
-        projects={[project, managedProject]}
-        projectDetails={managedDetails}
-        currentUserId="u-1"
-        draft="托管节点运行"
-        onDraftChange={vi.fn()}
-        initialProjectId="p-managed"
-        onLoadProject={vi.fn()}
-        inspectCache={{}}
-        onEnsureCatalog={vi.fn()}
-        onStart={onStart}
-        onCreateProject={vi.fn()}
-        onOpenMachines={vi.fn()}
-        onOpenProject={vi.fn()}
-        onOpenHarnesses={vi.fn()}
-      />,
-    )
-    const managedToggle = screen.getByRole('switch', { name: /启用独立 Git Worktree 隔离/ }) as HTMLButtonElement
-    expect(managedToggle.getAttribute('aria-checked')).toBe('false')
-    expect(managedToggle.disabled).toBe(false)
+    // Select branch workspace from unified WorkspacePicker
+    const picker = screen.getByRole('button', { name: '工作区 仓库 A' })
+    fireEvent.click(picker)
+    expect(screen.getByRole('group', { name: '主工作区' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: '分支工作区' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('option', { name: /feat-auth/ }))
+
+    expect(screen.getByRole('button', { name: '工作区 feat-auth' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
     await waitFor(() => expect(onStart).toHaveBeenCalledWith(
-      expect.not.objectContaining({ worktree: true }),
-      expect.objectContaining({ text: '托管节点运行' }),
+      expect.objectContaining({
+        projectId: 'p-1',
+        workspaceId: 'ws_branch_1',
+        cwd: 'C:\\Projects\\.aib-workspaces\\ws_branch_1',
+      }),
+      expect.objectContaining({ text: '在分支工作区实现特性' }),
     ))
-    await waitFor(() => expect(managedToggle.disabled).toBe(false))
-    onStart.mockClear()
-    fireEvent.click(managedToggle)
-    expect(managedToggle.getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
-    await waitFor(() => expect(onStart).toHaveBeenCalledWith(
-      expect.objectContaining({ worktree: true, projectId: 'p-managed' }),
-      expect.objectContaining({ text: '托管节点运行' }),
-    ))
+    expect(onStart.mock.calls[0]?.[0]?.worktree).toBeUndefined()
   })
 
   it('allows starting a conversation on an owned machine for a repo-only project with zero bound locations', async () => {
@@ -698,7 +675,7 @@ describe('NewConversationPage', () => {
       name: '零目录绑定项目',
       myRole: 'owner',
       repoManifest: {
-        primaryRemoteUrl: 'https://github.com/org/zero-bind.git',
+        primaryRemoteUrl: 'https://git.example.test/org/zero-bind.git',
         defaultBranch: 'main',
       },
     }
@@ -732,9 +709,8 @@ describe('NewConversationPage', () => {
     )
 
     expect(screen.getByRole('button', { name: `执行机器 ${ownedMachine.name}` })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /目录 默认工作目录（自动检出）/ })).toBeTruthy()
-    const toggle = screen.getByRole('switch', { name: /启用独立 Git Worktree 隔离/ }) as HTMLButtonElement
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('button', { name: /工作区 默认工作目录（自动检出）/ })).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: /Worktree/ })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
     await waitFor(() => expect(onStart).toHaveBeenCalledWith(
@@ -854,28 +830,35 @@ describe('NewConversationPage', () => {
     view.unmount()
   })
 
-  it('inherits project defaultWorktree when enabled and sends explicit worktree: false when manually turned off', async () => {
+  it('hides personal project sentinel from project options and auto-ensures personal default workspace on online machine', async () => {
     const onStart = vi.fn().mockResolvedValue(true)
-    const wtProject: Project = { ...project, id: 'p-wt', name: '默认隔离项目', defaultWorktree: true }
-    const wtDetails: Record<string, ProjectDetail> = {
-      ...details,
-      'p-wt': {
-        project: wtProject,
-        members: [],
-        locations: [{ ...details['p-1'].locations[0], id: 'loc-wt', projectId: 'p-wt' }],
-      },
+    const personalSentinel: Project = { ...project, id: 'personal', name: '个人项目', isPersonal: true }
+    const ensuredWs = {
+      id: 'ws_personal_default',
+      projectId: '',
+      isPersonal: true,
+      isDefault: true,
+      machineId: ownedMachine.id,
+      name: '个人默认工作区',
+      kind: 'main' as const,
+      path: 'C:\\Projects',
+      status: 'ready' as const,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
     }
+    const onEnsurePersonalWorkspace = vi.fn().mockResolvedValue(ensuredWs)
+
     render(
       <NewConversationPage
         machines={[ownedMachine]}
         sessions={[]}
-        projects={[wtProject]}
-        projectDetails={wtDetails}
+        projects={[personalSentinel, project]}
+        projectDetails={details}
         currentUserId="u-1"
-        draft="并行实现"
+        draft="个人空间任务"
         onDraftChange={vi.fn()}
-        initialProjectId="p-wt"
         onLoadProject={vi.fn()}
+        onEnsurePersonalWorkspace={onEnsurePersonalWorkspace}
         inspectCache={{}}
         onEnsureCatalog={vi.fn()}
         onStart={onStart}
@@ -885,14 +868,26 @@ describe('NewConversationPage', () => {
         onOpenHarnesses={vi.fn()}
       />,
     )
-    const wtSwitch = screen.getByRole('switch', { name: '启用独立 Git Worktree 隔离' })
-    expect(wtSwitch.getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(wtSwitch)
-    expect(wtSwitch.getAttribute('aria-checked')).toBe('false')
+
+    // Personal project sentinel never appears in scope picker
+    fireEvent.click(screen.getByRole('button', { name: /^对话范围/ }))
+    expect(screen.queryByRole('option', { name: '个人项目' })).toBeNull()
+    expect(screen.getByRole('option', { name: '个人对话' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: '共享项目' })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' })
+
+    // Personal default workspace is automatically ensured and selected
+    await waitFor(() => expect(onEnsurePersonalWorkspace).toHaveBeenCalledWith(ownedMachine.id))
+    await waitFor(() => expect(screen.getByRole('button', { name: '工作区 个人默认工作区' })).toBeTruthy())
+
     fireEvent.click(screen.getByRole('button', { name: '开始对话' }))
     await waitFor(() => expect(onStart).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 'p-wt', worktree: false }),
-      expect.objectContaining({ text: '并行实现' }),
+      expect.objectContaining({
+        machineId: ownedMachine.id,
+        workspaceId: 'ws_personal_default',
+        cwd: 'C:\\Projects',
+      }),
+      expect.objectContaining({ text: '个人空间任务' }),
     ))
   })
 })

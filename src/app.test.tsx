@@ -482,7 +482,7 @@ describe('live conversation-first workspace', () => {
     await waitFor(() => expect(fetcher.mock.calls.some(([raw, init]) => raw.endsWith('/inspect') && JSON.parse(String(init?.body)).cwd === scopedSession.cwd && JSON.parse(String(init?.body)).projectId === project.id)).toBe(true))
     fireEvent.click(screen.getByRole('tab', { name: '工作目录' }))
     fireEvent.click(within(document.querySelector('.machine-page-actions') as HTMLElement).getByRole('button', { name: '新建对话' }))
-    expect(screen.getByRole('button', { name: /^工作目录/ }).textContent).toContain('第二目录')
+    expect(screen.getByRole('button', { name: /^工作区 / }).textContent).toContain('第二目录')
     expect(screen.getByRole('button', { name: /^Harness/ }).textContent).toContain('Codex')
     expect(screen.getByRole('button', { name: /^对话范围/ }).textContent).toContain(project.name)
     expect(fetcher.mock.calls.some(([raw, init]) => raw.endsWith('/sessions') && init?.method === 'POST')).toBe(false)
@@ -961,7 +961,7 @@ describe('live conversation-first workspace', () => {
     const menu = () => within(screen.getByRole('menu'))
     fireEvent.click(compose().getByRole('button', { name: /^执行机器/ }))
     fireEvent.click(listbox().getByRole('option', { name: /第二台机器/ }))
-    fireEvent.click(compose().getByRole('button', { name: /^工作目录/ }))
+    fireEvent.click(compose().getByRole('button', { name: /^工作区 / }))
     fireEvent.click(listbox().getByRole('option', { name: /second-root/ }))
     fireEvent.click(compose().getByRole('button', { name: /^Harness/ }))
     fireEvent.click(listbox().getByRole('option', { name: /^Pi/ }))
@@ -987,7 +987,7 @@ describe('live conversation-first workspace', () => {
 
     // Verify all non-default selections and draft survived both React remounts
     expect(compose().getByRole('button', { name: /^执行机器/ }).textContent).toContain('第二台机器')
-    expect(compose().getByRole('button', { name: /^工作目录/ }).textContent).toContain('second-root')
+    expect(compose().getByRole('button', { name: /^工作区 / }).textContent).toContain('second-root')
     expect(compose().getByRole('button', { name: /^Harness/ }).textContent).toContain('Pi')
     expect(compose().getByRole('button', { name: /^模型/ }).textContent).toContain('Model Pro')
     expect(compose().getByRole('button', { name: /^思考强度/ }).textContent).toContain('深入推理')
