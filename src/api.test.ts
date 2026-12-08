@@ -1102,4 +1102,63 @@ describe('resident agents & tiered message flow contracts', () => {
     const evt = parsePlatformEvent({ id: 'evt_1', sourceId: 'esrc_sys', summary: 'Cluster reconcile failed', severity: 'critical', payload: {} })
     expect(evt.severity).toBe('critical')
   })
+
+  it('parses Session contextUsage, handoffUpToSequence, handoffMode and forwards branch handoff payload', async () => {
+    const parsed = parseSession({
+      ...session,
+      status: 'idle',
+      handoffFromSessionId: 'session-src',
+      handoffUpToSequence: 12,
+      handoffMode: 'branch',
+      contextUsage: {
+        usedTokens: 182400,
+        contextWindow: 1000000,
+        inputTokens: 140000,
+        cachedTokens: 38000,
+        outputTokens: 4400,
+        totalTokens: 182400,
+        updatedAt: '2026-12-08T10:00:00Z',
+      },
+    })
+    expect(parsed.handoffUpToSequence).toBe(12)
+    expect(parsed.handoffMode).toBe('branch')
+    expect(parsed.contextUsage).toEqual({
+      usedTokens: 182400,
+      contextWindow: 1000000,
+      inputTokens: 140000,
+      cachedTokens: 38000,
+      outputTokens: 4400,
+      totalTokens: 182400,
+      updatedAt: '2026-12-08T10:00:00Z',
+    })
+    expect(() => parseSession({ ...session, handoffMode: 'invalid-mode' })).toThrow(ApiError)
+    expect(() => parseSession({ ...session, contextUsage: { usedTokens: -1, updatedAt: '2026-12-08T10:00:00Z' } })).toThrow(ApiError)
+
+    const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/sessions') && init?.method === 'POST') {
+        return response({ ...session, id: 'session-branch-1', status: 'idle', handoffFromSessionId: 'session-src', handoffUpToSequence: 12, handoffMode: 'branch' })
+      }
+      return response({ commandId: 'cmd-branch-1' })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    await api.startConversation(
+      {
+        machineId: 'machine-1',
+        harnessId: 'codex',
+        cwd: 'C:\\Projects',
+        handoffFromSessionId: 'session-src',
+        handoffUpToSequence: 12,
+        handoffMode: 'branch',
+      },
+      { text: '探索方案 B' },
+    )
+    const postCall = fetcher.mock.calls.find(([url, init]) => String(url).endsWith('/sessions') && init?.method === 'POST')
+    expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({
+      handoffFromSessionId: 'session-src',
+      handoffUpToSequence: 12,
+      handoffMode: 'branch',
+    })
+  })
 })

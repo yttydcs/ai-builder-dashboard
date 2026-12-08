@@ -1,15 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, BookOpen, Brain, Compass, FileCode, FileText, Folder, Gauge, HardDrive, Loader2, Paperclip, RotateCw, Shield, ShieldOff, SlidersHorizontal, Square, Table2, X } from 'lucide-react'
-import type { ComposerAttachmentItem, Harness, InspectResult, MessageAttachment, MessageInput, MessageReference, Model, NativeConfigOption, Token } from './types'
+import { ArrowUp, BookOpen, FileCode, FileText, Folder, HardDrive, Loader2, Paperclip, RotateCw, ShieldOff, Square, Table2, X } from 'lucide-react'
+import type { ComposerAttachmentItem, Harness, InspectResult, MessageAttachment, MessageInput, MessageReference, Model, SessionContextUsage, Token } from './types'
 import { detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedCloudSkillIds, extractReferencedSkillIds, filterReferenceOptions, formatAttachmentSize, listActiveReferences, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
 import type { ComposerReferenceOption, ReferenceFilterKind } from './composer-helpers'
 import { describeCatalogStatus, describeModelSettingsStatus, hasModelSettingsFailure, isModelSettingsUnloaded } from './catalog-status'
 import type { EnsureCatalogOptions, ModelSettingsEntryState } from './catalog-status'
 import { WORKSPACE_DRAG_MIME } from './workspace-window-sync'
-import { SelectControl } from './select-control'
 import { ModelPicker } from './model-picker'
+import type { ModelPickerNativeOption } from './model-picker'
+import { ContextUsageIndicator } from './context-usage-indicator'
 import { HarnessIcon } from './harness-icon'
 import { MachineIcon } from './machine-icon'
 import { DeviceIcon } from './device-icon'
@@ -27,15 +28,6 @@ function isExternalFileDrag(dataTransfer: DataTransfer | null | undefined): bool
   if (types.includes(WORKSPACE_DRAG_MIME) || types.includes(REFERENCE_DRAG_MIME)) return false
   if ((dataTransfer.files?.length ?? 0) > 0) return true
   return types.includes('Files')
-}
-
-function nativeOptionIcon(option: Pick<NativeConfigOption, 'id' | 'category' | 'name'>): ReactNode {
-  const key = `${option.category ?? ''} ${option.id} ${option.name}`.toLowerCase()
-  if (/thought|think|reason|思考|推理/.test(key)) return <Brain size={13} />
-  if (/mode|模式/.test(key)) return <Compass size={13} />
-  if (/approv|permiss|sandbox|safety|安全|权限|审批/.test(key)) return <Shield size={13} />
-  if (/effort|speed|budget|verbos|速度|强度/.test(key)) return <Gauge size={13} />
-  return <SlidersHorizontal size={13} />
 }
 
 export function fitComposer(input: HTMLTextAreaElement) {
@@ -105,6 +97,8 @@ type ComposerProps = {
   onConfigurationChange?: (configuration: { values: Record<string, string>; valid: boolean }) => void
   contextControls?: ReactNode
   trailingAction?: ReactNode
+  contextUsage?: SessionContextUsage
+  onContextHandoff?: () => void
   submitLabel?: string
   autoFocus?: boolean
   inputRef?: { current: HTMLTextAreaElement | null }
@@ -272,6 +266,8 @@ export function Composer({
   onConfigurationChange,
   contextControls,
   trailingAction,
+  contextUsage,
+  onContextHandoff,
   submitLabel = '发送消息',
   autoFocus = false,
   inputRef,
@@ -1191,8 +1187,22 @@ export function Composer({
           {contextControls || showModelPicker || nativeOptions.length > 0 || (canSkipPermissions && onAutoApproveChange) || (!contextControls && inspectLoading) || showBottomAwaitingWorker || showBottomAwaitingCredentials || showBottomUnloadedRefresh ? (
             <div className="composer-context-bar">
               {contextControls}
-              {showModelPicker ? (
-                <ModelPicker models={models} value={selectedModelId} onChange={(next) => onModelChange?.(next)} harnessKey={catalog?.harnessKey} currentModelId={currentNativeModelId} disabled={disabled || active} />
+              {showModelPicker || nativeOptions.length > 0 ? (
+                <ModelPicker
+                  models={models}
+                  value={selectedModelId}
+                  onChange={(next) => onModelChange?.(next)}
+                  harnessKey={catalog?.harnessKey}
+                  currentModelId={currentNativeModelId}
+                  disabled={disabled || active}
+                  showModelList={showModelPicker}
+                  settingsLoading={modelSettingsLoading}
+                  nativeOptions={nativeOptions.map((option): ModelPickerNativeOption => ({
+                    option,
+                    value: nativeValues[option.id] ?? confirmedConfigOptions?.[option.id] ?? option.currentValue,
+                    onChange: (nextValue) => updateNativeChoices({ scope: nativeScope, values: { ...nativeValues, [option.id]: nextValue } }),
+                  }))}
+                />
               ) : !contextControls && inspectLoading ? (
                 <span className="composer-model-tag text-shimmer">正在读取模型与设置…</span>
               ) : showBottomAwaitingWorker ? (
@@ -1210,7 +1220,6 @@ export function Composer({
                   读取模型与设置
                 </Button>
               ) : null}
-              {nativeOptions.map(option => <SelectControl key={option.id} compact inlineLabel compactTier="native" showPopoverHeader triggerIcon={nativeOptionIcon(option)} label={option.name} value={nativeValues[option.id] ?? confirmedConfigOptions?.[option.id] ?? option.currentValue} options={option.options.map(choice => ({ value: choice.value, label: choice.name, description: choice.description }))} onChange={value => updateNativeChoices({ scope: nativeScope, values: { ...nativeValues, [option.id]: value } })} preferredSide="above" disabled={disabled || active} />)}
               {canSkipPermissions && onAutoApproveChange ? (
                 <Tooltip
                   content={
@@ -1236,6 +1245,7 @@ export function Composer({
             </div>
           ) : null}
           <div className="composer-submit-group">
+            <ContextUsageIndicator usage={contextUsage} onHandoff={onContextHandoff} disabled={disabled} />
             {trailingAction}
             {active ? (
               <>

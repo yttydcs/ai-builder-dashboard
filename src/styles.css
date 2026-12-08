@@ -1965,6 +1965,7 @@ button svg { flex-shrink: 0 }
 .composer-context-bar .choice-picker[data-compact-tier='model'] {
   flex: 0 2 auto;
   min-width: 88px;
+  max-width: min(300px, 100%);
 }
 .composer-context-bar .picker-host > .choice-picker {
   width: 100%;
@@ -2058,6 +2059,7 @@ button svg { flex-shrink: 0 }
   .composer-bottom { padding: 6px 9px 8px; gap: 6px }
   .composer-context-bar { gap: 3px }
   .composer-context-bar .choice-picker { max-width: min(136px, 100%) }
+  .composer-context-bar .choice-picker[data-compact-tier='model'] { max-width: min(210px, 100%) }
   .composer-bottom .choice-picker-compact .choice-picker-trigger { padding-inline: 6px; gap: 4px }
   .composer-context-bar .choice-picker[data-compact-tier='secondary'] .choice-picker-trigger {
     width: var(--composer-control-height, 32px);
@@ -2126,7 +2128,10 @@ button svg { flex-shrink: 0 }
   }
   .composer-context-bar { gap: 2px }
   .composer-context-bar .choice-picker[data-compact-tier='model'] {
-    max-width: min(118px, 100%);
+    max-width: min(132px, 100%);
+  }
+  .composer-context-bar .choice-picker[data-compact-tier='model'] .model-picker-trigger-suffix {
+    display: none;
   }
   .composer-context-bar .worktree-toggle-chip,
   .composer-context-bar .auto-approve-toggle-chip {
@@ -2188,6 +2193,163 @@ button svg { flex-shrink: 0 }
     padding: 0;
     gap: 0;
   }
+  .context-usage-trigger {
+    padding: 0 5px;
+    gap: 3px;
+    font-size: 11px;
+  }
+}
+
+/* Phase 1: Context usage mini ring indicator & popover */
+.context-usage-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.context-usage-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--composer-control-height, 32px);
+  min-height: var(--composer-control-height, 32px);
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.context-usage-trigger:hover,
+.context-usage-trigger.is-open {
+  background: var(--secondary);
+}
+.context-usage-trigger.is-neutral:hover,
+.context-usage-trigger.is-neutral.is-open {
+  color: var(--foreground);
+}
+.context-usage-trigger.is-warning {
+  color: var(--warning);
+}
+.context-usage-trigger.is-danger {
+  color: var(--destructive);
+}
+.context-usage-ring {
+  flex-shrink: 0;
+  display: block;
+}
+.context-usage-popover {
+  z-index: 1000;
+  width: 248px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+  display: grid;
+  gap: 8px;
+}
+.context-usage-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.context-usage-popover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.context-usage-badge {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+}
+.context-usage-badge.is-warning {
+  background: color-mix(in oklab, var(--warning) 16%, var(--surface));
+  color: var(--warning);
+}
+.context-usage-badge.is-danger {
+  background: color-mix(in oklab, var(--destructive) 16%, var(--surface));
+  color: var(--destructive);
+}
+.context-usage-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--secondary);
+  overflow: hidden;
+}
+.context-usage-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--muted-foreground);
+  transition: width 180ms ease;
+}
+.context-usage-bar-fill.is-warning {
+  background: var(--warning);
+}
+.context-usage-bar-fill.is-danger {
+  background: var(--destructive);
+}
+.context-usage-stats {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.context-usage-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.context-usage-stat-row dt {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.context-usage-stat-row dd {
+  margin: 0;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+.context-usage-stat-row.is-primary {
+  font-size: 12px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+}
+.context-usage-stat-row.is-primary dd {
+  font-weight: 600;
+}
+.context-usage-tip {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.context-usage-tip.is-warning {
+  color: var(--warning);
+}
+.context-usage-tip.is-danger {
+  color: var(--destructive);
+}
+.context-usage-popover-footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.context-usage-handoff-btn {
+  width: 100%;
+  justify-content: center;
 }
 
 .composer-autocomplete-popover {
@@ -2524,6 +2686,77 @@ button svg { flex-shrink: 0 }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.message-actions-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 6px;
+  margin-left: -4px;
+  opacity: 0.72;
+  transition: opacity 140ms ease;
+}
+.message-assistant:hover .message-actions-bar,
+.message-assistant:focus-within .message-actions-bar,
+.message-actions-bar:hover {
+  opacity: 1;
+}
+.message-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.message-action-btn:hover:not(:disabled) {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.message-action-btn.is-copied {
+  color: var(--success);
+}
+.handoff-cutoff-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.branch-reply-snippet {
+  padding-top: 7px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .message-actions-bar {
+    opacity: 1;
+    margin-left: 0;
+    gap: 4px;
+  }
+  .message-action-btn {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 .delegation-card {

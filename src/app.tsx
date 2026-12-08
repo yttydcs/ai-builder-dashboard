@@ -469,12 +469,13 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [memoryPaneTitles, setMemoryPaneTitles] = useState<Record<string, string>>({})
   const [projectScriptsByProject, setProjectScriptsByProject] = useState<Record<string, ScriptSummary[]>>({})
   const [projectScriptsLoading, setProjectScriptsLoading] = useState<Record<string, boolean>>({})
-  const [memorySaveSessionId, setMemorySaveSessionId] = useState<string | null>(null)
+  const [memorySaveTarget, setMemorySaveTarget] = useState<{ sessionId: string; initialContent?: string; nonce: number } | null>(null)
+  const memorySaveNonceRef = useRef(0)
   const [shareSessionId, setShareSessionId] = useState<string | null>(null)
   const [optimisticShared, setOptimisticShared] = useState<Record<string, boolean>>({})
   const [sharedOpenState, setSharedOpenState] = useState<Record<string, 'opening' | 'ready' | { error: string }>>({})
   const [retainedSharedSessions, setRetainedSharedSessions] = useState<Record<string, Session>>({})
-  const [handoffTarget, setHandoffTarget] = useState<{ sessionId: string; initialPrompt?: string } | null>(null)
+  const [handoffTarget, setHandoffTarget] = useState<{ sessionId: string; initialPrompt?: string; upToSequence?: number } | null>(null)
   const [pendingAccountAction, setPendingAccountAction] = useState<'logout' | 'connect' | null>(null)
   const [pendingLayoutClose, setPendingLayoutClose] = useState<PendingLayoutClose | null>(null)
   const [workspace, setWorkspace] = useState(createWorkspaceState)
@@ -708,7 +709,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setMemoryPaneTitles({})
     setProjectScriptsByProject({})
     setProjectScriptsLoading({})
-    setMemorySaveSessionId(null)
+    setMemorySaveTarget(null)
     setShareSessionId(null)
     setOptimisticShared({})
     setSharedOpenState({})
@@ -989,7 +990,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     else setPopoutLaunch({ mode: 'invalid' })
   }, [popoutLaunch, platform.sessionsLoaded, platform.sessions])
 
-  const activeUnreadSessionId = accountLocked || memorySaveSessionId || handoffTarget ? null : isPopoutMode
+  const activeUnreadSessionId = accountLocked || memorySaveTarget || handoffTarget ? null : isPopoutMode
     ? (authorizedPopoutSession && !view && !popoutClosePrompt ? authorizedPopoutSession.id : null)
     : (section === 'workspace' && !view && !mobileRail ? workspaceSelectedId : null)
   const unread = useSessionUnread(liveApi, platform.identityVersion, platform.sessions, platform.sessionsLoaded, platform.eventsBySession, platform.eventHistoryReady, activeUnreadSessionId)
@@ -3414,7 +3415,18 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
                   setAnswered((current) => ({ ...current, [childSessionId]: new Set([...(current[childSessionId] ?? []), requestId]) }))
                 })
               }
-              onHandoff={canControlSession(session) && !session.archivedAt ? (initialPrompt) => setHandoffTarget({ sessionId: session.id, initialPrompt }) : undefined}
+              onHandoff={canControlSession(session) && !session.archivedAt ? (handoffOptions) => {
+                if (typeof handoffOptions === 'string') {
+                  setHandoffTarget({ sessionId: session.id, initialPrompt: handoffOptions })
+                } else {
+                  setHandoffTarget({
+                    sessionId: session.id,
+                    initialPrompt: handoffOptions?.initialPrompt,
+                    upToSequence: handoffOptions?.upToSequence,
+                  })
+                }
+              } : undefined}
+              onBranchSession={canControlSession(session) && !session.archivedAt ? handoffConversation : undefined}
               onLoadDiff={(signal) => api.getSessionDiff(session.id, signal)}
               onLoadChildDiff={(childSessionId, signal) => {
                 if (shareViewToken) api.registerChildShareSession(childSessionId, session.id)
@@ -3623,7 +3635,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               leadingAction={options.dragHandle}
               workspaceActions={options.actions}
               showTitle
-              onSaveMemory={api.hasLegacyCredential ? undefined : () => setMemorySaveSessionId(session.id)}
+              onSaveMemory={api.hasLegacyCredential ? undefined : (initialContent) => setMemorySaveTarget({ sessionId: session.id, initialContent, nonce: ++memorySaveNonceRef.current })}
             />
           )}
         </SessionLivePane>
@@ -3653,24 +3665,57 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   }
 
   function renderMemorySaveDialog() {
-    if (!memorySaveSessionId || api.hasLegacyCredential) return null
-    const saveSession = allSessions.find((item) => item.id === memorySaveSessionId)
+    if (!memorySaveTarget || api.hasLegacyCredential) return null
+    const saveSession = allSessions.find((item) => item.id === memorySaveTarget.sessionId)
     if (!saveSession) return null
     const project = saveSession.projectId ? projects.find((item) => item.id === saveSession.projectId) : undefined
-    return <SaveMemoryDialog key={`${identityKey}:${saveSession.id}`} api={api} session={saveSession} projectRole={project?.myRole} events={platform.eventsBySession[saveSession.id] ?? []} onDirtyChange={markMemorySaveDirty} close={() => setMemorySaveSessionId(null)} onSaved={() => setMemorySaveSessionId(null)} />
+    return (
+      <SaveMemoryDialog
+        key={`${identityKey}:${saveSession.id}:${memorySaveTarget.nonce}`}
+        api={api}
+        session={saveSession}
+        projectRole={project?.myRole}
+        events={platform.eventsBySession[saveSession.id] ?? []}
+        initialContent={memorySaveTarget.initialContent}
+        onDirtyChange={markMemorySaveDirty}
+        close={() => setMemorySaveTarget(null)}
+        onSaved={() => setMemorySaveTarget(null)}
+      />
+    )
   }
 
-  async function handoffConversation(input: StartConversationInput, message: MessageInput): Promise<boolean> {
+  async function handoffConversation(input: StartConversationInput, message?: MessageInput): Promise<boolean> {
     const expectedIdentity = api.identityKey
     const signal = identityAbortRef.current.signal
+    const hasInitialMessage = Boolean(message && (message.text.trim() || message.attachments?.length))
+    if (!hasInitialMessage) {
+      const created = await api.open(
+        {
+          ...input,
+          title: input.title?.trim() || '分支对话',
+        },
+        signal,
+      )
+      if (api.identityKey !== expectedIdentity || signal.aborted) return false
+      setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
+      if (input.modelId) setSessionModels((current) => ({ ...current, [created.id]: input.modelId! }))
+      setHandoffTarget(null)
+      if (isPopoutMode) {
+        exitPopoutToWorkspace(created.id)
+      } else {
+        open({ kind: 'session', sessionId: created.id })
+      }
+      void platform.refresh().catch(() => {})
+      return true
+    }
     try {
-      const createdSession = await api.startConversation(input, message, {
+      const createdSession = await api.startConversation(input, message!, {
         signal,
         onCreated: (created) => {
           if (api.identityKey !== expectedIdentity || signal.aborted) return
           setStartingSessions((current) => ({ ...current, [created.id]: true }))
           setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
-          if (message.modelId) setSessionModels((current) => ({ ...current, [created.id]: message.modelId! }))
+          if (message!.modelId) setSessionModels((current) => ({ ...current, [created.id]: message!.modelId! }))
           setHandoffTarget(null)
           if (isPopoutMode) {
             exitPopoutToWorkspace(created.id)
@@ -3698,7 +3743,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           return next
         })
         setOptimisticSessions((current) => ({ ...current, [created.id]: created }))
-        setSessionDrafts((current) => ({ ...current, [created.id]: current[created.id] || message.text }))
+        setSessionDrafts((current) => ({ ...current, [created.id]: current[created.id] || message!.text }))
         setSessionStartErrors((current) => ({ ...current, [created.id]: caught.message }))
         setHandoffTarget(null)
         if (isPopoutMode) {
@@ -3720,7 +3765,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     const project = sourceSession.projectId ? projects.find((item) => item.id === sourceSession.projectId) : undefined
     return (
       <HandoffSessionModal
-        key={`${identityKey}:handoff:${sourceSession.id}:${handoffTarget.initialPrompt ?? ''}`}
+        key={`${identityKey}:handoff:${sourceSession.id}:${handoffTarget.upToSequence ?? ''}:${handoffTarget.initialPrompt ?? ''}`}
         sourceSession={sourceSession}
         machines={platform.machines}
         sessions={allSessions}
@@ -3728,6 +3773,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         projectDetail={sourceSession.projectId ? projectDetails[sourceSession.projectId] : undefined}
         currentUserId={activeUser?.id}
         initialPrompt={handoffTarget.initialPrompt}
+        upToSequence={handoffTarget.upToSequence}
         inspectCache={catalogCache}
         onLoadProject={(id) => loadProject(id)}
         onEnsureCatalog={ensureCatalog}
@@ -3795,7 +3841,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             </div>
           ) : (
             renderSessionView(authorizedPopoutSession, {
-              onReadThrough: !view && !popoutClosePrompt && !memorySaveSessionId ? (sequence) => unread.markReadThrough(authorizedPopoutSession.id, sequence) : undefined,
+              onReadThrough: !view && !popoutClosePrompt && !memorySaveTarget ? (sequence) => unread.markReadThrough(authorizedPopoutSession.id, sequence) : undefined,
               allowPopout: false,
             })
           )}
@@ -4267,7 +4313,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
 
     return renderSessionView(session, {
       paneId: pane.id,
-      onReadThrough: section === 'workspace' && pane.id === active.focusedPaneId && !view && !mobileRail && !memorySaveSessionId ? (sequence) => unread.markReadThrough(session.id, sequence) : undefined,
+      onReadThrough: section === 'workspace' && pane.id === active.focusedPaneId && !view && !mobileRail && !memorySaveTarget ? (sequence) => unread.markReadThrough(session.id, sequence) : undefined,
       actions,
       dragHandle,
       isSplit,

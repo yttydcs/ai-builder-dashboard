@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { Composer } from './composer'
@@ -335,29 +335,26 @@ describe('Composer UI interactions', () => {
       }
 
       const view = render(<ResizableComposer />)
-      const modelButton = screen.getByRole('button', { name: '模型 GPT-5 Mini' })
-      expect(modelButton.getAttribute('title')).toBeNull()
-      expect(modelButton.getAttribute('data-tooltip')).toBe('模型：GPT-5 Mini')
-      fireEvent.mouseEnter(modelButton)
-      expect(screen.getByRole('tooltip').textContent).toBe('模型：GPT-5 Mini')
-      fireEvent.mouseLeave(modelButton)
-      expect(modelButton.closest('[data-compact-tier]')?.getAttribute('data-compact-tier')).toBe('model')
-      expect(modelButton.querySelector('.choice-picker-trigger-icon svg')).toBeTruthy()
+      const unifiedTrigger = screen.getByRole('button', { name: '模型 GPT-5 Mini · Medium' })
+      expect(unifiedTrigger.getAttribute('title')).toBeNull()
+      expect(unifiedTrigger.getAttribute('data-tooltip')).toBe('模型：GPT-5 Mini · 原生思考：Medium · 模式：Code')
+      fireEvent.mouseEnter(unifiedTrigger)
+      expect(screen.getByRole('tooltip').textContent).toBe('模型：GPT-5 Mini · 原生思考：Medium · 模式：Code')
+      fireEvent.mouseLeave(unifiedTrigger)
+      expect(unifiedTrigger.closest('[data-compact-tier]')?.getAttribute('data-compact-tier')).toBe('model')
+      expect(unifiedTrigger.querySelector('.choice-picker-trigger-icon svg')).toBeTruthy()
+      // Native options are merged inside the unified popover rather than separate footer pickers
+      expect(screen.queryByRole('button', { name: '原生思考 Medium' })).toBeNull()
+      expect(screen.queryByRole('button', { name: '模式 Code' })).toBeNull()
 
-      const thinkingButton = screen.getByRole('button', { name: '原生思考 Medium' })
-      expect(thinkingButton.getAttribute('title')).toBeNull()
-      expect(thinkingButton.getAttribute('data-tooltip')).toBe('原生思考：Medium')
-      expect(thinkingButton.closest('[data-compact-tier]')?.getAttribute('data-compact-tier')).toBe('native')
-      expect(thinkingButton.querySelector('.choice-picker-trigger-icon svg')).toBeTruthy()
-
-      fireEvent.click(thinkingButton)
-      expect(document.querySelector('.choice-picker-header')?.textContent).toBe('原生思考')
-      fireEvent.click(screen.getByRole('option', { name: 'High' }))
-      expect(screen.getByRole('button', { name: '原生思考 High' }).getAttribute('data-tooltip')).toBe('原生思考：High')
-
-      const modeButton = screen.getByRole('button', { name: '模式 Code' })
-      expect(modeButton.getAttribute('data-tooltip')).toBe('模式：Code')
-      expect(modeButton.querySelector('.choice-picker-trigger-icon svg')).toBeTruthy()
+      fireEvent.click(unifiedTrigger)
+      const popover = screen.getByRole('dialog', { name: '选择模型' })
+      const thinkingGroup = within(popover).getByRole('group', { name: '原生思考' })
+      fireEvent.click(within(thinkingGroup).getByRole('button', { name: 'High' }))
+      const modeGroup = within(popover).getByRole('group', { name: '模式' })
+      fireEvent.click(within(modeGroup).getByRole('button', { name: 'Plan' }))
+      fireEvent.keyDown(popover, { key: 'Escape' })
+      expect(screen.getByRole('button', { name: '模型 GPT-5 Mini · High · Plan' }).getAttribute('data-tooltip')).toBe('模型：GPT-5 Mini · 原生思考：High · 模式：Plan')
 
       const callsBeforeResize = onConfigChange.mock.calls.length
       for (const nextWidth of [560, 420, 320, 375, 760]) {
@@ -366,8 +363,7 @@ describe('Composer UI interactions', () => {
       }
 
       expect((screen.getByLabelText('会话消息') as HTMLTextAreaElement).value).toBe('保留的草稿内容')
-      expect(screen.getByRole('button', { name: '模型 GPT-5 Mini' })).toBeTruthy()
-      expect(screen.getByRole('button', { name: '原生思考 High' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '模型 GPT-5 Mini · High · Plan' })).toBeTruthy()
       expect(onModelChange).not.toHaveBeenCalled()
       expect(onSubmit).not.toHaveBeenCalled()
       expect(onConfigChange.mock.calls.length).toBe(callsBeforeResize)
@@ -832,5 +828,64 @@ describe('Composer UI interactions', () => {
     // Removing the broken item unlocks Send with the resumed attachment ready
     fireEvent.click(screen.getByRole('button', { name: '移除附件 lost.png' }))
     await waitFor(() => expect(sendBtn.disabled).toBe(false))
+  })
+
+  it('renders context usage ring with color thresholds, compact no-window tokens, detail breakdown popover, and quick handoff', () => {
+    const onContextHandoff = vi.fn()
+    const base = {
+      value: '',
+      onChange: vi.fn(),
+      onSubmit: vi.fn(),
+      placeholder: '输入消息',
+      canSend: true,
+      onContextHandoff,
+    }
+    const view = render(<Composer {...base} />)
+    expect(screen.queryByRole('button', { name: /^上下文占用/ })).toBeNull()
+
+    // Zero tokens stays hidden without reserving space
+    view.rerender(<Composer {...base} contextUsage={{ usedTokens: 0, contextWindow: 1_000_000 }} />)
+    expect(screen.queryByRole('button', { name: /^上下文占用/ })).toBeNull()
+
+    // <70% renders neutral tone and opens breakdown popover with quick handoff
+    view.rerender(
+      <Composer
+        {...base}
+        contextUsage={{
+          usedTokens: 182_400,
+          contextWindow: 1_000_000,
+          inputTokens: 140_000,
+          cachedTokens: 38_000,
+          outputTokens: 4_400,
+          updatedAt: '2026-12-08T10:00:00Z',
+        }}
+      />,
+    )
+    const neutralTrigger = screen.getByRole('button', { name: '上下文占用 18%' })
+    expect(neutralTrigger.className).toContain('is-neutral')
+    fireEvent.click(neutralTrigger)
+    const popover = screen.getByRole('dialog', { name: '上下文占用详情' })
+    expect(within(popover).getByText('182K / 1M')).toBeTruthy()
+    expect(within(popover).getByText('140K')).toBeTruthy()
+    expect(within(popover).getByText('38K')).toBeTruthy()
+    expect(within(popover).getByText('4.4K')).toBeTruthy()
+    fireEvent.click(within(popover).getByRole('button', { name: '交接开新会话' }))
+    expect(onContextHandoff).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog', { name: '上下文占用详情' })).toBeNull()
+
+    // 70%–89% renders amber warning tone
+    view.rerender(<Composer {...base} contextUsage={{ usedTokens: 780_000, contextWindow: 1_000_000 }} />)
+    expect(screen.getByRole('button', { name: '上下文占用 78%' }).className).toContain('is-warning')
+
+    // >=90% renders red danger tone
+    view.rerender(<Composer {...base} contextUsage={{ usedTokens: 940_000, contextWindow: 1_000_000 }} />)
+    expect(screen.getByRole('button', { name: '上下文占用 94%' }).className).toContain('is-danger')
+
+    // Missing contextWindow renders compact token count with neutral indeterminate icon (no fake progress arc)
+    view.rerender(<Composer {...base} contextUsage={{ usedTokens: 42_000 }} />)
+    const noWindowTrigger = screen.getByRole('button', { name: '上下文占用 42K' })
+    expect(noWindowTrigger.className).toContain('is-neutral')
+    expect(noWindowTrigger.querySelector('svg.is-indeterminate')).toBeTruthy()
+    expect(noWindowTrigger.querySelector('circle[stroke-dasharray]')).toBeNull()
   })
 })

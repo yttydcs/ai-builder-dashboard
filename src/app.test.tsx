@@ -179,15 +179,17 @@ describe('live conversation-first workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: session.title }))
     fireEvent.click(await screen.findByRole('button', { name: /^模型 / }))
     fireEvent.click(screen.getByRole('button', { name: '选择模型 Pro' }))
-    fireEvent.click(screen.getByRole('button', { name: /^思考模式/ }))
-    fireEvent.click(screen.getByRole('option', { name: '深入' }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Pro · 默认/ }))
+    const thoughtGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '思考模式' })
+    fireEvent.click(within(thoughtGroup).getByRole('button', { name: '深入' }))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: '选择模型' }), { key: 'Escape' })
     fireEvent.change(screen.getByLabelText('会话消息'), { target: { value: '移动后发送' } })
     fireEvent.click(screen.getByRole('button', { name: '新建工作区' }))
     fireEvent.click(screen.getByRole('tab', { name: session.title }))
     fireEvent.click(screen.getByRole('button', { name: `${session.title} 面板布局` }))
     fireEvent.click(screen.getByRole('menuitem', { name: `将 ${session.title} 并入相邻标签右侧分屏` }))
     const current = within(document.querySelector('.workspace-surface:not([hidden]) .session-content') as HTMLElement)
-    expect(current.getByRole('button', { name: /^思考模式/ }).textContent).toContain('深入')
+    expect(current.getByRole('button', { name: /模型 Pro · 深入/ }).textContent).toContain('深入')
     expect((current.getByLabelText('会话消息') as HTMLTextAreaElement).value).toBe('移动后发送')
     fireEvent.click(current.getByRole('button', { name: '发送消息' }))
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.endsWith('/messages'))).toBe(true))
@@ -969,8 +971,10 @@ describe('live conversation-first workspace', () => {
     await compose().findByRole('button', { name: /^模型/ })
     fireEvent.click(compose().getByRole('button', { name: /^模型/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model Pro' }))
-    fireEvent.click(compose().getByRole('button', { name: /^思考强度/ }))
-    fireEvent.click(listbox().getByRole('option', { name: '深入推理' }))
+    fireEvent.click(compose().getByRole('button', { name: /模型 Model Pro · 标准/ }))
+    const thinkingGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '思考强度' })
+    fireEvent.click(within(thinkingGroup).getByRole('button', { name: '深入推理' }))
+    fireEvent.keyDown(screen.getByRole('dialog', { name: '选择模型' }), { key: 'Escape' })
     fireEvent.change(compose().getByLabelText('新对话消息'), { target: { value: '移动后仍完整保留的新对话' } })
 
     // Open session in a second tab, return to Tab 1, combine Tab 1 into Tab 2 split (unmounts & remounts!), then detach back to tab (unmounts & remounts again!)
@@ -990,7 +994,7 @@ describe('live conversation-first workspace', () => {
     expect(compose().getByRole('button', { name: /^工作区 / }).textContent).toContain('second-root')
     expect(compose().getByRole('button', { name: /^Harness/ }).textContent).toContain('Pi')
     expect(compose().getByRole('button', { name: /^模型/ }).textContent).toContain('Model Pro')
-    expect(compose().getByRole('button', { name: /^思考强度/ }).textContent).toContain('深入推理')
+    expect(compose().getByRole('button', { name: /^模型/ }).textContent).toContain('深入推理')
     expect((compose().getByLabelText('新对话消息') as HTMLTextAreaElement).value).toBe('移动后仍完整保留的新对话')
 
     // Start conversation (POST /sessions stays pending), re-merge pane across tabs and try clicking start again -> no duplicate POST, no tab hijack on resolve
@@ -1184,7 +1188,7 @@ describe('live conversation-first workspace', () => {
       expect.objectContaining({ kind: 'catalog', modelId: 'model-b', refreshPolicy: 'auto' }),
       expect.anything(),
     ))
-    await screen.findByRole('button', { name: /推理强度 Medium/ })
+    await screen.findByRole('button', { name: '模型 Model B · Medium' })
   }, 15_000)
 
   it('discards stale per-model catalog response after a newer base catalog refresh removes that model', async () => {
@@ -1460,6 +1464,42 @@ describe('live conversation-first workspace', () => {
     ))
     await screen.findByRole('option', { name: /src\/deep\/target-widget\.tsx/ })
   })
+
+  it('opens an empty branch session without sending a synthetic first message when BranchSessionModal prompt is left blank', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const fetcher = setup({
+      currentSession: { ...session, status: 'idle', autoApprove: false },
+      events: [
+        event(1, 'user_message', '先看方案'),
+        event(2, 'assistant_delta', 'ACP 完整回复'),
+      ],
+    })
+    await waitForWorkspace()
+    fireEvent.click(screen.getByRole('button', { name: session.title }))
+
+    const branchBtn = await screen.findByRole('button', { name: '从此处创建分支' })
+    fireEvent.click(branchBtn)
+    const dialog = screen.getByRole('dialog', { name: '从本条回复创建分支' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建分支会话' }))
+
+    await waitFor(() => {
+      const postSession = fetcher.mock.calls.find(([url, init]) => String(url).endsWith('/sessions') && init?.method === 'POST')
+      expect(postSession).toBeTruthy()
+      expect(JSON.parse(String(postSession?.[1]?.body))).toMatchObject({
+        machineId: machine.id,
+        harnessId: 'codex',
+        autoApprove: false,
+        handoffFromSessionId: session.id,
+        handoffUpToSequence: 2,
+        handoffMode: 'branch',
+      })
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '从本条回复创建分支' })).toBeNull())
+    expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith('/messages') && init?.method === 'POST')).toBe(false)
+    await screen.findByRole('heading', { name: `${session.title} · 分支` })
+  }, 15_000)
 })
 
 describe('event replay', () => {

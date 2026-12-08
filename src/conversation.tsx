@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, X, Zap } from 'lucide-react'
+import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, X, Zap } from 'lucide-react'
 import type { ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
+import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
 import { canCreateProjectSession, formatAttachmentSize, isDirectoryWithinRoots, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
@@ -78,7 +79,7 @@ type DiagnosticReport = { raw: string; sequence?: number; createdAt?: string }
 type DiagnosticItem = { key: string; role: 'diagnostic'; text: string; diagnostic: Diagnostic; reports: DiagnosticReport[] }
 type DelegationItem = { key: string; role: 'delegation'; text: string; event: SessionEvent; delegation: DelegationStartedData }
 type ResourceActivityItem = { key: string; role: 'resource-activity'; text: string; event: SessionEvent; events: SessionEvent[]; activity: ResourceActivityData; turnKey: string }
-type TranscriptItem = { key: string; role: 'user' | 'assistant' | 'notice' | 'inbox'; text: string; event: SessionEvent; endSequence?: number; inboxEvents?: InboxEventItem[]; turnKey?: string } | ToolTranscriptItem | DiagnosticItem | DelegationItem | ResourceActivityItem
+type TranscriptItem = { key: string; role: 'user' | 'assistant' | 'notice' | 'inbox'; text: string; event: SessionEvent; endSequence?: number; settled?: boolean; inboxEvents?: InboxEventItem[]; turnKey?: string } | ToolTranscriptItem | DiagnosticItem | DelegationItem | ResourceActivityItem
 
 const validRefKinds = new Set<MessageReference['kind']>(['file', 'drive_file', 'session', 'memory', 'table', 'device', 'machine'])
 const validInboxKinds = new Set<InboxEventItem['kind']>(['user', 'agent_message', 'session_watch', 'schedule', 'connector'])
@@ -161,10 +162,16 @@ function parseEventHandoffFrom(value: unknown): HandoffFromData | null {
   const obj = value as Record<string, unknown>
   if (typeof obj.id !== 'string' || !obj.id.trim()) return null
   if (typeof obj.title !== 'string' || !obj.title.trim()) return null
+  const upToSequence = typeof obj.upToSequence === 'number' && Number.isSafeInteger(obj.upToSequence) && obj.upToSequence > 0
+    ? obj.upToSequence
+    : undefined
+  const mode = obj.mode === 'branch' || obj.mode === 'handoff' ? obj.mode : undefined
   return {
     id: obj.id.trim(),
     title: obj.title.trim(),
     ...(typeof obj.harnessId === 'string' && obj.harnessId.trim() ? { harnessId: obj.harnessId.trim() } : {}),
+    ...(upToSequence !== undefined ? { upToSequence } : {}),
+    ...(mode !== undefined ? { mode } : {}),
   }
 }
 
@@ -379,6 +386,10 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
   let turnCounter = 0
   let groupKey = 'start'
   let messageTail: TranscriptItem | undefined
+  const finalizeMessageTail = () => {
+    if (messageTail?.role === 'assistant') messageTail.settled = true
+    messageTail = undefined
+  }
   for (let index = 0; index < events.length; index += 1) {
     if (replayedIndices.has(index)) continue
     const event = events[index]
@@ -400,14 +411,14 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       (nextStatus !== status && nextStatus !== 'running' && nextStatus !== 'waiting_permission')
     ) {
       groupKey = event.eventId
-      messageTail = undefined
+      finalizeMessageTail()
     }
     if (nextTurnId) turnId = nextTurnId
     status = nextStatus
     const diagnostic = eventDiagnostic(event)
     if (diagnostic) {
       groupKey = event.eventId
-      messageTail = undefined
+      finalizeMessageTail()
       const previous = diagnostic.mergeable === false ? undefined : failures.get(diagnostic.fingerprint)
       const report = { raw: diagnostic.raw, sequence: event.sequence, createdAt: event.createdAt }
       if (previous) previous.reports.push(report)
@@ -424,6 +435,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
         previous.text += event.text ?? ''
         previous.endSequence = event.sequence
       } else {
+        finalizeMessageTail()
         messageTail = { key: event.eventId, role: 'assistant', text: event.text ?? '', event, endSequence: event.sequence, turnKey }
         result.push(messageTail)
       }
@@ -434,6 +446,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       const inboxItems = event.type !== 'assistant_message' ? parseEventInboxItems(event.data?.inboxEvents) : []
       if (inboxItems.length > 0) {
         groupKey = event.eventId
+        finalizeMessageTail()
         messageTail = { key: event.eventId, role: 'inbox', text: event.text ?? '', event, inboxEvents: inboxItems }
         result.push(messageTail)
         continue
@@ -446,6 +459,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
             ? (event.data.kind as InboxEventItem['kind'])
             : 'user'
           groupKey = event.eventId
+          finalizeMessageTail()
           messageTail = {
             key: event.eventId,
             role: 'inbox',
@@ -471,9 +485,11 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       groupKey = event.eventId
       if (role === 'assistant' && previous === messageTail && previous?.role === 'assistant' && previous.text === event.text) {
         previous.endSequence = event.sequence
+        previous.settled = true
         continue
       }
-      messageTail = { key: event.eventId, role, text: event.text ?? '', event, turnKey }
+      finalizeMessageTail()
+      messageTail = { key: event.eventId, role, text: event.text ?? '', event, settled: role === 'assistant', turnKey }
       result.push(messageTail)
       continue
     }
@@ -540,7 +556,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
         result.splice(result.length - 1, 0, item)
         continue
       }
-      messageTail = undefined
+      finalizeMessageTail()
       const item: ToolTranscriptItem = {
         key: event.eventId,
         role: 'detail',
@@ -556,7 +572,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
       const delegation = parseDelegationStartedData(event.data, event.text)
       if (delegation) {
         groupKey = event.eventId
-        messageTail = undefined
+        finalizeMessageTail()
         result.push({ key: event.eventId, role: 'delegation', text: delegation.title, event, delegation })
         continue
       }
@@ -564,7 +580,7 @@ export function transcript(events: SessionEvent[], sessionError?: string, startu
     if (['error', 'notice'].includes(event.type)) {
       if (event.type === 'notice' && event.text === 'ACP session update') continue
       groupKey = event.eventId
-      messageTail = undefined
+      finalizeMessageTail()
       result.push({ key: event.eventId, role: 'notice', text: event.text ?? '会话状态已更新。', event })
     }
   }
@@ -1366,6 +1382,103 @@ function ConversationContextPopover({
   )
 }
 
+export type HandoffTriggerOptions = {
+  initialPrompt?: string
+  upToSequence?: number
+}
+
+function AssistantMessageActions({
+  text,
+  sequence,
+  onBranch,
+  onHandoff,
+  onSaveMemory,
+  disabled = false,
+}: {
+  text: string
+  sequence: number
+  onBranch?: (sequence: number, text: string) => void
+  onHandoff?: (sequence: number) => void
+  onSaveMemory?: (text: string) => void
+  disabled?: boolean
+}) {
+  const toast = useToast()
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+  }, [])
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      setCopied(true)
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false)
+        copyTimerRef.current = null
+      }, 1500)
+      toast.success('已复制回复内容')
+    } catch {
+      toast.error('复制失败，请手动选择复制。')
+    }
+  }
+
+  return (
+    <div className="message-actions-bar" role="toolbar" aria-label="回复快捷操作">
+      <Tooltip content={copied ? '已复制' : '复制 Markdown 原文'}>
+        <button
+          type="button"
+          className={`message-action-btn${copied ? ' is-copied' : ''}`}
+          aria-label="复制回复"
+          onClick={() => void handleCopy()}
+        >
+          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+        </button>
+      </Tooltip>
+      {onBranch ? (
+        <Tooltip content="从本条回复创建分支会话">
+          <button
+            type="button"
+            className="message-action-btn"
+            aria-label="从此处创建分支"
+            disabled={disabled}
+            onClick={() => onBranch(sequence, text)}
+          >
+            <GitBranch size={13} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      ) : null}
+      {onHandoff ? (
+        <Tooltip content="从本条回复交接到新会话">
+          <button
+            type="button"
+            className="message-action-btn"
+            aria-label="从此处交接"
+            disabled={disabled}
+            onClick={() => onHandoff(sequence)}
+          >
+            <ArrowRightLeft size={13} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      ) : null}
+      {onSaveMemory ? (
+        <Tooltip content="将此回复存为记忆">
+          <button
+            type="button"
+            className="message-action-btn"
+            aria-label="保存此回复到记忆"
+            onClick={() => onSaveMemory(text)}
+          >
+            <BookmarkPlus size={13} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      ) : null}
+    </div>
+  )
+}
+
 type ConversationProps = {
   session: Session
   machine?: Machine
@@ -1376,7 +1489,8 @@ type ConversationProps = {
   onLoadChildEvents?: (childSessionId: string, signal?: AbortSignal) => Promise<SessionEvent[] | null>
   onOpenSession?: (sessionId: string, placement?: 'right' | 'focused') => void
   onAnswerChildPermission?: (childSessionId: string, requestId: string, optionId: string) => Promise<boolean>
-  onHandoff?: (initialPrompt?: string) => void
+  onHandoff?: (options?: string | HandoffTriggerOptions) => void
+  onBranchSession?: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
   onLoadDiff?: (signal: AbortSignal) => Promise<GitDiffResponse>
   onLoadChildDiff?: (childSessionId: string, signal: AbortSignal) => Promise<GitDiffResponse>
   onCleanupWorktree?: (force?: boolean) => Promise<void>
@@ -1445,7 +1559,7 @@ type ConversationProps = {
   leadingAction?: ReactNode
   workspaceActions?: ReactNode
   showTitle?: boolean
-  onSaveMemory?: () => void
+  onSaveMemory?: (initialContent?: string) => void
   viewers?: readonly PresenceViewer[]
   selfViewerKey?: string
   shareFocus?: boolean
@@ -1481,6 +1595,7 @@ function ConversationInner({
   onOpenSession,
   onAnswerChildPermission,
   onHandoff,
+  onBranchSession,
   onLoadDiff,
   onLoadChildDiff,
   onCleanupWorktree,
@@ -1574,6 +1689,8 @@ function ConversationInner({
   const [diffTarget, setDiffTarget] = useState<{ kind: 'self' } | { kind: 'child'; sessionId: string; title: string } | null>(null)
   const [workspaceDetailOpen, setWorkspaceDetailOpen] = useState(false)
   const [previewAttachment, setPreviewAttachment] = useState<(MessageAttachment & { platformAsset?: boolean }) | null>(null)
+  const [branchTarget, setBranchTarget] = useState<{ upToSequence: number; previewText: string } | null>(null)
+  const [composerConfigValues, setComposerConfigValues] = useState<Record<string, string>>({})
 
   const effectiveWorkspace = useMemo<Workspace | null>(() => {
     if (workspace) return workspace
@@ -1709,6 +1826,7 @@ function ConversationInner({
     setDiffTarget(null)
     setWorkspaceDetailOpen(false)
     setPreviewAttachment(null)
+    setBranchTarget(null)
     setHighlightedKey(null)
     lastReportedFocusRef.current = 0
     window.clearTimeout(focusDebounceRef.current)
@@ -2155,7 +2273,7 @@ function ConversationInner({
               <span className="conversation-diff-label">代码变更</span>
             </Button>
           ) : null}
-          {onSaveMemory ? <Button variant="quiet" onClick={onSaveMemory}><BookmarkPlus size={15} />存为记忆</Button> : null}
+          {onSaveMemory ? <Button variant="quiet" onClick={() => onSaveMemory()}><BookmarkPlus size={15} />存为记忆</Button> : null}
           {!readOnly && !session.archivedAt && onHandoff ? (
             <Button
               variant="quiet"
@@ -2407,6 +2525,15 @@ function ConversationInner({
                   return !turnSet?.has(resourceActivityKey(found))
                 })
               : []
+            const isSessionStreaming = session.status === 'running' || session.status === 'opening'
+            const isStreamingAssistant = item.role === 'assistant' && !item.settled && item.event.type === 'assistant_delta' && isSessionStreaming
+            const isSettledAssistantReply = item.role === 'assistant' && (Boolean(item.settled) || !isSessionStreaming) && !isStreamingAssistant && Boolean(item.text.trim())
+            const replyCutoffSequence = seqEnd > 0 ? seqEnd : item.event.sequence
+            const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
+            const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
+            const canSaveReplyMemory = Boolean(onSaveMemory)
+            const handoffLabelPrefix = handoffFrom?.mode === 'branch' ? '分支自' : '承接自'
+            const handoffSeqSuffix = handoffFrom?.upToSequence ? ` · #${handoffFrom.upToSequence}` : ''
             return (
               <div key={item.key}>
                 <article
@@ -2424,14 +2551,18 @@ function ConversationInner({
                   <div className="message-content">
                     {handoffFrom ? (
                       <div className="message-handoff-row">
-                        <Tooltip content={`在右侧分屏打开原会话：${handoffFrom.title}`}>
+                        <Tooltip content={`在右侧分屏打开原会话：${handoffFrom.title}${handoffFrom.upToSequence ? `（截至 #${handoffFrom.upToSequence}）` : ''}`}>
                           <button
                             type="button"
-                            className="message-handoff-chip"
+                            className={`message-handoff-chip${handoffFrom.mode === 'branch' ? ' is-branch' : ''}`}
                             onClick={() => openRelatedSession(handoffFrom.id, 'right')}
                           >
-                            {handoffFrom.harnessId ? <HarnessIcon harness={{ id: handoffFrom.harnessId }} size={12} /> : <ArrowRightLeft size={11} aria-hidden="true" />}
-                            <span>承接自 {handoffFrom.title}</span>
+                            {handoffFrom.mode === 'branch'
+                              ? <GitBranch size={11} aria-hidden="true" />
+                              : handoffFrom.harnessId
+                                ? <HarnessIcon harness={{ id: handoffFrom.harnessId }} size={12} />
+                                : <ArrowRightLeft size={11} aria-hidden="true" />}
+                            <span>{handoffLabelPrefix} {handoffFrom.title}{handoffSeqSuffix}</span>
                           </button>
                         </Tooltip>
                       </div>
@@ -2439,12 +2570,22 @@ function ConversationInner({
                     {item.text.trim() || messageAttachments.length === 0 ? (
                       <MessageMarkdown
                         text={item.text}
-                        active={item.role === 'assistant' && item.event.type === 'assistant_delta' && session.status === 'running'}
+                        active={isStreamingAssistant}
                         historyReady={historyReady}
                         readOnly={readOnly}
                         references={messageRefs}
                         onOpenReference={handleReferenceClick}
                         onOpenResource={handleOpenResourceItem}
+                      />
+                    ) : null}
+                    {isSettledAssistantReply ? (
+                      <AssistantMessageActions
+                        text={item.text}
+                        sequence={replyCutoffSequence}
+                        disabled={effectiveBusy}
+                        onBranch={canBranchReply ? (seq, body) => setBranchTarget({ upToSequence: seq, previewText: body }) : undefined}
+                        onHandoff={canHandoffReply ? (seq) => onHandoff?.({ upToSequence: seq }) : undefined}
+                        onSaveMemory={canSaveReplyMemory ? (body) => onSaveMemory?.(body) : undefined}
                       />
                     ) : null}
                     {messageAttachments.length > 0 ? (
@@ -2667,9 +2808,32 @@ function ConversationInner({
               if (onModelChange) onModelChange(next)
               else setLocalModelId(next)
             }}
+            onConfigurationChange={({ values }) => setComposerConfigValues(values)}
+            contextUsage={session.contextUsage}
+            onContextHandoff={!readOnly && !session.archivedAt && onHandoff ? () => onHandoff() : undefined}
           />
         )}
       </div>
+
+      {branchTarget && onBranchSession ? (
+        <BranchSessionModal
+          key={`branch:${session.id}:${branchTarget.upToSequence}`}
+          sourceSession={session}
+          upToSequence={branchTarget.upToSequence}
+          previewText={branchTarget.previewText}
+          machine={machine}
+          workspace={effectiveWorkspace}
+          projectName={projectName}
+          harnessDisplay={harnessDisplay}
+          selectedModelId={activeModelId || session.modelId}
+          selectedModelName={models.find((item) => item.id === (activeModelId || session.modelId))?.name}
+          configOptions={{ ...(session.configOptions ?? {}), ...composerConfigValues }}
+          onDeriveWorkspace={onDeriveWorkspace}
+          onWorkspaceMutated={onWorkspaceMutated}
+          onSubmit={onBranchSession}
+          close={() => setBranchTarget(null)}
+        />
+      ) : null}
 
       {workspaceDetailOpen && effectiveWorkspace ? (
         <WorkspaceDetailModal
@@ -2816,6 +2980,7 @@ type SaveMemoryDialogProps = {
   session: Session
   projectRole?: ProjectRole
   events: readonly SessionEvent[]
+  initialContent?: string
   close: () => void
   onSaved?: (item: MemoryItemDetail) => void
   onDirtyChange?: (dirty: boolean) => void
@@ -2829,14 +2994,14 @@ export function SaveMemoryDialog(props: SaveMemoryDialogProps) {
   )
 }
 
-function SaveMemoryDialogInner({ api, session, projectRole, events, close, onSaved, onDirtyChange }: SaveMemoryDialogProps) {
+function SaveMemoryDialogInner({ api, session, projectRole, events, initialContent, close, onSaved, onDirtyChange }: SaveMemoryDialogProps) {
   const toast = useToast()
   const [scopes, setScopes] = useState<MemoryScopeInfo[]>([])
   const [target, setTarget] = useState('')
   const [title, setTitle] = useState(session.title)
   const [summary, setSummary] = useState('')
   const [tags, setTags] = useState('')
-  const [content, setContent] = useState('')
+  const [content, setContent] = useState(() => initialContent ?? '')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -2852,8 +3017,10 @@ function SaveMemoryDialogInner({ api, session, projectRole, events, close, onSav
   const contextRef = useRef(context)
   contextRef.current = context
   const reply = loadedAssistantReply(events)
+  const initialBody = initialContent ?? ''
   // Unsaved memory drafts must participate in the app-level unsaved-work guards.
-  const draftDirty = title !== session.title || Boolean(summary.trim() || tags.trim() || content.trim())
+  const bodyDirty = initialBody ? content !== initialBody : Boolean(content.trim())
+  const draftDirty = title !== session.title || Boolean(summary.trim() || tags.trim()) || bodyDirty
   useEffect(() => { onDirtyChange?.(draftDirty) }, [draftDirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
@@ -3013,6 +3180,7 @@ export type HandoffSessionModalProps = {
   projectDetail?: ProjectDetail
   currentUserId?: string
   initialPrompt?: string
+  upToSequence?: number
   inspectCache?: Record<string, { result?: InspectResult; loading: boolean; error?: string | null }>
   onLoadProject?: (projectId: string) => void
   onEnsureCatalog?: EnsureCatalogFn
@@ -3030,6 +3198,7 @@ export function HandoffSessionModal({
   projectDetail,
   currentUserId,
   initialPrompt,
+  upToSequence,
   inspectCache,
   onLoadProject,
   onEnsureCatalog,
@@ -3221,6 +3390,7 @@ export function HandoffSessionModal({
           ...(effectiveWorktree ? { worktree: true } : {}),
           autoApprove: effectiveAutoApprove,
           handoffFromSessionId: sourceSession.id,
+          ...(upToSequence && upToSequence > 0 ? { handoffUpToSequence: upToSequence, handoffMode: 'handoff' as const } : {}),
         },
         {
           text: trimmedPrompt,
@@ -3249,6 +3419,11 @@ export function HandoffSessionModal({
               <HarnessIcon harness={{ id: sourceSession.harnessId }} size={13} />
               <strong>{sourceSession.title}</strong>
               {project ? <span className="muted-tag">{project.name}</span> : null}
+              {upToSequence && upToSequence > 0 ? (
+                <span className="handoff-cutoff-badge">
+                  从本条回复处交接
+                </span>
+              ) : null}
             </span>
           </div>
           {targetMachine ? (
@@ -3377,6 +3552,254 @@ export function HandoffSessionModal({
           <Button type="submit" variant="primary" disabled={!canSubmit}>
             <ArrowRightLeft size={14} />
             {submitting ? '正在创建…' : '交接并开始'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+export type BranchSessionModalProps = {
+  sourceSession: Session
+  upToSequence: number
+  previewText?: string
+  machine?: Machine
+  workspace?: Workspace | null
+  projectName?: string
+  harnessDisplay: string
+  selectedModelId?: string
+  selectedModelName?: string
+  configOptions?: Record<string, string>
+  onDeriveWorkspace?: (input: CreateBranchWorkspaceInput) => Promise<Workspace>
+  onWorkspaceMutated?: () => void
+  onSubmit: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
+  close: () => void
+}
+
+function summarizeReplyPreview(text?: string): string {
+  if (!text) return ''
+  const firstLine = text.replace(/\r\n/g, '\n').split('\n').map((line) => line.trim()).find(Boolean) ?? ''
+  const clean = firstLine.replace(/^[#>*\-\s`]+/, '').trim()
+  return clean.length > 72 ? `${clean.slice(0, 72)}…` : clean
+}
+
+export function BranchSessionModal({
+  sourceSession,
+  upToSequence,
+  previewText,
+  machine,
+  workspace,
+  projectName,
+  harnessDisplay,
+  selectedModelId,
+  selectedModelName,
+  configOptions,
+  onDeriveWorkspace,
+  onWorkspaceMutated,
+  onSubmit,
+  close,
+}: BranchSessionModalProps) {
+  const canDeriveBranchWorkspace = Boolean(workspace && onDeriveWorkspace && workspace.hasGit !== false)
+  const [deriveBranchWorkspace, setDeriveBranchWorkspace] = useState(false)
+  const [branchWorkspaceName, setBranchWorkspaceName] = useState(() => (workspace ? `${workspace.name}-branch-${upToSequence}` : ''))
+  const [useWorktree, setUseWorktree] = useState(false)
+  const [prompt, setPrompt] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const promptId = useId()
+  const branchNameId = useId()
+  const submitLock = useRef(false)
+  const alive = useRef(true)
+
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  const online = Boolean(machine ? machine.online && !machine.revoked : true)
+  const snippet = summarizeReplyPreview(previewText)
+  const effectiveModelId = selectedModelId?.trim() || sourceSession.modelId?.trim() || undefined
+  const effectiveModelLabel = selectedModelName?.trim() || effectiveModelId
+  const normalizedConfigOptions = useMemo(() => {
+    const entries = Object.entries(configOptions ?? {}).filter(([, val]) => Boolean(val))
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined
+  }, [configOptions])
+  const suggestedGitBranch = suggestWorkspaceBranchName(branchWorkspaceName)
+  const canSubmit = Boolean(
+    !submitting &&
+    online &&
+    (!canDeriveBranchWorkspace || !deriveBranchWorkspace || branchWorkspaceName.trim()),
+  )
+
+  async function handleSubmit() {
+    if (!canSubmit || submitLock.current) return
+    submitLock.current = true
+    setSubmitting(true)
+    setError(null)
+    try {
+      let targetWorkspaceId = sourceSession.workspaceId
+      let targetCwd = sourceSession.cwd
+      let targetMachineId = sourceSession.machineId
+
+      if (canDeriveBranchWorkspace && deriveBranchWorkspace && workspace && onDeriveWorkspace) {
+        const trimmedName = branchWorkspaceName.trim()
+        const derived = await onDeriveWorkspace({
+          ...(workspace.projectId ? { projectId: workspace.projectId } : {}),
+          machineId: workspace.machineId,
+          kind: 'branch',
+          parentWorkspaceId: workspace.id,
+          name: trimmedName,
+          ...(suggestedGitBranch ? { branchName: suggestedGitBranch } : {}),
+        })
+        onWorkspaceMutated?.()
+        targetWorkspaceId = derived.id
+        targetCwd = derived.path
+        targetMachineId = derived.machineId
+      }
+
+      const trimmedPrompt = prompt.trim()
+      const explicitAutoApprove = Boolean(sourceSession.autoApprove)
+      const startInput: StartConversationInput = {
+        machineId: targetMachineId,
+        harnessId: sourceSession.harnessId,
+        cwd: targetCwd,
+        ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+        ...(sourceSession.projectId ? { projectId: sourceSession.projectId } : {}),
+        title: `${sourceSession.title} · 分支`,
+        ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
+        ...(normalizedConfigOptions ? { configOptions: normalizedConfigOptions } : {}),
+        ...(!canDeriveBranchWorkspace && useWorktree ? { worktree: true } : {}),
+        autoApprove: explicitAutoApprove,
+        handoffFromSessionId: sourceSession.id,
+        handoffUpToSequence: upToSequence,
+        handoffMode: 'branch',
+      }
+      const messagePayload: MessageInput | undefined = trimmedPrompt
+        ? {
+            text: trimmedPrompt,
+            ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
+            ...(normalizedConfigOptions ? { configOptions: normalizedConfigOptions } : {}),
+            ...(explicitAutoApprove ? { autoApprove: true } : {}),
+          }
+        : undefined
+      const ok = await onSubmit(startInput, messagePayload)
+      if (ok && alive.current) close()
+    } catch (caught) {
+      if (alive.current) setError(errorMessage(caught))
+    } finally {
+      submitLock.current = false
+      if (alive.current) setSubmitting(false)
+    }
+  }
+
+  return (
+    <Modal title="从本条回复创建分支" close={close} preventClose={submitting}>
+      <form className="dialog-body handoff-form branch-form" onSubmit={(event) => { event.preventDefault(); void handleSubmit() }}>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        {!online ? (
+          <Notice tone="warning">目标机器当前离线，恢复在线后可创建分支会话。</Notice>
+        ) : null}
+
+        <div className="handoff-source-summary">
+          <div className="handoff-source-row">
+            <span className="handoff-summary-label">分支起点</span>
+            <span className="handoff-summary-value">
+              <HarnessIcon harness={{ id: sourceSession.harnessId }} size={13} />
+              <strong>{sourceSession.title}</strong>
+              {projectName ? <span className="muted-tag">{projectName}</span> : null}
+              <span className="handoff-cutoff-badge">截至本条回复</span>
+            </span>
+          </div>
+          <div className="handoff-source-row">
+            <span className="handoff-summary-label">沿用配置</span>
+            <span className="handoff-summary-value">
+              <PresenceDot online={online} label={online ? '在线' : '离线'} />
+              <MachineIcon os={machine?.os ?? ''} kind={machine?.kind} size={13} />
+              <span>{machine?.name ?? sourceSession.machineId}</span>
+              <span className="muted-tag">{harnessDisplay}</span>
+              {effectiveModelLabel ? <span className="muted-tag">{effectiveModelLabel}</span> : null}
+              <Tooltip content={sourceSession.cwd}>
+                <span className="handoff-cwd mono">{workspace?.name || summarizeDirectoryLabel(sourceSession.cwd)}</span>
+              </Tooltip>
+            </span>
+          </div>
+          {snippet ? (
+            <div className="branch-reply-snippet" aria-label="截断回复摘要">
+              {snippet}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="handoff-worktree-row">
+          <div className="handoff-toggle-chips">
+            {canDeriveBranchWorkspace && workspace ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={deriveBranchWorkspace}
+                aria-label="同步派生 Git 分支工作区"
+                className={`worktree-toggle-chip${deriveBranchWorkspace ? ' is-active' : ''}`}
+                disabled={submitting}
+                onClick={() => setDeriveBranchWorkspace((current) => !current)}
+              >
+                <GitBranch size={12} aria-hidden="true" />
+                <span>同步派生 Git 分支工作区</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={useWorktree}
+                aria-label="在独立 Git Worktree 中运行"
+                className={`worktree-toggle-chip${useWorktree ? ' is-active' : ''}`}
+                disabled={submitting}
+                onClick={() => setUseWorktree((current) => !current)}
+              >
+                <GitBranch size={12} aria-hidden="true" />
+                <span>在独立 Git Worktree 中运行</span>
+              </button>
+            )}
+          </div>
+          <span className="field-hint">
+            {canDeriveBranchWorkspace
+              ? '可选：从当前工作区同步派生独立 Git 分支工作区，避免与原支线文件改动冲突。'
+              : '可选：在独立 Worktree 分支目录中运行新支线。'}
+          </span>
+        </div>
+
+        {canDeriveBranchWorkspace && deriveBranchWorkspace ? (
+          <FormField
+            label="新分支工作区名称"
+            htmlFor={branchNameId}
+            hint={suggestedGitBranch ? `将创建 Git 分支：${suggestedGitBranch}` : undefined}
+            required
+          >
+            <input
+              id={branchNameId}
+              value={branchWorkspaceName}
+              disabled={submitting}
+              placeholder="例如：feature-alt"
+              onChange={(event) => setBranchWorkspaceName(event.target.value)}
+            />
+          </FormField>
+        ) : null}
+
+        <FormField label="新支线首句" htmlFor={promptId} hint="可选；留空将仅创建并打开空分支会话，由你自行发送首句">
+          <textarea
+            id={promptId}
+            rows={3}
+            placeholder="可选：输入新支线首句；留空则仅打开分支会话…"
+            value={prompt}
+            disabled={submitting}
+            onChange={(event) => setPrompt(event.target.value)}
+          />
+        </FormField>
+
+        <div className="dialog-actions">
+          <Button variant="quiet" type="button" disabled={submitting} onClick={close}>取消</Button>
+          <Button type="submit" variant="primary" disabled={!canSubmit}>
+            <GitBranch size={14} />
+            {submitting ? '正在创建分支…' : '创建分支会话'}
           </Button>
         </div>
       </form>

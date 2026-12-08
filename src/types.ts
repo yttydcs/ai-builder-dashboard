@@ -260,6 +260,16 @@ export type PublicSharePollResult = {
   nextSequence: number
   viewers: PresenceViewer[]
 }
+export type SessionContextUsage = {
+  usedTokens: number
+  contextWindow?: number
+  inputTokens?: number
+  cachedTokens?: number
+  outputTokens?: number
+  totalTokens?: number
+  updatedAt?: string
+}
+export type HandoffMode = 'handoff' | 'branch'
 export type Session = {
   id: string
   ownerId?: string
@@ -294,6 +304,9 @@ export type Session = {
   delegationDepth?: number
   routedCrossMachine?: boolean
   handoffFromSessionId?: string
+  handoffUpToSequence?: number
+  handoffMode?: HandoffMode
+  contextUsage?: SessionContextUsage
   workspaceId?: string
   workspaceName?: string
   workspaceKind?: WorkspaceKind
@@ -400,6 +413,8 @@ export type HandoffFromData = {
   id: string
   title: string
   harnessId?: string
+  upToSequence?: number
+  mode?: HandoffMode
 }
 export type SendMessageResult = {
   commandId?: string
@@ -414,6 +429,8 @@ type SessionOpenOptions = {
   modelId?: string
   configOptions?: Record<string, string>
   handoffFromSessionId?: string
+  handoffUpToSequence?: number
+  handoffMode?: HandoffMode
   worktree?: boolean
   autoApprove?: boolean
 }

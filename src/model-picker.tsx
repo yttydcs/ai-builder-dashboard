@@ -1,13 +1,63 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Cpu, Search, Star } from 'lucide-react'
-import type { Model } from './types'
+import { Brain, Check, ChevronDown, Compass, Cpu, Gauge, Search, Shield, SlidersHorizontal, Star } from 'lucide-react'
+import type { Model, NativeConfigOption } from './types'
 import { Button, Tooltip, useFloatingPosition } from './ui'
 import { useModelPreferences } from './model-preferences'
 import './model-picker.css'
 
-export function ModelPicker({ models, value, onChange, harnessKey, currentModelId, disabled = false }: { models: readonly Model[]; value: string; onChange: (value: string) => void; harnessKey?: string; currentModelId?: string; disabled?: boolean }) {
+export type ModelPickerNativeOption = {
+  option: NativeConfigOption
+  value: string
+  onChange: (value: string) => void
+}
+
+type NativeOptionRole = 'thought' | 'mode' | 'other'
+
+function classifyNativeOption(option: Pick<NativeConfigOption, 'id' | 'category' | 'name'>): NativeOptionRole {
+  const key = `${option.category ?? ''} ${option.id} ${option.name}`.toLowerCase()
+  if (option.category === 'thought_level' || /thought|think|reason|effort|思考|推理|强度/.test(key)) return 'thought'
+  if (option.category === 'mode' || /mode|模式/.test(key)) return 'mode'
+  return 'other'
+}
+
+function nativeOptionIcon(option: Pick<NativeConfigOption, 'id' | 'category' | 'name'>): ReactNode {
+  const key = `${option.category ?? ''} ${option.id} ${option.name}`.toLowerCase()
+  if (/thought|think|reason|思考|推理/.test(key)) return <Brain size={12} />
+  if (/mode|模式/.test(key)) return <Compass size={12} />
+  if (/approv|permiss|sandbox|safety|安全|权限|审批/.test(key)) return <Shield size={12} />
+  if (/effort|speed|budget|verbos|速度|强度/.test(key)) return <Gauge size={12} />
+  return <SlidersHorizontal size={12} />
+}
+
+const DEFAULT_MODE_VALUES = new Set(['', 'default', 'code', 'normal', 'standard', 'auto', 'agent'])
+
+function choiceDisplayName(entry: ModelPickerNativeOption): string {
+  return entry.option.options.find(choice => choice.value === entry.value)?.name ?? entry.value
+}
+
+export function ModelPicker({
+  models,
+  value,
+  onChange,
+  harnessKey,
+  currentModelId,
+  disabled = false,
+  showModelList = true,
+  nativeOptions = [],
+  settingsLoading = false,
+}: {
+  models: readonly Model[]
+  value: string
+  onChange: (value: string) => void
+  harnessKey?: string
+  currentModelId?: string
+  disabled?: boolean
+  showModelList?: boolean
+  nativeOptions?: readonly ModelPickerNativeOption[]
+  settingsLoading?: boolean
+}) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [filterQuery, setFilterQuery] = useState('')
@@ -23,6 +73,37 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
   const activeModelId = value || defaultModel?.id || currentModelId || ''
   const selected = models.find(model => model.id === activeModelId)
   const label = selected?.name ?? (activeModelId || '默认模型')
+
+  const hasThoughtOption = nativeOptions.some(entry => classifyNativeOption(entry.option) === 'thought')
+  const summaryParts: Array<{ id: string; role: NativeOptionRole; text: string }> = []
+  for (const entry of nativeOptions) {
+    const role = classifyNativeOption(entry.option)
+    const text = choiceDisplayName(entry)
+    if (!text) continue
+    if (role === 'thought') {
+      summaryParts.push({ id: entry.option.id, role, text })
+    } else if (role === 'mode') {
+      const isNonDefault = entry.value !== entry.option.currentValue || !DEFAULT_MODE_VALUES.has(entry.value.toLowerCase())
+      if (isNonDefault || (!showModelList && !hasThoughtOption)) {
+        summaryParts.push({ id: entry.option.id, role, text })
+      }
+    } else if (entry.value !== entry.option.currentValue || (!showModelList && summaryParts.length === 0)) {
+      summaryParts.push({ id: entry.option.id, role, text })
+    }
+  }
+  const hasNativeOptions = nativeOptions.length > 0
+  const triggerAriaLabel = showModelList
+    ? (summaryParts.length > 0 ? `模型 ${label} · ${summaryParts.map(part => part.text).join(' · ')}` : `模型 ${label}`)
+    : (nativeOptions.map(entry => `${entry.option.name} ${choiceDisplayName(entry)}`).join(' · ') || '推理与设置')
+  const tooltipParts: string[] = []
+  if (showModelList) tooltipParts.push(`模型：${label}`)
+  for (const entry of nativeOptions) {
+    tooltipParts.push(`${entry.option.name}：${choiceDisplayName(entry)}`)
+  }
+  const tooltipContent = tooltipParts.join(' · ') || '模型与推理设置'
+  const triggerIcon = showModelList
+    ? <Cpu size={13} />
+    : (nativeOptions[0] ? nativeOptionIcon(nativeOptions[0].option) : <SlidersHorizontal size={13} />)
 
   function closePicker(restoreFocus: boolean) {
     composingRef.current = false
@@ -56,7 +137,16 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
     wasOpenRef.current = open
   }, [open, preference])
 
-  useLayoutEffect(() => { if (open && position) search.current?.focus({ preventScroll: true }) }, [open, Boolean(position)])
+  useLayoutEffect(() => {
+    if (!open || !position) return
+    if (showModelList) {
+      search.current?.focus({ preventScroll: true })
+    } else {
+      const firstSegment = popup.current?.querySelector<HTMLButtonElement>('.model-picker-segment.is-active, .model-picker-segment')
+      firstSegment?.focus({ preventScroll: true })
+    }
+  }, [open, Boolean(position), showModelList])
+
   useLayoutEffect(() => {
     if (!open) { pendingPinFocus.current = null; return }
     if (preference.busy || !pendingPinFocus.current) return
@@ -69,7 +159,7 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
     composingRef.current = false
     setQuery('')
     setFilterQuery('')
-    if (preference.available && !preference.ready && !preference.loading) preference.reload()
+    if (showModelList && preference.available && !preference.ready && !preference.loading) preference.reload()
     prepareHost()
     setOpen(true)
   }
@@ -80,8 +170,21 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
   function navigate(event: KeyboardEvent) {
     if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePicker(true); return }
-    const options = [...(popup.current?.querySelectorAll<HTMLButtonElement>('[data-model-choice]') ?? [])]
     const active = document.activeElement as HTMLElement | null
+    if (active?.classList.contains('model-picker-segment')) {
+      const group = active.closest('.model-picker-segments')
+      const segments = [...(group?.querySelectorAll<HTMLButtonElement>('.model-picker-segment:not(:disabled)') ?? [])]
+      const segIndex = segments.indexOf(active as HTMLButtonElement)
+      if (segments.length > 0 && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+        event.preventDefault()
+        const delta = event.key === 'ArrowRight' ? 1 : -1
+        const nextSeg = segments[(segIndex + delta + segments.length) % segments.length]
+        nextSeg?.focus({ preventScroll: true })
+      }
+      return
+    }
+    if (!showModelList) return
+    const options = [...(popup.current?.querySelectorAll<HTMLButtonElement>('[data-model-choice]') ?? [])]
     const pinFocused = Boolean(active?.classList.contains('model-pin-button'))
     const index = options.indexOf((pinFocused ? active?.closest('.model-picker-row')?.querySelector('[data-model-choice]') : active) as HTMLButtonElement)
     if (event.key === 'Enter' && document.activeElement === search.current) {
@@ -103,39 +206,108 @@ export function ModelPicker({ models, value, onChange, harnessKey, currentModelI
       {harnessKey && preference.available ? <Tooltip content={isPinned ? '取消置顶' : '置顶'}><button type="button" className="model-pin-button" data-pin-model={model.id} aria-label={`${isPinned ? '取消置顶' : '置顶'}模型 ${model.name}`} aria-pressed={isPinned} disabled={!preference.ready || preference.busy} onClick={event => { event.stopPropagation(); pendingPinFocus.current = model.id; void preference.toggle(harnessKey, model.id) }}><Star size={15} fill={isPinned ? 'currentColor' : 'none'} aria-hidden="true" /></button></Tooltip> : null}
     </div>
   }
-  return <div ref={wrapper} className="choice-picker choice-picker-compact model-picker" data-compact-tier="model">
-    <Tooltip content={`模型：${label}`} disabled={open}>
-      <button ref={trigger} type="button" className="choice-picker-trigger" aria-label={`模型 ${label}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? popupId : undefined} disabled={disabled} onClick={() => open ? closePicker(true) : reveal()} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); reveal() } }}><span className="choice-picker-trigger-icon" aria-hidden="true"><Cpu size={13} /></span><span className="choice-picker-trigger-value">{label}</span><ChevronDown size={12} className="choice-picker-chevron" aria-hidden="true" /></button>
+  return <div ref={wrapper} className={`choice-picker choice-picker-compact model-picker${hasNativeOptions ? ' has-native-options' : ''}`} data-compact-tier="model">
+    <Tooltip content={tooltipContent} disabled={open}>
+      <button
+        ref={trigger}
+        type="button"
+        className="choice-picker-trigger"
+        aria-label={triggerAriaLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? popupId : undefined}
+        disabled={disabled}
+        onClick={() => open ? closePicker(true) : reveal()}
+        onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); reveal() } }}
+      >
+        <span className="choice-picker-trigger-icon" aria-hidden="true">{triggerIcon}</span>
+        <span className="choice-picker-trigger-value model-picker-trigger-summary">
+          {showModelList ? (
+            <>
+              <span className="model-picker-trigger-name">{label}</span>
+              {summaryParts.map(part => (
+                <span key={part.id} className="model-picker-trigger-suffix">
+                  <span className="model-picker-trigger-sep" aria-hidden="true">·</span>
+                  <span className={`model-picker-trigger-meta${part.role === 'mode' ? ' is-mode' : ''}`}>{part.text}</span>
+                </span>
+              ))}
+            </>
+          ) : (
+            <span className="model-picker-trigger-name">
+              {summaryParts.map(part => part.text).join(' · ') || nativeOptions[0]?.option.name || '推理设置'}
+            </span>
+          )}
+        </span>
+        <ChevronDown size={12} className="choice-picker-chevron" aria-hidden="true" />
+      </button>
     </Tooltip>
-    {open && host ? createPortal(<div ref={popup} id={popupId} role="dialog" aria-label="选择模型" className="model-picker-popup" style={{ position: 'fixed', left: position?.left ?? 0, top: position?.top ?? 0, maxWidth: position?.maxWidth ?? 'calc(100vw - 16px)', maxHeight: position?.maxHeight ?? 'calc(100dvh - 16px)', visibility: position ? 'visible' : 'hidden' }} onKeyDown={navigate}>
-      <div className="model-picker-search">
-        <Search size={14} aria-hidden="true" />
-        <input
-          ref={search}
-          aria-label="搜索模型"
-          value={query}
-          placeholder="搜索名称或模型 ID…"
-          onCompositionStart={() => { composingRef.current = true }}
-          onCompositionEnd={event => {
-            composingRef.current = false
-            const next = event.currentTarget.value
-            setQuery(next)
-            setFilterQuery(next)
-          }}
-          onChange={event => {
-            const next = event.target.value
-            setQuery(next)
-            if (!composingRef.current) setFilterQuery(next)
-          }}
-        />
-      </div>
-      <div className="model-picker-results">
-        {showUnlistedActive ? <div className="model-picker-row"><button type="button" data-model-choice data-return-candidate={Boolean(term && !pinned.length && !ordinary.length)} className="model-picker-choice" aria-label={`选择模型 ${unlistedActiveId}`} aria-pressed onClick={() => choose(value || '')}><span><strong>{unlistedActiveId}</strong><small>当前会话模型</small></span><Check size={14} aria-hidden="true" /></button></div> : null}
-        {pinned.length ? <div role="group" aria-label="置顶模型"><p className="model-picker-group-label">置顶</p>{pinned.map(row)}</div> : null}
-        {ordinary.length ? <div role="group" aria-label="其他模型">{pinned.length ? <p className="model-picker-group-label">其他模型</p> : null}{ordinary.map(row)}</div> : null}
-        {!matching.length && !showUnlistedActive ? <p className="model-picker-empty">没有匹配的模型。</p> : null}
-      </div>
-      {preference.error && harnessKey ? <div className="model-picker-warning" role="alert"><span>{preference.error}</span>{!preference.ready ? <Button variant="quiet" size="sm" onClick={preference.reload}>重试读取偏好</Button> : null}</div> : null}
+    {open && host ? createPortal(<div ref={popup} id={popupId} role="dialog" aria-label={showModelList ? '选择模型' : '推理与运行设置'} className={`model-picker-popup${hasNativeOptions ? ' has-reasoning-panel' : ''}`} style={{ position: 'fixed', left: position?.left ?? 0, top: position?.top ?? 0, maxWidth: position?.maxWidth ?? 'calc(100vw - 16px)', maxHeight: position?.maxHeight ?? 'calc(100dvh - 16px)', visibility: position ? 'visible' : 'hidden' }} onKeyDown={navigate}>
+      {showModelList ? (
+        <>
+          <div className="model-picker-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              ref={search}
+              aria-label="搜索模型"
+              value={query}
+              placeholder="搜索名称或模型 ID…"
+              onCompositionStart={() => { composingRef.current = true }}
+              onCompositionEnd={event => {
+                composingRef.current = false
+                const next = event.currentTarget.value
+                setQuery(next)
+                setFilterQuery(next)
+              }}
+              onChange={event => {
+                const next = event.target.value
+                setQuery(next)
+                if (!composingRef.current) setFilterQuery(next)
+              }}
+            />
+          </div>
+          <div className="model-picker-results">
+            {showUnlistedActive ? <div className="model-picker-row"><button type="button" data-model-choice data-return-candidate={Boolean(term && !pinned.length && !ordinary.length)} className="model-picker-choice" aria-label={`选择模型 ${unlistedActiveId}`} aria-pressed onClick={() => choose(value || '')}><span><strong>{unlistedActiveId}</strong><small>当前会话模型</small></span><Check size={14} aria-hidden="true" /></button></div> : null}
+            {pinned.length ? <div role="group" aria-label="置顶模型"><p className="model-picker-group-label">置顶</p>{pinned.map(row)}</div> : null}
+            {ordinary.length ? <div role="group" aria-label="其他模型">{pinned.length ? <p className="model-picker-group-label">其他模型</p> : null}{ordinary.map(row)}</div> : null}
+            {!matching.length && !showUnlistedActive ? <p className="model-picker-empty">没有匹配的模型。</p> : null}
+          </div>
+          {preference.error && harnessKey ? <div className="model-picker-warning" role="alert"><span>{preference.error}</span>{!preference.ready ? <Button variant="quiet" size="sm" onClick={preference.reload}>重试读取偏好</Button> : null}</div> : null}
+        </>
+      ) : null}
+      {hasNativeOptions || settingsLoading ? (
+        <div className={`model-picker-reasoning${showModelList ? ' has-divider' : ''}`} role="region" aria-label="推理与运行设置">
+          {nativeOptions.map(entry => (
+            <div className="model-picker-option-group" key={entry.option.id}>
+              <div className="model-picker-option-head">
+                <span className="model-picker-option-icon" aria-hidden="true">{nativeOptionIcon(entry.option)}</span>
+                <span className="model-picker-option-label">{entry.option.name}</span>
+              </div>
+              <div className="model-picker-segments" role="group" aria-label={entry.option.name}>
+                {entry.option.options.map(choice => {
+                  const isActive = entry.value === choice.value
+                  const btn = (
+                    <button
+                      key={choice.value}
+                      type="button"
+                      className={`model-picker-segment${isActive ? ' is-active' : ''}`}
+                      aria-pressed={isActive}
+                      onClick={() => entry.onChange(choice.value)}
+                    >
+                      {choice.name}
+                    </button>
+                  )
+                  return choice.description ? <Tooltip key={choice.value} content={choice.description}>{btn}</Tooltip> : btn
+                })}
+              </div>
+            </div>
+          ))}
+          {!hasNativeOptions && settingsLoading ? (
+            <div className="model-picker-reasoning-loading">
+              <span className="text-shimmer">正在读取推理设置…</span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>, host) : null}
   </div>
 }

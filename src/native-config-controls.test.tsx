@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { Composer } from './composer'
 import type { InspectResult, NativeConfigOption } from './types'
@@ -13,27 +13,30 @@ function setup() {
 describe('model-specific native configuration controls', () => {
   it('sends only explicitly selected native values and never opaque model config or guessed levels', () => {
     const view = setup()
-    expect(screen.queryByRole('button', { name: /^保留模型设置/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /^原生思考/ }))
-    fireEvent.click(screen.getByRole('option', { name: 'Native deep' }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model A · Native default/ }))
+    const dialog = screen.getByRole('dialog', { name: '选择模型' })
+    expect(within(dialog).queryByRole('group', { name: '保留模型设置' })).toBeNull()
+    const thinkingGroup = within(dialog).getByRole('group', { name: '原生思考' })
+    fireEvent.click(within(thinkingGroup).getByRole('button', { name: 'Native deep' }))
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
     expect(view.submit).toHaveBeenCalledWith({ text: 'Synthetic prompt', modelId: 'model-a', configOptions: { thought_level: 'vendor-deep-mode' } })
     view.rerender(<Composer {...view.props} selectedModelId="model-b" />)
-    expect(screen.queryByRole('button', { name: /^原生思考/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '模型 Model B' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
     expect(view.submit).toHaveBeenLastCalledWith({ text: 'Synthetic prompt', modelId: 'model-b' })
   })
   it('blocks vanished explicit settings until the user clears them, while old Nodes never receive config values', () => {
     const view = setup()
-    fireEvent.click(screen.getByRole('button', { name: /^原生思考/ }))
-    fireEvent.click(screen.getByRole('option', { name: 'Native deep' }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Model A · Native default/ }))
+    const thinkingGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '原生思考' })
+    fireEvent.click(within(thinkingGroup).getByRole('button', { name: 'Native deep' }))
     view.rerender(<Composer {...view.props} catalog={{ ...catalog, configOptions: [] }} />)
     expect(screen.getByRole('button', { name: '发送消息' }).hasAttribute('disabled')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '恢复 Harness 默认设置' }))
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
     expect(view.submit).toHaveBeenCalledWith({ text: 'Synthetic prompt', modelId: 'model-a' })
     view.rerender(<Composer {...view.props} sessionConfig={false} />)
-    expect(screen.queryByRole('button', { name: /^原生思考/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '模型 Model A' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
     expect(view.submit).toHaveBeenLastCalledWith({ text: 'Synthetic prompt', modelId: 'model-a' })
   })

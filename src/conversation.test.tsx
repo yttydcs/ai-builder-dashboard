@@ -35,8 +35,9 @@ describe('conversation command transitions', () => {
     const option = { id: 'thought_level', name: '思考强度', type: 'select' as const, currentValue: 'default-native', options: [{ value: 'default-native', name: 'Native default' }, { value: 'deep-native', name: 'Native deep' }] }
     render(<Conversation {...baseProps} machine={{ ...machine, sessionConfig: true }} session={{ ...session, modelId: 'native-a' }} busy={false} onAction={action} models={[{ id: 'native-a', name: 'Native A', configOptions: [option] }]} modelSelection />)
     fireEvent.change(screen.getByLabelText('会话消息'), { target: { value: '追问并修改原生思考设置' } })
-    fireEvent.click(screen.getByRole('button', { name: /^思考强度/ }))
-    fireEvent.click(screen.getByRole('option', { name: 'Native deep' }))
+    fireEvent.click(screen.getByRole('button', { name: /模型 Native A · Native default/ }))
+    const thinkingGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '思考强度' })
+    fireEvent.click(within(thinkingGroup).getByRole('button', { name: 'Native deep' }))
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
     await waitFor(() => expect(action).toHaveBeenCalledExactlyOnceWith('messages', { text: '追问并修改原生思考设置', modelId: 'native-a', configOptions: { thought_level: 'deep-native' } }))
   })
@@ -572,8 +573,7 @@ describe('composer and header experience', () => {
     expect(screen.getAllByRole('button', { name: '复制原生会话 ID' })).toHaveLength(1)
     expect(footer.querySelector('.composer-session-context')).toBeNull()
     expect(within(footer).queryByRole('button', { name: '复制原生会话 ID' })).toBeNull()
-    expect(within(footer).getByRole('button', { name: /^模型/ })).toBeTruthy()
-    expect(within(footer).getByRole('button', { name: /^思考强度/ })).toBeTruthy()
+    expect(within(footer).getByRole('button', { name: '模型 Model X · 标准' })).toBeTruthy()
   })
 
   it('queues busy follow-ups above Composer with 1-click cancel, renders clickable reference chips, and renders inboxEvents with clean sender headers', async () => {
@@ -1425,5 +1425,259 @@ describe('M4 device execution permission cards in Conversation and DelegationCar
       createObjectURL.mockRestore()
       revokeObjectURL.mockRestore()
     }
+  })
+
+  it('shows low-noise action bar only on settled assistant_message replies and supports copy, branch (with workspace derive), handoff cutoff, and memory prefill', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+
+    const onHandoff = vi.fn()
+    const onBranchSession = vi.fn().mockResolvedValue(true)
+    const onSaveMemory = vi.fn()
+    const onDeriveWorkspace = vi.fn().mockResolvedValue({
+      id: 'ws-branch-1',
+      projectId: 'proj-1',
+      machineId: machine.id,
+      name: 'main-ws-branch-4',
+      kind: 'branch',
+      path: 'C:\\Projects\\ws-branch',
+      parentWorkspaceId: 'ws-main-1',
+      branchName: 'ws/main-ws-branch-4',
+      hasGit: true,
+      status: 'ready',
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    })
+    const mainWorkspace = {
+      id: 'ws-main-1',
+      projectId: 'proj-1',
+      machineId: machine.id,
+      name: 'main-ws',
+      kind: 'main' as const,
+      path: 'C:\\Projects',
+      hasGit: true,
+      status: 'ready' as const,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    }
+    const events: SessionEvent[] = [
+      event(1, 'user_message', '请总结方案', {
+        handoffFrom: { id: 'sess-origin', title: '原需求会话', upToSequence: 8, mode: 'branch' },
+      }),
+      event(2, 'assistant_delta', '## 方案一\n\n使用增量投影。'),
+      event(4, 'assistant_message', '## 方案一\n\n使用增量投影。'),
+      event(5, 'user_message', '继续展开'),
+      event(6, 'assistant_delta', '正在流式输出中…'),
+    ]
+
+    render(
+      <Conversation
+        {...baseProps}
+        session={{
+          ...session,
+          projectId: 'proj-1',
+          workspaceId: mainWorkspace.id,
+          workspaceName: mainWorkspace.name,
+          modelId: 'gemini-4-neon',
+          configState: 'confirmed',
+          configOptions: { thought_level: 'high' },
+          status: 'running',
+        }}
+        workspace={mainWorkspace}
+        projectName="AI Builder"
+        events={events}
+        busy={false}
+        onAction={vi.fn()}
+        onHandoff={onHandoff}
+        onBranchSession={onBranchSession}
+        onDeriveWorkspace={onDeriveWorkspace}
+        onSaveMemory={onSaveMemory}
+      />,
+    )
+
+    // Branched provenance chip renders mode='branch' and upToSequence
+    expect(screen.getByRole('button', { name: /分支自 原需求会话 · #8/ })).toBeTruthy()
+
+    // Action bar renders ONLY on the settled assistant_message (seq 4), not on streaming delta (seq 6) or user messages
+    const toolbars = screen.getAllByRole('toolbar', { name: '回复快捷操作' })
+    expect(toolbars).toHaveLength(1)
+    const bar = within(toolbars[0])
+
+    // 1. Copy raw Markdown + Check feedback + toast
+    const copyBtn = bar.getByRole('button', { name: '复制回复' })
+    fireEvent.click(copyBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('## 方案一\n\n使用增量投影。'))
+    expect(copyBtn.className).toContain('is-copied')
+    await screen.findByText('已复制回复内容')
+
+    // 2. Message-level handoff passes upToSequence = 4
+    fireEvent.click(bar.getByRole('button', { name: '从此处交接' }))
+    expect(onHandoff).toHaveBeenCalledWith({ upToSequence: 4 })
+
+    // 3. Message-level save memory passes exact reply Markdown
+    fireEvent.click(bar.getByRole('button', { name: '保存此回复到记忆' }))
+    expect(onSaveMemory).toHaveBeenCalledWith('## 方案一\n\n使用增量投影。')
+
+    // 4. Create branch opens BranchSessionModal, derives Git branch workspace, and submits handoffMode='branch' + upToSequence=4
+    fireEvent.click(bar.getByRole('button', { name: '从此处创建分支' }))
+    const branchDialog = screen.getByRole('dialog', { name: '从本条回复创建分支' })
+    expect(within(branchDialog).getByText('截至本条回复')).toBeTruthy()
+    fireEvent.click(within(branchDialog).getByRole('switch', { name: '同步派生 Git 分支工作区' }))
+    fireEvent.change(within(branchDialog).getByLabelText(/新支线首句/), { target: { value: '尝试方案二' } })
+    fireEvent.click(within(branchDialog).getByRole('button', { name: '创建分支会话' }))
+
+    await waitFor(() => expect(onDeriveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'branch',
+      parentWorkspaceId: 'ws-main-1',
+      name: 'main-ws-branch-4',
+    })))
+    await waitFor(() => expect(onBranchSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: machine.id,
+        harnessId: 'codex',
+        workspaceId: 'ws-branch-1',
+        cwd: 'C:\\Projects\\ws-branch',
+        modelId: 'gemini-4-neon',
+        configOptions: { thought_level: 'high' },
+        autoApprove: false,
+        handoffFromSessionId: session.id,
+        handoffUpToSequence: 4,
+        handoffMode: 'branch',
+      }),
+      expect.objectContaining({
+        text: '尝试方案二',
+        modelId: 'gemini-4-neon',
+        configOptions: { thought_level: 'high' },
+      }),
+    ))
+  })
+
+  it('shows all 4 actions on settled pure-assistant_delta (ACP) replies, hides while actively streaming, and branches cleanly with explicit autoApprove=false and empty prompt', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const onHandoff = vi.fn()
+    const onBranchSession = vi.fn().mockResolvedValue(true)
+    const onSaveMemory = vi.fn()
+    const acpEvents: SessionEvent[] = [
+      event(1, 'user_message', '第一问'),
+      event(2, 'assistant_delta', '第一轮 '),
+      event(3, 'assistant_delta', 'ACP 回复'),
+      event(4, 'user_message', '第二问'),
+      event(5, 'assistant_delta', '第二轮 '),
+      event(6, 'assistant_delta', '正在流式输出'),
+    ]
+
+    const view = render(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, harnessId: 'antigravity', status: 'running', autoApprove: false }}
+        events={acpEvents}
+        busy={false}
+        onAction={vi.fn()}
+        onHandoff={onHandoff}
+        onBranchSession={onBranchSession}
+        onSaveMemory={onSaveMemory}
+      />,
+    )
+
+    // While running: turn 1 pure-delta reply (followed by turn 2) IS settled with seq=3; turn 2 streaming delta is NOT settled
+    const runningBars = screen.getAllByRole('toolbar', { name: '回复快捷操作' })
+    expect(runningBars).toHaveLength(1)
+    fireEvent.click(within(runningBars[0]).getByRole('button', { name: '从此处交接' }))
+    expect(onHandoff).toHaveBeenLastCalledWith({ upToSequence: 3 })
+
+    // Once session finishes (idle): trailing pure-delta reply ALSO shows all 4 buttons with its last delta seq=6
+    view.rerender(
+      <Conversation
+        {...baseProps}
+        session={{ ...session, harnessId: 'antigravity', status: 'idle', autoApprove: false }}
+        events={acpEvents}
+        busy={false}
+        onAction={vi.fn()}
+        onHandoff={onHandoff}
+        onBranchSession={onBranchSession}
+        onSaveMemory={onSaveMemory}
+      />,
+    )
+
+    const idleBars = screen.getAllByRole('toolbar', { name: '回复快捷操作' })
+    expect(idleBars).toHaveLength(2)
+    const secondBar = within(idleBars[1])
+    expect(secondBar.getByRole('button', { name: '复制回复' })).toBeTruthy()
+    expect(secondBar.getByRole('button', { name: '从此处创建分支' })).toBeTruthy()
+    expect(secondBar.getByRole('button', { name: '从此处交接' })).toBeTruthy()
+    expect(secondBar.getByRole('button', { name: '保存此回复到记忆' })).toBeTruthy()
+
+    // Branch with blank first prompt: sends explicit autoApprove: false and undefined message (no synthetic prompt)
+    fireEvent.click(secondBar.getByRole('button', { name: '从此处创建分支' }))
+    const branchDialog = screen.getByRole('dialog', { name: '从本条回复创建分支' })
+    fireEvent.click(within(branchDialog).getByRole('button', { name: '创建分支会话' }))
+
+    await waitFor(() => expect(onBranchSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: machine.id,
+        harnessId: 'antigravity',
+        autoApprove: false,
+        handoffFromSessionId: session.id,
+        handoffUpToSequence: 6,
+        handoffMode: 'branch',
+      }),
+      undefined,
+    ))
+  })
+
+  it('shows cutoff badge in HandoffSessionModal and prefills initialContent in SaveMemoryDialog', async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.setAttribute('open', '') } })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.removeAttribute('open') } })
+
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const handoffMachine: Machine = {
+      ...machine,
+      harnesses: [{ id: 'codex', name: 'Codex', protocol: 'codex-app-server', available: true, capabilities }],
+    }
+    const { unmount } = render(
+      <HandoffSessionModal
+        sourceSession={session}
+        machines={[handoffMachine]}
+        sessions={[session]}
+        upToSequence={9}
+        onSubmit={onSubmit}
+        close={vi.fn()}
+      />,
+    )
+    const dialog = screen.getByRole('dialog', { name: '交接到新会话' })
+    expect(within(dialog).getByText('从本条回复处交接')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '交接并开始' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        handoffFromSessionId: session.id,
+        handoffUpToSequence: 9,
+        handoffMode: 'handoff',
+      }),
+      expect.any(Object),
+    ))
+    unmount()
+
+    const api = new PlatformApi('https://controller.example', 'token')
+    vi.spyOn(api, 'memoryScopes').mockResolvedValue({
+      scopes: [{ scope: 'global', name: '全局记忆', role: 'owner', canWrite: true, canDelete: true, activeCount: 0, archivedCount: 0 }],
+      limits: { maxContentBytes: 65536, maxItemsPerScope: 2000, maxTotalItems: 10000, maxHistoryPerItem: 10, maxTokensPerUser: 32 },
+    })
+    render(
+      <SaveMemoryDialog
+        api={api}
+        session={session}
+        events={[]}
+        initialContent="预填的回复 Markdown 正文"
+        close={vi.fn()}
+      />,
+    )
+    const saveDialog = await screen.findByRole('dialog', { name: '存为记忆' })
+    const body = await within(saveDialog).findByRole('textbox', { name: '正文' })
+    await waitFor(() => expect(body.textContent).toContain('预填的回复 Markdown 正文'))
   })
 })

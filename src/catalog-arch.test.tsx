@@ -716,20 +716,19 @@ describe('unified catalog architecture contract & UI state machine', () => {
     )
 
     // Without manually picking a model on a 0-replica cluster, default model + default thought_level immediately appear
-    expect(screen.getByRole('button', { name: /模型 Model Default/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /思考强度 Medium/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model Default · Medium' })).toBeTruthy()
     const callsAfterMount = onEnsureCatalog.mock.calls.length
 
     // Switching to cached Model Pro immediately switches thinking-effort to High with zero extra modelId probe
     fireEvent.click(screen.getByRole('button', { name: /模型 Model Default/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: /Model Pro/ }))
-    expect(screen.getByRole('button', { name: /思考强度 High/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model Pro · High' })).toBeTruthy()
     expect(onEnsureCatalog).toHaveBeenCalledTimes(callsAfterMount)
 
     // Switching to Model Plain (confirmed empty configOptions: []) does not trigger settingsUnloaded or redundant probe
     fireEvent.click(screen.getByRole('button', { name: /模型 Model Pro/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: /Model Plain/ }))
-    expect(screen.queryByRole('button', { name: /思考强度/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '模型 Model Plain' })).toBeTruthy()
     expect(screen.queryByText(/尚未读取/)).toBeNull()
     expect(onEnsureCatalog).toHaveBeenCalledTimes(callsAfterMount)
   })
@@ -812,7 +811,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
     vi.stubGlobal('fetch', fetcher)
 
     render(<App />)
-    await screen.findByRole('button', { name: /思考强度 Medium/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: '模型 Model A · Medium' }, { timeout: 5000 })
 
     // Switch to Model B whose configOptions are not yet cached on 0-replica cluster
     fireEvent.click(screen.getByRole('button', { name: /模型 Model A/ }))
@@ -830,7 +829,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
     await screen.findByText('正在拉起弹性 Worker 预热模型目录，就绪后将自动加载。', {}, { timeout: 5000 })
     expect(inspectCalls.some((item) => item.modelId === 'model-b' && item.refreshPolicy === 'force' && item.warmCluster === true)).toBe(true)
 
-    // Worker becomes ready on 3s poll -> automatically fetches Model B configOptions and renders 思考强度 High
+    // Worker becomes ready on 3s poll -> automatically fetches Model B configOptions and renders Model B · High
     machinesRef.current = [
       makeClusterMachine({
         harnesses: [{ id: 'antigravity', name: 'Antigravity CLI', protocol: 'acp', available: true, capabilities: baseCaps, catalogRevision: 1 }],
@@ -846,7 +845,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
         },
       }),
     ]
-    await screen.findByRole('button', { name: /思考强度 High/ }, { timeout: 6000 })
+    await screen.findByRole('button', { name: '模型 Model B · High' }, { timeout: 6000 })
   }, 20_000)
 
   it('converges cleanly after incompatible thinking-effort or model fallback (decision A2) and awaiting_credentials model settings', () => {
@@ -919,7 +918,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
         modelSelection
       />,
     )
-    expect(screen.getByRole('button', { name: /推理强度 Ultra/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model A · Ultra' })).toBeTruthy()
 
     // Account rotation fallback: session confirms effort='low', catalog updates to revision 2 (no 'ultra')
     const sessionAfterFallback: Session = {
@@ -951,7 +950,7 @@ describe('unified catalog architecture contract & UI state machine', () => {
         modelSelection
       />,
     )
-    expect(screen.getByRole('button', { name: /推理强度 Low/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model A · Low' })).toBeTruthy()
     expect(screen.queryByText(/已选的原生设置不再可用/)).toBeNull()
     expect(screen.getByText(/已自动回退为原生默认设置继续执行/)).toBeTruthy()
 
@@ -1562,15 +1561,15 @@ describe('unified catalog architecture contract & UI state machine', () => {
     vi.stubGlobal('fetch', fetcher)
 
     render(<App />)
-    await screen.findByRole('button', { name: /思考强度 Medium/ }, { timeout: 5000 })
+    await screen.findByRole('button', { name: '模型 Model A · Medium' }, { timeout: 5000 })
 
     // Switch to Model B -> response carries cached effortB + activity: failed / errorCode: timeout
     fireEvent.click(screen.getByRole('button', { name: /模型 Model A/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model B' }))
 
-    // Model B shows BOTH its cached effortB picker AND its preserved per-model failure banner
+    // Model B shows BOTH its cached effortB summary AND its preserved per-model failure banner
     await screen.findByText(/读取模型目录超时.*已保留上次缓存：model-b probe timed out/, {}, { timeout: 5000 })
-    expect(screen.getByRole('button', { name: /思考强度 High/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model B · High' })).toBeTruthy()
     expect(screen.getAllByRole('button', { name: '重新读取' })).toHaveLength(1)
 
     // M1 backfill bumps shared catalogRevision to 3 -> auto base refresh runs, but Model B's failure banner MUST stay preserved!
@@ -1581,12 +1580,12 @@ describe('unified catalog architecture contract & UI state machine', () => {
     ]
     await waitFor(() => expect(baseCalls).toBeGreaterThanOrEqual(2), { timeout: 6000 })
     expect(screen.getByText(/读取模型目录超时.*已保留上次缓存：model-b probe timed out/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: /思考强度 High/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model B · High' })).toBeTruthy()
 
     // Switch back to Model A -> base catalog was NOT polluted; Model A shows clean Medium with zero error banner
     fireEvent.click(screen.getByRole('button', { name: /模型 Model B/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model A' }))
-    expect(screen.getByRole('button', { name: /思考强度 Medium/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model A · Medium' })).toBeTruthy()
     expect(screen.queryByText(/model-b probe timed out/)).toBeNull()
 
     // Base force refresh (via Devices -> Harness -> 刷新模型与设置) re-probes Model A only while Model B keeps old cached effortB:
@@ -1624,6 +1623,6 @@ describe('unified catalog architecture contract & UI state machine', () => {
     fireEvent.click(screen.getByRole('button', { name: /模型 .*Model A/ }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model B' }))
     expect(screen.getByText(/读取模型目录超时.*已保留上次缓存：model-b probe timed out/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: /思考强度 High/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '模型 Model B · High' })).toBeTruthy()
   }, 20_000)
 })
