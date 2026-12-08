@@ -15,10 +15,11 @@ import { MessagesOverviewView } from './messages-overview-view'
 import { MessagesRoutesView } from './messages-routes-view'
 import { MessagesRunsView } from './messages-runs-view'
 import { MessagesSourcesView } from './messages-sources-view'
+import type { DeviceProfile } from './device-resource-contract'
 import type { ScriptSummary } from './script-contract'
 import type { TableSummary } from './table-contract'
 import { EnsureToastProvider } from './toast'
-import type { Project, Session } from './types'
+import type { Machine, Project, ResidentAgent, Session } from './types'
 import { errorMessage } from './use-platform'
 import './messages.css'
 
@@ -39,6 +40,9 @@ type Props = {
   projects?: readonly Project[]
   sessions?: readonly Session[]
   tables?: readonly TableSummary[]
+  machines?: readonly Machine[]
+  residentAgents?: readonly ResidentAgent[]
+  devices?: readonly DeviceProfile[]
   /** Shared global open interaction count (when controlled by InformationWorkspace) */
   openInteractionCount?: number
   /** Single outer sequenced loader for shared global openCount when controlled */
@@ -88,6 +92,9 @@ function MessagesViewInner({
   projects = [],
   sessions = [],
   tables = [],
+  machines = [],
+  residentAgents: controlledResidentAgents,
+  devices: controlledDevices,
   openInteractionCount: controlledOpenInteractionCount,
   onRefreshOpenCount,
   onSelect,
@@ -121,10 +128,20 @@ function MessagesViewInner({
   const [sources, setSources] = useState<EventSource[]>([])
   const [channels, setChannels] = useState<MessageChannel[]>([])
   const [scripts, setScripts] = useState<ScriptSummary[]>([])
+  const [systemTables, setSystemTables] = useState<TableSummary[]>([])
   const [runs, setRuns] = useState<MessageBatchRun[]>([])
+  const [internalResidentAgents, setInternalResidentAgents] = useState<ResidentAgent[]>([])
+  const [internalDevices, setInternalDevices] = useState<DeviceProfile[]>([])
   const [internalOpenInteractionCount, setInternalOpenInteractionCount] = useState(0)
   const isOpenCountControlled = controlledOpenInteractionCount !== undefined
   const effectiveOpenInteractionCount = controlledOpenInteractionCount ?? internalOpenInteractionCount
+  const effectiveResidentAgents = controlledResidentAgents ?? internalResidentAgents
+  const effectiveDevices = controlledDevices ?? internalDevices
+  const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
+  const effectiveTables = useMemo(
+    () => (isSiteAdmin && systemTables.length > 0 ? dedupeById([...systemTables, ...tables]) : tables),
+    [isSiteAdmin, systemTables, tables],
+  )
 
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<{
@@ -146,6 +163,7 @@ function MessagesViewInner({
     setLoading(true)
 
     const scopePairs: Array<{ scope: MessageScope; projectId?: string; label: string }> = [
+      ...(isSiteAdmin ? [{ scope: 'system' as const, label: '系统全局' }] : []),
       { scope: 'personal', label: '个人空间' },
       ...projects.map((p) => ({ scope: 'project' as const, projectId: p.id, label: `项目「${p.name}」` })),
     ]
@@ -206,8 +224,9 @@ function MessagesViewInner({
 
         let nextOpenCount: number | undefined
         if (inboxResult && inboxResult.status === 'fulfilled') {
-          nextOpenCount = inboxResult.value.openCount
-          setInternalOpenInteractionCount(nextOpenCount)
+          const resolvedOpenCount = inboxResult.value.openCount
+          nextOpenCount = resolvedOpenCount
+          setInternalOpenInteractionCount(resolvedOpenCount)
         }
 
         const sourcesErr = summarizeRejected(srcResults, scopeLabels)
@@ -243,7 +262,31 @@ function MessagesViewInner({
       })
 
     return () => controller.abort()
-  }, [api, active, projectIdsKey, listRevision, isOpenCountControlled])
+  }, [api, active, isSiteAdmin, projectIdsKey, listRevision, isOpenCountControlled])
+
+  // Optional non-blocking fallback loaders when residentAgents / devices / system tables are not supplied by outer shell
+  useEffect(() => {
+    if (!active || api.hasLegacyCredential) return
+    const controller = new AbortController()
+    if (controlledResidentAgents === undefined && typeof api.listResidentAgents === 'function') {
+      void api.listResidentAgents({}, controller.signal)
+        .then((res) => { if (!controller.signal.aborted) setInternalResidentAgents(res.agents) })
+        .catch(() => {})
+    }
+    if (controlledDevices === undefined && typeof api.deviceResources === 'function') {
+      void api.deviceResources(controller.signal)
+        .then((res) => { if (!controller.signal.aborted) setInternalDevices(res.entries) })
+        .catch(() => {})
+    }
+    if (isSiteAdmin && typeof api.tables === 'function') {
+      void api.tables({ scope: 'system' }, controller.signal)
+        .then((res) => { if (!controller.signal.aborted) setSystemTables(res.tables) })
+        .catch(() => {})
+    } else {
+      setSystemTables([])
+    }
+    return () => controller.abort()
+  }, [api, active, isSiteAdmin, listRevision, controlledResidentAgents, controlledDevices])
 
   const triggerRefresh = useCallback(() => {
     setListRevision((n) => n + 1)
@@ -389,7 +432,10 @@ function MessagesViewInner({
           scripts={scripts}
           projects={projects}
           sessions={sessions}
-          tables={tables}
+          tables={effectiveTables}
+          machines={machines}
+          residentAgents={effectiveResidentAgents}
+          devices={effectiveDevices}
           loading={loading}
           loadError={errors.routes}
           onRefresh={triggerRefresh}
@@ -410,7 +456,7 @@ function MessagesViewInner({
           scripts={scripts}
           projects={projects}
           sessions={sessions}
-          tables={tables}
+          tables={effectiveTables}
           loading={loading}
           loadError={errors.sources}
           onRefresh={triggerRefresh}
@@ -445,7 +491,7 @@ function MessagesViewInner({
           prefillTableId={selection.prefillTableId}
           runs={runs}
           scripts={scripts}
-          tables={tables}
+          tables={effectiveTables}
           routes={routes}
           projects={projects}
           loading={loading}

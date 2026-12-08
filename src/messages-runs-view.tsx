@@ -106,6 +106,7 @@ export function MessagesRunsView({
   const toast = useToast()
   const formId = useId()
 
+  const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
   const writableProjects = useMemo(
     () => projects.filter((p) => ['owner', 'admin', 'editor'].includes(p.myRole)),
@@ -113,10 +114,11 @@ export function MessagesRunsView({
   )
   const scopeOptions = useMemo<ChoiceOption<string>[]>(
     () => [
+      ...(isSiteAdmin ? [{ value: 'system', label: '系统全局批量运行' }] : []),
       { value: 'personal', label: '个人批量运行' },
       ...writableProjects.map((p) => ({ value: `project:${p.id}`, label: `项目 · ${p.name}` })),
     ],
-    [writableProjects],
+    [isSiteAdmin, writableProjects],
   )
 
   // Create form state
@@ -137,28 +139,62 @@ export function MessagesRunsView({
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
-  const selectedScope: MessageScope = scopeKey.startsWith('project:') ? 'project' : 'personal'
+  const selectedScope: MessageScope =
+    scopeKey === 'system' ? 'system' : scopeKey.startsWith('project:') ? 'project' : 'personal'
   const selectedProjectId = selectedScope === 'project' ? scopeKey.slice('project:'.length) : undefined
 
   const matchesCurrentScope = useCallback(
-    (entry: { scope: MessageScope; projectId?: string }) =>
-      selectedScope === 'personal'
-        ? entry.scope === 'personal'
-        : entry.scope === 'project' && entry.projectId === selectedProjectId,
+    (entry: { scope: MessageScope; projectId?: string }) => {
+      if (selectedScope === 'system') return entry.scope === 'system'
+      if (selectedScope === 'personal') return entry.scope === 'personal'
+      return entry.scope === 'project' && entry.projectId === selectedProjectId
+    },
     [selectedScope, selectedProjectId],
   )
 
-  const scopedTables = useMemo(() => tables.filter(matchesCurrentScope), [tables, matchesCurrentScope])
-  const scopedScripts = useMemo(() => scripts.filter(matchesCurrentScope), [scripts, matchesCurrentScope])
-  const scopedRoutes = useMemo(() => routes.filter(matchesCurrentScope), [routes, matchesCurrentScope])
+  const scopedTables = useMemo(
+    () =>
+      tables
+        .filter(matchesCurrentScope)
+        .sort((a, b) => (a.scope === 'system' ? -1 : 0) - (b.scope === 'system' ? -1 : 0)),
+    [tables, matchesCurrentScope],
+  )
+  const scopedScripts = useMemo(
+    () =>
+      scripts
+        .filter(matchesCurrentScope)
+        .sort((a, b) => (a.scope === 'system' ? -1 : 0) - (b.scope === 'system' ? -1 : 0)),
+    [scripts, matchesCurrentScope],
+  )
+  const scopedRoutes = useMemo(
+    () =>
+      routes.filter((r) =>
+        selectedScope === 'system'
+          ? r.scope === 'system'
+          : selectedScope === 'personal'
+            ? r.scope === 'personal'
+            : r.scope === 'project' && r.projectId === selectedProjectId,
+      ),
+    [routes, selectedScope, selectedProjectId],
+  )
 
   const tableOptions = useMemo<ChoiceOption<string>[]>(
-    () => scopedTables.map((t) => ({ value: t.id, label: t.name, description: formatScopeBadge(t.scope, t.projectId, projectNames) })),
+    () =>
+      scopedTables.map((t) => ({
+        value: t.id,
+        label: t.scope === 'system' ? `[系统] ${t.name}` : t.name,
+        description: formatScopeBadge(t.scope, t.projectId, projectNames),
+      })),
     [scopedTables, projectNames],
   )
   const scriptOptions = useMemo<ChoiceOption<string>[]>(
-    () => scopedScripts.map((s) => ({ value: s.id, label: s.name, description: s.runtime })),
-    [scopedScripts],
+    () =>
+      scopedScripts.map((s) => ({
+        value: s.id,
+        label: s.scope === 'system' ? `[系统] ${s.name}` : s.name,
+        description: `${formatScopeBadge(s.scope, s.projectId, projectNames)} · ${s.runtime}`,
+      })),
+    [scopedScripts, projectNames],
   )
   const routeOptions = useMemo<ChoiceOption<string>[]>(
     () => [
@@ -204,7 +240,13 @@ export function MessagesRunsView({
     setOutputColumnId('')
     setErrorColumnId('')
     if (tbl) {
-      setScopeKey(tbl.scope === 'project' && tbl.projectId ? `project:${tbl.projectId}` : 'personal')
+      setScopeKey(
+        tbl.scope === 'system'
+          ? 'system'
+          : tbl.scope === 'project' && tbl.projectId
+            ? `project:${tbl.projectId}`
+            : 'personal',
+      )
       setName((cur) => cur.trim() || `${tbl.name} · 批量运行`)
     }
   }, [prefillTableId])

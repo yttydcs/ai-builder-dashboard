@@ -1,4 +1,5 @@
-export type ScriptScope = 'personal' | 'project'
+export const scriptScopes = ['system', 'project', 'personal'] as const
+export type ScriptScope = (typeof scriptScopes)[number]
 
 export const scriptRuntimes = ['python', 'node', 'shell'] as const
 export type ScriptRuntime = (typeof scriptRuntimes)[number]
@@ -413,10 +414,11 @@ export function parseScriptEnvVar(value: unknown): ScriptEnvVar {
 
 export function parseScriptSummary(value: unknown): ScriptSummary {
   const data = asObject(value, '脚本')
-  const scopeRaw = asString(data.scope ?? 'personal', '脚本范围')
-  if (scopeRaw !== 'personal' && scopeRaw !== 'project') {
+  const scopeRaw = asString(data.scope ?? 'personal', '脚本范围').trim().toLowerCase()
+  if (!(scriptScopes as readonly string[]).includes(scopeRaw)) {
     throw new ScriptContractError('脚本范围不支持。')
   }
+  const scope = scopeRaw as ScriptScope
   const runtimeRaw = asString(data.runtime ?? 'shell', '运行环境')
   if (!(scriptRuntimes as readonly string[]).includes(runtimeRaw)) {
     throw new ScriptContractError('脚本运行环境不支持。')
@@ -440,7 +442,7 @@ export function parseScriptSummary(value: unknown): ScriptSummary {
 
   return {
     id: asIdentifier(data.id, '脚本 ID'),
-    scope: scopeRaw,
+    scope,
     ...(asOptionalString(data.projectId, '项目 ID') ? { projectId: asOptionalString(data.projectId, '项目 ID') } : {}),
     ownerId: asOptionalString(data.ownerId, '所有者 ID') ?? '',
     name: asString(data.name, '脚本名称'),
@@ -497,8 +499,9 @@ export function parseScriptDetailResponse(value: unknown): ScriptDetailResponse 
 
 export function parseScriptRun(value: unknown): ScriptRun {
   const data = asObject(value, '脚本运行记录')
-  const scopeRaw = asOptionalString(data.scope, '范围')
-  const scope = scopeRaw === 'personal' || scopeRaw === 'project' ? scopeRaw : undefined
+  const scopeRaw = asOptionalString(data.scope, '范围')?.trim().toLowerCase()
+  const scope: ScriptScope | undefined =
+    scopeRaw && (scriptScopes as readonly string[]).includes(scopeRaw) ? (scopeRaw as ScriptScope) : undefined
   const modeRaw = asOptionalString(data.executionMode, '执行模式')
   const executionMode = modeRaw === 'inline' || modeRaw === 'repo' ? modeRaw : undefined
   const progress = parseScriptRunProgress(data.progress)

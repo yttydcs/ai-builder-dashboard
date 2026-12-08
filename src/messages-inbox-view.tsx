@@ -11,8 +11,9 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import type { PlatformApi } from './api'
-import type { InteractionOption, MessageInteraction } from './message-contract'
+import type { InteractionOption, MessageInteraction, MessageScope } from './message-contract'
 import { interactionStatusLabels, interactionViaLabels } from './message-contract'
+import { formatScopeBadge } from './messages-icons'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { useToast } from './toast'
@@ -65,8 +66,9 @@ export function MessagesInboxView({
   onOpenCountChanged,
 }: Props) {
   const toast = useToast()
+  const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
-  const [projectFilter, setProjectFilter] = useState<string>('')
+  const [scopeFilter, setScopeFilter] = useState<string>('')
   const [interactions, setInteractions] = useState<MessageInteraction[]>([])
   const [globalOpenCount, setGlobalOpenCount] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -77,12 +79,14 @@ export function MessagesInboxView({
   const requestSeqRef = useRef(0)
 
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
-  const projectOptions = useMemo<ChoiceOption<string>[]>(
+  const scopeFilterOptions = useMemo<ChoiceOption<string>[]>(
     () => [
       { value: '', label: '全部空间' },
+      ...(isSiteAdmin ? [{ value: 'scope:system', label: '系统全局' }] : []),
+      { value: 'scope:personal', label: '个人空间' },
       ...projects.map((p) => ({ value: p.id, label: `项目 · ${p.name}` })),
     ],
-    [projects],
+    [isSiteAdmin, projects],
   )
 
   const reload = useCallback(
@@ -91,12 +95,23 @@ export function MessagesInboxView({
       const seq = ++requestSeqRef.current
       if (!options.silent) setLoading(true)
       setLoadError(null)
-      const isGlobalOpenQuery = statusFilter === 'open' && !projectFilter
+      const isGlobalOpenQuery = statusFilter === 'open' && !scopeFilter
+      const queryScope: MessageScope | undefined =
+        scopeFilter === 'scope:system'
+          ? 'system'
+          : scopeFilter === 'scope:personal'
+            ? 'personal'
+            : scopeFilter
+              ? 'project'
+              : undefined
+      const queryProjectId =
+        scopeFilter && !scopeFilter.startsWith('scope:') ? scopeFilter : undefined
       try {
         const listPromise = api.listMessageInteractions(
           {
             status: statusFilter,
-            ...(projectFilter ? { projectId: projectFilter } : {}),
+            ...(queryScope ? { scope: queryScope } : {}),
+            ...(queryProjectId ? { projectId: queryProjectId } : {}),
             limit: 50,
           },
           options.signal,
@@ -126,7 +141,7 @@ export function MessagesInboxView({
         }
       }
     },
-    [api, statusFilter, projectFilter, onOpenCountChanged],
+    [api, statusFilter, scopeFilter, onOpenCountChanged],
   )
 
   useEffect(() => {
@@ -245,13 +260,13 @@ export function MessagesInboxView({
               </button>
             ))}
           </div>
-          {projects.length > 0 ? (
+          {isSiteAdmin || projects.length > 0 ? (
             <SelectControl
-              label="按项目筛选"
+              label="按空间筛选"
               compact
-              value={projectFilter}
-              options={projectOptions}
-              onChange={setProjectFilter}
+              value={scopeFilter}
+              options={scopeFilterOptions}
+              onChange={setScopeFilter}
             />
           ) : null}
           <Button variant="quiet" size="sm" className="icon-button" aria-label="刷新待处理" title="刷新待处理" disabled={loading} onClick={() => void reload()}>
@@ -294,11 +309,9 @@ export function MessagesInboxView({
                         <span className={`msg-status-badge msg-status-${item.status === 'open' ? 'pending' : item.status === 'resolved' ? 'succeeded' : 'skipped'}`}>
                           {interactionStatusLabels[item.status]}
                         </span>
-                        {item.projectId ? (
-                          <span className="muted-tag">{projectNames.get(item.projectId) ?? '项目'}</span>
-                        ) : (
-                          <span className="muted-tag">个人</span>
-                        )}
+                        <span className={item.scope === 'system' ? 'msg-class-badge msg-class-interaction' : 'muted-tag'}>
+                          {formatScopeBadge(item.scope, item.projectId, projectNames)}
+                        </span>
                       </div>
                       <div className="messages-toolbar-actions">
                         {item.subjectKind === 'session' && item.subjectId && onOpenSession ? (

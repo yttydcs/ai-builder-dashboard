@@ -113,10 +113,11 @@ export function MessagesFlowGraph({
 
     for (const route of visibleRoutes) {
       const routeNodeId = `route:${route.id}`
+      const cooldownSuffix = route.policy.cooldownSeconds ? ` · 冷却 ${route.policy.cooldownSeconds}s` : ''
       routeNodes.push({
         id: routeNodeId,
         label: route.name,
-        subtitle: `${routeDeliveryClassLabels[route.deliveryClass]} · ${route.sources.length}→${route.targets.length}`,
+        subtitle: `${routeDeliveryClassLabels[route.deliveryClass]} · ${route.sources.length}→${route.targets.length}${cooldownSuffix}`,
         deliveryClass: route.deliveryClass,
         enabled: route.enabled,
         isLegacy: false,
@@ -125,11 +126,26 @@ export function MessagesFlowGraph({
 
       for (const src of route.sources) {
         const srcKey = `src:${src.sourceKind}:${src.sourceRef}`
+        const routeKeyTag =
+          src.sourceKind === 'resident_agent' && src.filter?.fieldPath === 'routeKey' && src.filter.equalsValue
+            ? ` · #${src.filter.equalsValue}`
+            : ''
+        const sevTag = src.severities && src.severities.length > 0 ? ` · ${src.severities.join('/')}` : ''
+        const defaultLabel =
+          src.sourceKind === 'system_health'
+            ? '系统健康与报错'
+            : src.sourceKind === 'project_health'
+              ? '项目健康与报错'
+              : src.sourceKind === 'machine' && src.sourceRef === 'all'
+                ? '全部机器节点'
+                : src.sourceKind === 'device' && src.sourceRef === 'all'
+                  ? '全部连接设备'
+                  : src.sourceRef || routeSourceKindLabels[src.sourceKind]
         if (!sourceMap.has(srcKey)) {
           sourceMap.set(srcKey, {
             id: srcKey,
-            label: src.sourceName || src.sourceRef || routeSourceKindLabels[src.sourceKind],
-            subtitle: routeSourceKindLabels[src.sourceKind],
+            label: src.sourceName || defaultLabel,
+            subtitle: `${routeSourceKindLabels[src.sourceKind]}${routeKeyTag}${sevTag}`,
             sourceKind: src.sourceKind,
             sourceRef: src.sourceRef,
             active: route.enabled,

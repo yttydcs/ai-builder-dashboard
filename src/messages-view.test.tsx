@@ -20,7 +20,7 @@ import type {
 import { MessagesView } from './messages-view'
 import type { ScriptSummary } from './script-contract'
 import type { TableSummary } from './table-contract'
-import type { Project, Session } from './types'
+import type { Machine, Project, ResidentAgent, Session } from './types'
 
 const sampleProjects: Project[] = [
   {
@@ -1518,5 +1518,481 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     openResolvers[2]({ openCount: 4, interactions: [] })
     expect(await rail.findByLabelText('4 项待处理')).toBeTruthy()
     expect(screen.getByRole('region', { name: '待处理提醒' }).textContent).toContain('4')
+  })
+
+  it('enforces site-admin system scope isolation and saves routes with severities, routeKey, cooldownSeconds, and resident_agent targets', async () => {
+    const sampleMachines: Machine[] = [
+      {
+        id: 'machine_prod_1',
+        ownerId: 'user_1',
+        name: '生产节点 A',
+        os: 'linux',
+        arch: 'amd64',
+        version: '1.0',
+        instanceId: 'inst_1',
+        capacity: 4,
+        roots: ['/srv'],
+        harnesses: [],
+        lastSeen: '2026-12-07T00:00:00Z',
+        online: true,
+        revoked: false,
+      },
+    ]
+    const sampleResidentAgents: ResidentAgent[] = [
+      {
+        id: 'agt_sys_healer',
+        scope: 'system',
+        ownerId: 'admin_1',
+        name: '系统集群守护',
+        roleKind: 'healer',
+        enabled: true,
+        sortOrder: 0,
+        epoch: 1,
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+      {
+        id: 'agt_proj_router',
+        scope: 'project',
+        projectId: 'project_1',
+        ownerId: 'user_1',
+        name: '项目总 Router',
+        roleKind: 'router',
+        enabled: true,
+        sortOrder: 0,
+        epoch: 1,
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+      {
+        id: 'agt_proj_healer',
+        scope: 'project',
+        projectId: 'project_1',
+        ownerId: 'user_1',
+        parentAgentId: 'agt_proj_router',
+        name: '排障自愈专家',
+        roleKind: 'healer',
+        enabled: true,
+        sortOrder: 10,
+        epoch: 1,
+        createdAt: '2026-12-07T00:01:00Z',
+        updatedAt: '2026-12-07T00:01:00Z',
+      },
+    ]
+
+    // 1. Ordinary non-admin user: MUST NOT request scope='system' and MUST NOT see 系统全局 option
+    const nonAdminApi = makeApi({ isSiteAdmin: false })
+    stubEmptyDefaults(nonAdminApi)
+    const nonAdminTopoSpy = vi.spyOn(nonAdminApi, 'getMessageTopology').mockResolvedValue({ routes: [], legacyEdges: [] })
+    const view = render(
+      <MessagesView
+        api={nonAdminApi}
+        active
+        selection={{ view: 'routes' }}
+        projects={sampleProjects}
+        sessions={sampleSessions}
+        machines={sampleMachines}
+        residentAgents={sampleResidentAgents}
+      />,
+    )
+    await waitFor(() => expect(nonAdminTopoSpy).toHaveBeenCalled())
+    expect(nonAdminTopoSpy.mock.calls.some((call) => call[0]?.scope === 'system')).toBe(false)
+
+    // Open 归属空间 picker and ensure 系统全局 is absent
+    fireEvent.click(screen.getByRole('button', { name: /归属空间/ }))
+    expect(screen.queryByRole('option', { name: '系统全局' })).toBeNull()
+    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' })
+
+    // Non-admin project route with resident_agent source + routeKey + severities + cooldownSeconds -> resident_agent target
+    const nonAdminCreateSpy = vi.spyOn(nonAdminApi, 'createMessageRoute').mockImplementation(async (input) => ({
+      route: {
+        id: 'rt_proj_relay',
+        scope: input.scope ?? 'project',
+        projectId: input.projectId,
+        ownerId: 'user_1',
+        name: input.name,
+        description: input.description ?? '',
+        deliveryClass: input.deliveryClass,
+        enabled: input.enabled ?? true,
+        policy: input.policy ?? {},
+        version: 1,
+        sources: input.sources.map((s, i) => ({
+          id: `rsrc_${i}`,
+          routeId: 'rt_proj_relay',
+          sourceKind: s.sourceKind,
+          sourceRef: s.sourceRef,
+          emitterMode: s.emitterMode ?? 'stream',
+          eventTypes: s.eventTypes ?? [],
+          severities: s.severities,
+          filter: s.filter,
+          createdAt: '2026-12-07T00:00:00Z',
+        })),
+        targets: input.targets.map((t, i) => ({
+          id: `rtgt_${i}`,
+          routeId: 'rt_proj_relay',
+          targetKind: t.targetKind,
+          targetId: t.targetId,
+          enabled: t.enabled ?? true,
+          status: 'active',
+          createdAt: '2026-12-07T00:00:00Z',
+          updatedAt: '2026-12-07T00:00:00Z',
+        })),
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+    }))
+
+    fireEvent.click(screen.getByRole('button', { name: /归属空间/ }))
+    fireEvent.click(screen.getByRole('option', { name: /项目 · 核心服务/ }))
+    fireEvent.change(screen.getByLabelText(/路由名称/), { target: { value: 'Router 接力至排障自愈' } })
+    fireEvent.click(screen.getByRole('button', { name: '5 分钟 (300s)' }))
+    fireEvent.change(screen.getByLabelText('消息源 1 类型'), { target: { value: 'resident_agent' } })
+    fireEvent.change(screen.getByLabelText('消息源 1 实例'), { target: { value: 'agt_proj_router' } })
+    fireEvent.change(screen.getByLabelText('消息源 1 路由分发标签'), { target: { value: 'ops' } })
+    const sevGroup = screen.getByRole('group', { name: '消息源 1 严重度分级' })
+    fireEvent.click(within(sevGroup).getByRole('button', { name: '故障 Error' }))
+    fireEvent.click(within(sevGroup).getByRole('button', { name: '致命 Critical' }))
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'resident_agent' } })
+    fireEvent.change(screen.getByLabelText('目标 1 实例'), { target: { value: 'agt_proj_healer' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建路由' }))
+
+    await waitFor(() => expect(nonAdminCreateSpy).toHaveBeenCalledTimes(1))
+    expect(nonAdminCreateSpy.mock.calls[0][0]).toMatchObject({
+      scope: 'project',
+      projectId: 'project_1',
+      name: 'Router 接力至排障自愈',
+      policy: expect.objectContaining({ cooldownSeconds: 300 }),
+      sources: [
+        expect.objectContaining({
+          sourceKind: 'resident_agent',
+          sourceRef: 'agt_proj_router',
+          severities: ['error', 'critical'],
+          filter: { fieldPath: 'routeKey', equalsValue: 'ops' },
+        }),
+      ],
+      targets: [
+        expect.objectContaining({
+          targetKind: 'resident_agent',
+          targetId: 'agt_proj_healer',
+        }),
+      ],
+    })
+
+    // 2. Site admin user: sees 系统全局, queries scope='system', and can route system_health -> editable project resident_agent
+    view.unmount()
+    const adminApi = makeApi({ isSiteAdmin: true })
+    stubEmptyDefaults(adminApi)
+    const adminTopoSpy = vi.spyOn(adminApi, 'getMessageTopology').mockResolvedValue({ routes: [], legacyEdges: [] })
+    const adminCreateSpy = vi.spyOn(adminApi, 'createMessageRoute').mockImplementation(async (input) => ({
+      route: {
+        id: 'rt_sys_heal',
+        scope: input.scope ?? 'system',
+        ownerId: 'user_1',
+        name: input.name,
+        description: '',
+        deliveryClass: input.deliveryClass,
+        enabled: true,
+        policy: input.policy ?? {},
+        version: 1,
+        sources: [],
+        targets: [],
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+    }))
+
+    render(
+      <MessagesView
+        api={adminApi}
+        active
+        selection={{ view: 'routes' }}
+        projects={sampleProjects}
+        sessions={sampleSessions}
+        machines={sampleMachines}
+        residentAgents={sampleResidentAgents}
+      />,
+    )
+    await waitFor(() => expect(adminTopoSpy.mock.calls.some((call) => call[0]?.scope === 'system')).toBe(true))
+
+    fireEvent.click(screen.getByRole('button', { name: /归属空间/ }))
+    fireEvent.click(screen.getByRole('option', { name: '系统全局' }))
+    fireEvent.change(screen.getByLabelText(/路由名称/), { target: { value: '系统健康自举自愈' } })
+    fireEvent.change(screen.getByLabelText('消息源 1 类型'), { target: { value: 'system_health' } })
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'resident_agent' } })
+    // Cross-scope target: site admin can route system_health to editable project's healer!
+    fireEvent.change(screen.getByLabelText('目标 1 实例'), { target: { value: 'agt_proj_healer' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建路由' }))
+
+    await waitFor(() => expect(adminCreateSpy).toHaveBeenCalledTimes(1))
+    expect(adminCreateSpy.mock.calls[0][0]).toMatchObject({
+      scope: 'system',
+      sources: [expect.objectContaining({ sourceKind: 'system_health', sourceRef: 'platform' })],
+      targets: [expect.objectContaining({ targetKind: 'resident_agent', targetId: 'agt_proj_healer' })],
+    })
+  })
+
+  it('supports site-admin system scope filtering & badge in MessagesInboxView and preserves filter.equals when editing routeKey', async () => {
+    // 1. Site admin inbox shows 系统全局 filter, queries scope='system', and displays 系统全局 badge on system interactions
+    const adminApi = makeApi({ isSiteAdmin: true })
+    stubEmptyDefaults(adminApi)
+    const systemInteraction: MessageInteraction = {
+      id: 'intr_sys_1',
+      scope: 'system',
+      ownerId: 'user_1',
+      subjectKind: 'session',
+      subjectId: 'sess_sys_1',
+      subjectName: '系统守护会话',
+      title: '批准 K8s 集群扩容',
+      summary: '系统健康自愈请求批准扩容共享集群',
+      details: {},
+      options: [{ id: 'approve', name: '批准执行', externalAllowed: false }],
+      status: 'open',
+      version: 1,
+      canRespond: true,
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+    const inboxSpy = vi.spyOn(adminApi, 'listMessageInteractions').mockResolvedValue({
+      openCount: 1,
+      interactions: [systemInteraction],
+    })
+
+    const inboxView = render(
+      <MessagesView
+        api={adminApi}
+        active
+        selection={{ view: 'inbox' }}
+        projects={sampleProjects}
+      />,
+    )
+
+    expect(await screen.findByText('批准 K8s 集群扩容')).toBeTruthy()
+    expect(screen.getByText('系统全局')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /按空间筛选/ }))
+    fireEvent.click(screen.getByRole('option', { name: '系统全局' }))
+    await waitFor(() => {
+      expect(inboxSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'open', scope: 'system' }),
+        expect.anything(),
+      )
+    })
+
+    inboxView.unmount()
+
+    // Non-admin inbox MUST NOT expose 系统全局 option
+    const userApi = makeApi({ isSiteAdmin: false })
+    stubEmptyDefaults(userApi)
+    render(
+      <MessagesView
+        api={userApi}
+        active
+        selection={{ view: 'inbox' }}
+        projects={sampleProjects}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /按空间筛选/ }))
+    expect(screen.queryByRole('option', { name: '系统全局' })).toBeNull()
+    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' })
+
+    // 2. Editing routeKey on a resident_agent route source preserves existing filter.equals and keyword
+    const existingRouteWithEquals: MessageRoute = {
+      id: 'rt_preserve_eq',
+      scope: 'project',
+      projectId: 'project_1',
+      ownerId: 'user_1',
+      name: '保留高级过滤路由',
+      description: '',
+      deliveryClass: 'notification',
+      enabled: true,
+      policy: { consumeMode: 'any', delayExternalSeconds: 0, cooldownSeconds: 60, onTimeout: 'keep_waiting' },
+      version: 2,
+      sources: [
+        {
+          id: 'rsrc_eq_1',
+          routeId: 'rt_preserve_eq',
+          sourceKind: 'resident_agent',
+          sourceRef: 'agt_proj_router',
+          emitterMode: 'stream',
+          eventTypes: ['agent.route'],
+          filter: { keyword: 'timeout', fieldPath: 'routeKey', equalsValue: 'ops', equals: { env: 'prod' } },
+          createdAt: '2026-12-07T00:00:00Z',
+        },
+      ],
+      targets: [
+        {
+          id: 'rtgt_eq_1',
+          routeId: 'rt_preserve_eq',
+          targetKind: 'resident_agent',
+          targetId: 'agt_proj_healer',
+          enabled: true,
+          status: 'active',
+          createdAt: '2026-12-07T00:00:00Z',
+          updatedAt: '2026-12-07T00:00:00Z',
+        },
+      ],
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+    const routeApi = makeApi({ isSiteAdmin: false })
+    stubEmptyDefaults(routeApi)
+    vi.spyOn(routeApi, 'getMessageTopology').mockImplementation(async (p) =>
+      p?.projectId === 'project_1' ? { routes: [existingRouteWithEquals], legacyEdges: [] } : { routes: [], legacyEdges: [] },
+    )
+    const updateSpy = vi.spyOn(routeApi, 'updateMessageRoute').mockResolvedValue({ route: existingRouteWithEquals })
+
+    render(
+      <MessagesView
+        api={routeApi}
+        active
+        selection={{ view: 'routes', routeId: 'rt_preserve_eq' }}
+        projects={sampleProjects}
+        residentAgents={[
+          {
+            id: 'agt_proj_router',
+            scope: 'project',
+            projectId: 'project_1',
+            ownerId: 'user_1',
+            name: '项目总 Router',
+            roleKind: 'router',
+            enabled: true,
+            sortOrder: 0,
+            epoch: 1,
+            createdAt: '2026-12-07T00:00:00Z',
+            updatedAt: '2026-12-07T00:00:00Z',
+          },
+          {
+            id: 'agt_proj_healer',
+            scope: 'project',
+            projectId: 'project_1',
+            ownerId: 'user_1',
+            name: '排障自愈专家',
+            roleKind: 'healer',
+            enabled: true,
+            sortOrder: 10,
+            epoch: 1,
+            createdAt: '2026-12-07T00:00:00Z',
+            updatedAt: '2026-12-07T00:00:00Z',
+          },
+        ]}
+      />,
+    )
+
+    const routeKeyInput = await screen.findByLabelText('消息源 1 路由分发标签')
+    expect((routeKeyInput as HTMLInputElement).value).toBe('ops')
+    fireEvent.change(routeKeyInput, { target: { value: 'frontend' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存路由' }))
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1))
+    expect(updateSpy.mock.calls[0][1].sources[0].filter).toEqual({
+      keyword: 'timeout',
+      fieldPath: 'routeKey',
+      equalsValue: 'frontend',
+      equals: { env: 'prod' },
+    })
+  })
+
+  it('loads system-scoped scripts and tables for site admins in system routes and batch runs while isolating non-admins', async () => {
+    const systemScript: ScriptSummary = {
+      id: 'scr_sys_diag',
+      scope: 'system',
+      ownerId: 'admin_1',
+      name: '集群健康诊断脚本',
+      description: '系统级排障',
+      runtime: 'python',
+      executionMode: 'inline',
+      concurrencyPolicy: 'queue',
+      timeoutSeconds: 180,
+      cronEnabled: false,
+      version: 1,
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+    const systemTable: TableSummary = {
+      id: 'tbl_sys_alerts',
+      scope: 'system',
+      ownerId: 'admin_1',
+      name: '平台故障台账',
+      description: '系统全局告警记录',
+      primaryColId: 'col_title',
+      schemaVersion: 1,
+      revision: 1,
+      rowEstimate: 0,
+      columns: [{ id: 'col_title', name: '标题', type: 'primary_text', ord: 0, unique: false, config: {} }],
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+
+    const adminApi = makeApi({ isSiteAdmin: true })
+    stubEmptyDefaults(adminApi)
+    const scriptsSpy = vi.spyOn(adminApi, 'scripts').mockImplementation(async (params) =>
+      params?.scope === 'system' ? { scripts: [systemScript] } : { scripts: [sampleScripts[0]] },
+    )
+    const tablesSpy = vi.spyOn(adminApi, 'tables').mockImplementation(async (params) =>
+      params?.scope === 'system' ? { tables: [systemTable] } : { tables: [] },
+    )
+
+    const view = render(
+      <MessagesView
+        api={adminApi}
+        active
+        selection={{ view: 'routes' }}
+        projects={sampleProjects}
+        tables={[ordersTable]}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(scriptsSpy.mock.calls.some((call) => call[0]?.scope === 'system')).toBe(true)
+      expect(tablesSpy.mock.calls.some((call) => call[0]?.scope === 'system')).toBe(true)
+    })
+
+    // Switch route scope to 系统全局 and verify system table & script targets are selectable
+    fireEvent.click(screen.getByRole('button', { name: /归属空间/ }))
+    fireEvent.click(screen.getByRole('option', { name: '系统全局' }))
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'table' } })
+    expect(await screen.findByRole('option', { name: '[系统] 平台故障台账' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'script' } })
+    expect(await screen.findByRole('option', { name: '[系统] 集群健康诊断脚本' })).toBeTruthy()
+
+    // Switch to 批量运行 view -> site admin sees 系统全局批量运行 and system table/script options
+    view.rerender(
+      <MessagesView
+        api={adminApi}
+        active
+        selection={{ view: 'runs' }}
+        projects={sampleProjects}
+        tables={[ordersTable]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /归属空间/ }))
+    fireEvent.click(screen.getByRole('option', { name: '系统全局批量运行' }))
+    fireEvent.click(screen.getByRole('button', { name: /来源数据表格/ }))
+    expect(await screen.findByRole('option', { name: /\[系统\] 平台故障台账/ })).toBeTruthy()
+    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: /执行脚本/ }))
+    expect(await screen.findByRole('option', { name: /\[系统\] 集群健康诊断脚本/ })).toBeTruthy()
+
+    view.unmount()
+
+    // Non-admin user MUST NOT query scope='system' scripts/tables or see 系统全局批量运行
+    const nonAdminApi = makeApi({ isSiteAdmin: false })
+    stubEmptyDefaults(nonAdminApi)
+    const userScriptsSpy = vi.spyOn(nonAdminApi, 'scripts').mockResolvedValue({ scripts: [] })
+    const userTablesSpy = vi.spyOn(nonAdminApi, 'tables').mockResolvedValue({ tables: [] })
+    render(
+      <MessagesView
+        api={nonAdminApi}
+        active
+        selection={{ view: 'runs' }}
+        projects={sampleProjects}
+        tables={[ordersTable]}
+      />,
+    )
+    await waitFor(() => expect(userScriptsSpy).toHaveBeenCalled())
+    expect(userScriptsSpy.mock.calls.some((call) => call[0]?.scope === 'system')).toBe(false)
+    expect(userTablesSpy.mock.calls.some((call) => call[0]?.scope === 'system')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /归属空间/ }))
+    expect(screen.queryByRole('option', { name: '系统全局批量运行' })).toBeNull()
   })
 })

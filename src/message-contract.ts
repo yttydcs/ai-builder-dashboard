@@ -1,7 +1,17 @@
 import type { TableSummary } from './table-contract'
 import { parseTableSummary } from './table-contract'
 
-export type MessageScope = 'personal' | 'project'
+export const messageScopes = ['system', 'project', 'personal'] as const
+export type MessageScope = (typeof messageScopes)[number]
+
+export const eventSeverities = ['warning', 'error', 'critical'] as const
+export type EventSeverity = (typeof eventSeverities)[number]
+
+export const eventSeverityLabels: Record<EventSeverity, string> = {
+  warning: '预警 Warning',
+  error: '故障 Error',
+  critical: '致命 Critical',
+}
 
 export const eventSourceKinds = ['custom', 'channel', 'system'] as const
 export type EventSourceKind = (typeof eventSourceKinds)[number]
@@ -95,6 +105,7 @@ export type EmitEventInput = {
   summary: string
   sender?: string
   eventType?: string
+  severity?: EventSeverity
   payload?: unknown
 }
 
@@ -126,6 +137,7 @@ export type PlatformEvent = {
   sourceId: string
   sourceName?: string
   eventType?: string
+  severity?: EventSeverity | ''
   summary: string
   sender?: string
   payload: unknown
@@ -311,13 +323,29 @@ export const routeDeliveryClassLabels: Record<RouteDeliveryClass, string> = {
   conversation: '双向会话',
 }
 
-export const routeSourceKinds = ['event_source', 'session', 'project_sessions', 'table', 'script'] as const
+export const routeSourceKinds = [
+  'event_source',
+  'session',
+  'project_sessions',
+  'resident_agent',
+  'system_health',
+  'project_health',
+  'machine',
+  'device',
+  'table',
+  'script',
+] as const
 export type RouteSourceKind = (typeof routeSourceKinds)[number]
 
 export const routeSourceKindLabels: Record<RouteSourceKind, string> = {
   event_source: '事件源',
   session: '指定会话',
   project_sessions: '项目全部会话',
+  resident_agent: '常驻智能体',
+  system_health: '系统健康与报错',
+  project_health: '项目健康与报错',
+  machine: '机器节点状态',
+  device: '连接设备状态',
   table: '数据表格',
   script: '托管脚本',
 }
@@ -334,12 +362,13 @@ export const routeEmitterModeLabels: Record<RouteEmitterMode, string> = {
   inbound: '外部入站 (inbound)',
 }
 
-export const routeTargetKinds = ['in_app', 'channel', 'session', 'script', 'table'] as const
+export const routeTargetKinds = ['in_app', 'channel', 'resident_agent', 'session', 'script', 'table'] as const
 export type RouteTargetKind = (typeof routeTargetKinds)[number]
 
 export const routeTargetKindLabels: Record<RouteTargetKind, string> = {
   in_app: '站内待处理',
   channel: '收发渠道',
+  resident_agent: '常驻智能体',
   session: '唤醒会话',
   script: '执行脚本',
   table: '写入数据表格',
@@ -358,6 +387,7 @@ export const routeTimeoutActionLabels: Record<RouteTimeoutAction, string> = {
 export type RoutePolicy = {
   consumeMode?: RouteConsumeMode
   delayExternalSeconds?: number
+  cooldownSeconds?: number
   onTimeout?: RouteTimeoutAction
 }
 
@@ -369,6 +399,7 @@ export type MessageRouteSource = {
   sourceName?: string
   emitterMode: RouteEmitterMode
   eventTypes: string[]
+  severities?: EventSeverity[]
   filter?: EventFilterConfig
   createdAt: string
 }
@@ -414,6 +445,7 @@ export type MessageRouteSourceInput = {
   sourceRef: string
   emitterMode?: RouteEmitterMode
   eventTypes?: string[]
+  severities?: EventSeverity[]
   filter?: EventFilterConfig
 }
 
@@ -850,16 +882,29 @@ function parseTargetKind(value: unknown): EventTargetKind {
   throw new MessageContractError(`不支持的订阅目标类型：${raw}`)
 }
 
+function parseMessageScope(value: unknown, label: string): MessageScope {
+  const scopeRaw = asString(value ?? 'personal', '范围').trim().toLowerCase()
+  if ((messageScopes as readonly string[]).includes(scopeRaw)) return scopeRaw as MessageScope
+  throw new MessageContractError(`${label}范围无效。`)
+}
+
+function parseOptionalSeverity(value: unknown): EventSeverity | '' | undefined {
+  if (value === undefined || value === null) return undefined
+  const raw = asString(value, '严重度').trim().toLowerCase()
+  if (raw === '') return ''
+  if ((eventSeverities as readonly string[]).includes(raw)) return raw as EventSeverity
+  return undefined
+}
+
 export function parseEventSource(value: unknown): EventSource {
   const data = asObject(value, '事件源')
-  const scopeRaw = asString(data.scope ?? 'personal', '范围')
-  if (scopeRaw !== 'personal' && scopeRaw !== 'project') throw new MessageContractError('事件源范围无效。')
+  const scope = parseMessageScope(data.scope, '事件源')
   const kindRaw = asString(data.kind ?? (data.channelId ? 'channel' : 'custom'), '事件源类型')
   const kind: EventSourceKind = (eventSourceKinds as readonly string[]).includes(kindRaw) ? (kindRaw as EventSourceKind) : 'custom'
   const rawProvider = asOptionalString(data.channelProvider, '渠道类型')
   return {
     id: asIdentifier(data.id, '事件源 ID'),
-    scope: scopeRaw,
+    scope,
     ...(asOptionalString(data.projectId, '项目 ID') ? { projectId: asOptionalString(data.projectId, '项目 ID') } : {}),
     ownerId: asOptionalString(data.ownerId, '所有者 ID') ?? '',
     name: asString(data.name, '事件源名称'),
@@ -926,11 +971,13 @@ export function parseEventSubscription(value: unknown): EventSubscription {
 
 export function parsePlatformEvent(value: unknown): PlatformEvent {
   const data = asObject(value, '平台事件')
+  const severity = parseOptionalSeverity(data.severity)
   return {
     id: asIdentifier(data.id, '事件 ID'),
     sourceId: asOptionalString(data.sourceId, '事件源 ID') ?? '',
     ...(asOptionalString(data.sourceName, '事件源名称') ? { sourceName: asOptionalString(data.sourceName, '事件源名称') } : {}),
     ...(asOptionalString(data.eventType, '事件类型') ? { eventType: asOptionalString(data.eventType, '事件类型') } : {}),
+    ...(severity !== undefined ? { severity } : {}),
     summary: asOptionalString(data.summary, '事件摘要') ?? '（无摘要）',
     ...(asOptionalString(data.sender, '发送者') ? { sender: asOptionalString(data.sender, '发送者') } : {}),
     payload: data.payload === undefined ? {} : data.payload,
@@ -1039,8 +1086,7 @@ export function parseChannelCapabilityPreferences(value: unknown): ChannelCapabi
 
 export function parseMessageChannel(value: unknown): MessageChannel {
   const data = asObject(value, '收发渠道')
-  const scopeRaw = asString(data.scope ?? 'personal', '范围')
-  if (scopeRaw !== 'personal' && scopeRaw !== 'project') throw new MessageContractError('渠道范围无效。')
+  const scope = parseMessageScope(data.scope, '渠道')
   const id = asIdentifier(data.id, '渠道 ID')
   const connected = Boolean(data.connected || data.status === 'connected')
   const rawStatus = asOptionalString(data.status, '连接状态') ?? (connected ? 'connected' : 'idle')
@@ -1051,7 +1097,7 @@ export function parseMessageChannel(value: unknown): MessageChannel {
   const capabilityPreferences = parseChannelCapabilityPreferences(data.capabilityPreferences)
   return {
     id,
-    scope: scopeRaw,
+    scope,
     ...(asOptionalString(data.projectId, '项目 ID') ? { projectId: asOptionalString(data.projectId, '项目 ID') } : {}),
     ownerId: asOptionalString(data.ownerId, '所有者 ID') ?? '',
     name: asString(data.name, '渠道名称'),
@@ -1099,6 +1145,9 @@ export function parseRoutePolicy(value: unknown): RoutePolicy {
     ...(typeof data.delayExternalSeconds === 'number' && Number.isFinite(data.delayExternalSeconds)
       ? { delayExternalSeconds: data.delayExternalSeconds }
       : {}),
+    ...(typeof data.cooldownSeconds === 'number' && Number.isFinite(data.cooldownSeconds) && data.cooldownSeconds >= 0
+      ? { cooldownSeconds: Math.min(86400, Math.trunc(data.cooldownSeconds)) }
+      : {}),
     ...(onTimeout ? { onTimeout } : {}),
   }
 }
@@ -1116,6 +1165,13 @@ export function parseMessageRouteSource(value: unknown): MessageRouteSource {
   const eventTypes = data.eventTypes === undefined || data.eventTypes === null
     ? []
     : asArray(data.eventTypes, '事件类型列表').map((entry) => asString(entry, '事件类型'))
+  const severities = data.severities === undefined || data.severities === null
+    ? undefined
+    : [...new Set(
+        asArray(data.severities, '严重度列表')
+          .map((entry) => asString(entry, '严重度').trim().toLowerCase())
+          .filter((entry): entry is EventSeverity => (eventSeverities as readonly string[]).includes(entry)),
+      )]
   const filterObj = data.filter && typeof data.filter === 'object' && !Array.isArray(data.filter)
     ? (data.filter as Record<string, unknown>)
     : undefined
@@ -1136,6 +1192,7 @@ export function parseMessageRouteSource(value: unknown): MessageRouteSource {
     ...(asOptionalString(data.sourceName, '源名称') ? { sourceName: asOptionalString(data.sourceName, '源名称') } : {}),
     emitterMode,
     eventTypes,
+    ...(severities && severities.length > 0 ? { severities } : {}),
     ...(hasFilter && filter ? { filter } : {}),
     createdAt: asOptionalString(data.createdAt, '创建时间') ?? '',
   }
@@ -1192,8 +1249,7 @@ export function parseMessageRouteTarget(value: unknown): MessageRouteTarget {
 
 export function parseMessageRoute(value: unknown): MessageRoute {
   const data = asObject(value, '消息路由')
-  const scopeRaw = asString(data.scope ?? 'personal', '范围')
-  if (scopeRaw !== 'personal' && scopeRaw !== 'project') throw new MessageContractError('路由范围无效。')
+  const scope = parseMessageScope(data.scope, '路由')
   const rawClass = asString(data.deliveryClass ?? 'notification', '投递类别').trim().toLowerCase()
   const deliveryClass: RouteDeliveryClass = (routeDeliveryClasses as readonly string[]).includes(rawClass)
     ? (rawClass as RouteDeliveryClass)
@@ -1206,7 +1262,7 @@ export function parseMessageRoute(value: unknown): MessageRoute {
     : asArray(data.targets, '路由目标列表').map(parseMessageRouteTarget)
   return {
     id: asIdentifier(data.id, '路由 ID'),
-    scope: scopeRaw,
+    scope,
     ...(asOptionalString(data.projectId, '项目 ID') ? { projectId: asOptionalString(data.projectId, '项目 ID') } : {}),
     ownerId: asOptionalString(data.ownerId, '所有者 ID') ?? '',
     name: asString(data.name, '路由名称'),
@@ -1249,8 +1305,8 @@ export function parseMessageTopology(value: unknown): MessageTopologyResponse {
 
 export function parseMessageInteraction(value: unknown): MessageInteraction {
   const data = asObject(value, '待处理交互')
-  const scopeRaw = asString(data.scope ?? 'personal', '范围')
-  const scope: MessageScope = scopeRaw === 'project' ? 'project' : 'personal'
+  const scopeRaw = asString(data.scope ?? 'personal', '范围').trim().toLowerCase()
+  const scope: MessageScope = (messageScopes as readonly string[]).includes(scopeRaw) ? (scopeRaw as MessageScope) : 'personal'
   const rawStatus = asString(data.status ?? 'open', '交互状态').trim().toLowerCase()
   const status: InteractionStatus = (interactionStatuses as readonly string[]).includes(rawStatus)
     ? (rawStatus as InteractionStatus)
@@ -1398,8 +1454,8 @@ export function parseIdentityBindingChallenge(value: unknown): IdentityBindingCh
 
 export function parseMessageBatchRun(value: unknown): MessageBatchRun {
   const data = asObject(value, '批量运行')
-  const scopeRaw = asString(data.scope ?? 'personal', '范围')
-  const scope: MessageScope = scopeRaw === 'project' ? 'project' : 'personal'
+  const scopeRaw = asString(data.scope ?? 'personal', '范围').trim().toLowerCase()
+  const scope: MessageScope = (messageScopes as readonly string[]).includes(scopeRaw) ? (scopeRaw as MessageScope) : 'personal'
   const rawSourceKind = asString(data.sourceKind ?? 'manual_items', '来源类型').trim().toLowerCase()
   const sourceKind: BatchRunSourceKind = (batchRunSourceKinds as readonly string[]).includes(rawSourceKind)
     ? (rawSourceKind as BatchRunSourceKind)

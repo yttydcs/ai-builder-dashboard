@@ -6,6 +6,7 @@ import type { AccountBoundary } from './api'
 import type {
   AuthStatus,
   ComposerAttachmentItem,
+  CreateResidentAgentInput,
   InspectInput,
   InspectResult,
   MessageAttachment,
@@ -16,11 +17,14 @@ import type {
   PresenceViewer,
   Project,
   ProjectDetail,
+  ResidentAgent,
+  ResidentAgentScope,
   ResourceActivityData,
   SendMessageResult,
   Session,
   SessionEvent,
   StartConversationInput,
+  UpdateResidentAgentInput,
   User,
   WorkspaceFileEntry,
 } from './types'
@@ -72,6 +76,8 @@ import { AcceptInviteModal, CreateProjectModal, ProjectView } from './project-vi
 import { WorkspaceCanvas } from './workspace-canvas'
 import type { ActiveCanvasDrag } from './workspace-canvas'
 import { WorkspaceRail } from './workspace-rail'
+import { ResidentAgentModal, RolloverResidentAgentModal } from './resident-agent-modal'
+import { bootstrapProjectResidentTeam } from './resident-agent-bootstrap'
 import { useRemoteWorkspace } from './use-remote-workspace'
 import { RemoteDialogs } from './remote-settings'
 import { KubernetesPane } from './kubernetes-workspace'
@@ -499,6 +505,15 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
 
   const [projects, setProjects] = useState<Project[]>([])
   const [projectsError, setProjectsError] = useState<string | null>(null)
+  const [residentAgents, setResidentAgents] = useState<ResidentAgent[]>([])
+  const [residentAgentModal, setResidentAgentModal] = useState<
+    | { mode: 'create'; scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }
+    | { mode: 'edit'; agent: ResidentAgent }
+    | null
+  >(null)
+  const [rolloverAgentTarget, setRolloverAgentTarget] = useState<ResidentAgent | null>(null)
+  const [deleteAgentTarget, setDeleteAgentTarget] = useState<ResidentAgent | null>(null)
+  const [deletingAgent, setDeletingAgent] = useState(false)
   const [projectDetails, setProjectDetails] = useState<Record<string, ProjectDetail>>({})
   const [projectDetailLoading, setProjectDetailLoading] = useState<Record<string, boolean>>({})
   const [projectDetailErrors, setProjectDetailErrors] = useState<Record<string, string | null>>({})
@@ -739,6 +754,12 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setPopoutClosePrompt(false)
     setProjects([])
     setProjectsError(null)
+    setResidentAgents([])
+    lastResidentSyncSigRef.current = ''
+    setResidentAgentModal(null)
+    setRolloverAgentTarget(null)
+    setDeleteAgentTarget(null)
+    setDeletingAgent(false)
     setProjectDetails({})
     setProjectDetailLoading({})
     setProjectDetailErrors({})
@@ -1236,10 +1257,52 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     return () => window.removeEventListener('beforeunload', preventLoss)
   }, [hasUnsavedWork])
 
+  const refreshResidentAgents = useCallback(async () => {
+    if (authPhase !== 'authenticated' || api.hasLegacyCredential) return
+    const expectedIdentity = api.identityKey
+    const signal = identityAbortRef.current.signal
+    try {
+      const res = await api.listResidentAgents({}, signal)
+      if (api.identityKey !== expectedIdentity || signal.aborted) return
+      setResidentAgents(res.agents)
+    } catch (caught) {
+      if (api.identityKey !== expectedIdentity || signal.aborted) return
+      if (caught instanceof ApiError && caught.status === 404) {
+        setResidentAgents([])
+      }
+    }
+  }, [api, authPhase])
+
+  const lastResidentSyncSigRef = useRef('')
+
   useEffect(() => {
     if (publicShareToken || authPhase !== 'authenticated' || api.hasLegacyCredential) return
     void refreshProjects()
-  }, [publicShareToken, authPhase, api, identityKey, refreshProjects])
+    void refreshResidentAgents()
+  }, [publicShareToken, authPhase, api, identityKey, refreshProjects, refreshResidentAgents])
+
+  useEffect(() => {
+    if (publicShareToken || authPhase !== 'authenticated' || api.hasLegacyCredential) return
+    const agentsById = new Map(residentAgents.map((agent) => [agent.id, agent]))
+    const driftTokens: string[] = []
+    for (const session of platform.sessions) {
+      if (session.archivedAt || !session.residentAgentId) continue
+      const known = agentsById.get(session.residentAgentId)
+      if (
+        !known ||
+        !known.activeSessionId ||
+        known.activeSessionId !== session.id ||
+        (session.residentEpoch ?? 0) > known.epoch
+      ) {
+        driftTokens.push(`${session.residentAgentId}:${session.id}:${session.residentEpoch ?? 0}`)
+      }
+    }
+    if (driftTokens.length === 0) return
+    const sig = driftTokens.sort().join('|')
+    if (sig === lastResidentSyncSigRef.current) return
+    lastResidentSyncSigRef.current = sig
+    void refreshResidentAgents()
+  }, [publicShareToken, authPhase, api, platform.sessions, residentAgents, refreshResidentAgents])
 
   const loadProject = useCallback((projectId: string, force = false): Promise<void> => {
     if (!projectId || authPhase !== 'authenticated' || api.hasLegacyCredential) return Promise.resolve()
@@ -3644,6 +3707,134 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     )
   }
 
+  async function handleOpenResidentAgent(agent: ResidentAgent, placement?: OpenPlacement) {
+    const liveMatched = [...allSessions]
+      .filter((item) => !item.archivedAt && item.residentAgentId === agent.id)
+      .sort((a, b) => ((b.residentEpoch ?? 0) - (a.residentEpoch ?? 0)) || b.updatedAt.localeCompare(a.updatedAt))[0]
+    const configured = agent.activeSessionId
+      ? allSessions.find((item) => item.id === agent.activeSessionId && !item.archivedAt)
+      : undefined
+    const existing =
+      liveMatched && (!configured || (liveMatched.residentEpoch ?? 0) >= agent.epoch)
+        ? liveMatched
+        : configured
+    if (existing) {
+      open({ kind: 'session', sessionId: existing.id }, placement)
+      return
+    }
+    try {
+      const res = await api.ensureResidentAgentSession(agent.id)
+      setResidentAgents((current) =>
+        current.some((item) => item.id === res.agent.id)
+          ? current.map((item) => (item.id === res.agent.id ? res.agent : item))
+          : [...current, res.agent],
+      )
+      platform.updateSession(res.session)
+      open({ kind: 'session', sessionId: res.session.id }, placement)
+      if (res.agent.scope === 'project' && res.agent.projectId) {
+        void refreshProjects()
+      }
+    } catch (caught) {
+      toast.error(`无法打开常驻智能体会话：${errorMessage(caught)}`)
+    }
+  }
+
+  function handleOpenCreateResidentAgent(params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }) {
+    ensureOwnerDevices()
+    setResidentAgentModal({ mode: 'create', ...params })
+  }
+
+  function handleOpenEditResidentAgent(agent: ResidentAgent) {
+    ensureOwnerDevices()
+    setResidentAgentModal({ mode: 'edit', agent })
+  }
+
+  async function handleSaveResidentAgent(
+    payload: CreateResidentAgentInput | UpdateResidentAgentInput,
+    editingId?: string,
+  ) {
+    if (editingId) {
+      const res = await api.updateResidentAgent(editingId, payload as UpdateResidentAgentInput)
+      setResidentAgents((current) => current.map((item) => (item.id === res.agent.id ? res.agent : item)))
+      toast.success(`已更新常驻节点「${res.agent.name}」`)
+      return
+    }
+    const res = await api.createResidentAgent(payload as CreateResidentAgentInput)
+    setResidentAgents((current) => [...current.filter((item) => item.id !== res.agent.id), res.agent])
+    if (res.session) {
+      platform.updateSession(res.session)
+      open({ kind: 'session', sessionId: res.session.id })
+    }
+    if (res.agent.scope === 'project' && res.agent.projectId) {
+      void refreshProjects()
+    }
+    toast.success(`已创建常驻节点「${res.agent.name}」`)
+  }
+
+  async function handleToggleResidentAgentEnabled(agent: ResidentAgent, enabled: boolean) {
+    try {
+      const res = await api.updateResidentAgent(agent.id, { enabled })
+      setResidentAgents((current) => current.map((item) => (item.id === res.agent.id ? res.agent : item)))
+      toast.success(enabled ? `已恢复「${agent.name}」自动唤醒` : `已暂停「${agent.name}」自动唤醒`)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    }
+  }
+
+  async function handleConfirmRolloverResidentAgent(agent: ResidentAgent, note: string) {
+    const res = await api.rolloverResidentAgent(agent.id, note || undefined, agent.epoch)
+    setResidentAgents((current) => current.map((item) => (item.id === res.agent.id ? res.agent : item)))
+    platform.updateSession(res.session)
+    void platform.refresh().catch(() => {})
+    if (res.agent.scope === 'project' && res.agent.projectId) {
+      void refreshProjects()
+    }
+    open({ kind: 'session', sessionId: res.session.id })
+    toast.success(`「${res.agent.name}」已换页交接至第 ${res.agent.epoch} 代会话`)
+  }
+
+  async function handleConfirmDeleteResidentAgent() {
+    if (!deleteAgentTarget || deletingAgent) return
+    const target = deleteAgentTarget
+    setDeletingAgent(true)
+    try {
+      await api.deleteResidentAgent(target.id, true)
+      setDeleteAgentTarget(null)
+      await refreshResidentAgents()
+      void platform.refresh().catch(() => {})
+      if (target.scope === 'project' && target.projectId) {
+        void refreshProjects()
+      }
+      toast.success(`已移除常驻槽位「${target.name}」`)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setDeletingAgent(false)
+    }
+  }
+
+  async function handleBootstrapProjectResidentTeam(projectId: string) {
+    const project = projects.find((item) => item.id === projectId) ?? { id: projectId }
+    const knownProjectAgents = residentAgents.filter((item) => item.scope === 'project' && item.projectId === projectId)
+    const result = await bootstrapProjectResidentTeam(api, project, knownProjectAgents)
+    const updatedIds = new Set(result.agents.map((item) => item.id))
+    setResidentAgents((current) => [
+      ...current.filter((item) => !updatedIds.has(item.id)),
+      ...result.agents,
+    ])
+    void refreshProjects()
+    const summaryParts = [
+      result.createdAgents > 0 ? `新增 ${result.createdAgents} 个常驻节点` : null,
+      result.createdRoutes > 0 ? `新增 ${result.createdRoutes} 条默认路由` : null,
+      result.repairedRoutes > 0 ? `修复 ${result.repairedRoutes} 条失效路由` : null,
+    ].filter(Boolean)
+    toast.success(
+      summaryParts.length > 0
+        ? `已就绪标准路由组（${summaryParts.join('、')}）`
+        : '标准路由组与默认消息路由已全部就绪',
+    )
+  }
+
   function renderPane(pane: Pane, actions?: ReactNode, isSplit = false, dragHandle?: ReactNode) {
     const resource = pane.resource
     if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') return <RemoteSessionPane key={`${identityKey}:${resource.sessionId}`} remote={remote} sessionId={resource.sessionId} active={section === 'workspace' && pane.id === active.focusedPaneId && !view && !mobileRail && !accountLocked} leadingAction={dragHandle} actions={actions} onPopout={() => popoutRemote(resource)} onNew={newRemoteTerminal} onReconnect={(targetSession) => reconnectRemoteTerminal(pane.id, targetSession)} />
@@ -3920,6 +4111,14 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               setScriptsFocusTarget({ nonce: Date.now(), projectId: pid })
               selectSection('scripts')
             } : undefined}
+            residentAgents={!api.hasLegacyCredential ? residentAgents.filter((agent) => agent.scope === 'project' && agent.projectId === project.id) : undefined}
+            onOpenResidentAgent={!api.hasLegacyCredential ? (agent) => void handleOpenResidentAgent(agent) : undefined}
+            onCreateResidentAgent={!api.hasLegacyCredential ? (parentAgentId) => handleOpenCreateResidentAgent({ scope: 'project', projectId: project.id, parentAgentId }) : undefined}
+            onEditResidentAgent={!api.hasLegacyCredential ? handleOpenEditResidentAgent : undefined}
+            onRolloverResidentAgent={!api.hasLegacyCredential ? (agent) => setRolloverAgentTarget(agent) : undefined}
+            onToggleResidentAgentEnabled={!api.hasLegacyCredential ? (agent, enabled) => void handleToggleResidentAgentEnabled(agent, enabled) : undefined}
+            onDeleteResidentAgent={!api.hasLegacyCredential ? (agent) => setDeleteAgentTarget(agent) : undefined}
+            onBootstrapResidentTeam={!api.hasLegacyCredential ? () => handleBootstrapProjectResidentTeam(project.id) : undefined}
           />
         </ProjectLoader>
       )
@@ -3974,11 +4173,18 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     isLegacy: api.hasLegacyCredential,
     machines: platform.machines,
     sessions: allSessions,
+    residentAgents,
     unreadSessionIds: unread.unreadSessionIds,
     projects,
     selected,
     error: Boolean(platform.error),
     onOpen: open,
+    onOpenResidentAgent: !api.hasLegacyCredential ? (agent: ResidentAgent, placement?: OpenPlacement) => void handleOpenResidentAgent(agent, placement) : undefined,
+    onCreateResidentAgent: !api.hasLegacyCredential ? handleOpenCreateResidentAgent : undefined,
+    onEditResidentAgent: !api.hasLegacyCredential ? handleOpenEditResidentAgent : undefined,
+    onRolloverResidentAgent: !api.hasLegacyCredential ? (agent: ResidentAgent) => setRolloverAgentTarget(agent) : undefined,
+    onToggleResidentAgentEnabled: !api.hasLegacyCredential ? (agent: ResidentAgent, enabled: boolean) => void handleToggleResidentAgentEnabled(agent, enabled) : undefined,
+    onDeleteResidentAgent: !api.hasLegacyCredential ? (agent: ResidentAgent) => setDeleteAgentTarget(agent) : undefined,
     onPopoutSession: popoutSession,
     canControlSession,
     onArchiveSession: (session: Session) => void archiveSession(session),
@@ -4404,7 +4610,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         </div>
       ) : null}
       {visitedSections.has('configuration') ? <div className="primary-section" id="section-configuration" tabIndex={-1} hidden={section !== 'configuration'} key={`${identityKey}:configuration`}><ConfigurationWorkspace api={api} enableCloudSkills={cloudSkillsEnabled} projects={projects} onCloudSkillsChanged={setCloudSkills} onDirtyChange={markConfigurationDirty} active={section === 'configuration'} machines={platform.machines} sessions={allSessions} events={platform.eventsBySession} /></div> : null}
-      {visitedSections.has('information') ? <div className="primary-section" id="section-information" tabIndex={-1} hidden={section !== 'information'} key={`${identityKey}:information`}><MemoryWorkspace api={api} active={section === 'information'} enableUnifiedDrive={true} machines={platform.machines} onDirtyChange={markMemoryDirty} sessions={allSessions} projects={projects} projectDetails={projectDetails} currentUserId={activeUser?.id} events={platform.eventsBySession} focusTarget={memoryFocusTarget} tableFocusTarget={tableFocusTarget} driveFocusTarget={driveFocusTarget} onOpenSession={(sessionId) => open({ kind: 'session', sessionId })} onOpenResource={handleOpenResource} onCloudSkillsChanged={refreshCloudSkills} onTablesChanged={() => {
+      {visitedSections.has('information') ? <div className="primary-section" id="section-information" tabIndex={-1} hidden={section !== 'information'} key={`${identityKey}:information`}><MemoryWorkspace api={api} active={section === 'information'} enableUnifiedDrive={true} machines={platform.machines} residentAgents={residentAgents} devices={ownerDevices} onDirtyChange={markMemoryDirty} sessions={allSessions} projects={projects} projectDetails={projectDetails} currentUserId={activeUser?.id} events={platform.eventsBySession} focusTarget={memoryFocusTarget} tableFocusTarget={tableFocusTarget} driveFocusTarget={driveFocusTarget} onOpenSession={(sessionId) => open({ kind: 'session', sessionId })} onOpenResource={handleOpenResource} onCloudSkillsChanged={refreshCloudSkills} onTablesChanged={() => {
         for (const key of [...referenceFetchedRef.current]) {
           if (key.startsWith('__tables__:')) referenceFetchedRef.current.delete(key)
         }
@@ -4583,6 +4789,51 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           }}
         />
       ) : null}
+      {residentAgentModal ? (() => {
+        const scope = residentAgentModal.mode === 'edit' ? residentAgentModal.agent.scope : residentAgentModal.scope
+        const targetProjectId = residentAgentModal.mode === 'edit' ? residentAgentModal.agent.projectId : residentAgentModal.projectId
+        const targetProject = targetProjectId ? projects.find((item) => item.id === targetProjectId) : undefined
+        const siblings = residentAgents.filter(
+          (item) => item.scope === scope && (scope !== 'project' || item.projectId === targetProjectId),
+        )
+        return (
+          <ResidentAgentModal
+            scope={scope}
+            projectId={targetProjectId}
+            projectName={targetProject?.name}
+            editingAgent={residentAgentModal.mode === 'edit' ? residentAgentModal.agent : null}
+            initialParentAgentId={residentAgentModal.mode === 'create' ? residentAgentModal.parentAgentId : undefined}
+            siblingAgents={siblings}
+            machines={platform.machines}
+            devices={ownerDevices}
+            defaultMachineId={targetProject?.defaultMachineId}
+            defaultHarnessId={targetProject?.defaultHarnessId}
+            defaultModelId={targetProject?.defaultModelId}
+            onClose={() => setResidentAgentModal(null)}
+            onSubmit={handleSaveResidentAgent}
+          />
+        )
+      })() : null}
+
+      {rolloverAgentTarget ? (
+        <RolloverResidentAgentModal
+          agent={rolloverAgentTarget}
+          onClose={() => setRolloverAgentTarget(null)}
+          onConfirm={(note) => handleConfirmRolloverResidentAgent(rolloverAgentTarget, note)}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={Boolean(deleteAgentTarget)}
+        title={deleteAgentTarget ? `移除常驻槽位「${deleteAgentTarget.name}」？` : '移除常驻槽位？'}
+        description="移除后将归档其当前活跃会话、暂停指向该节点的消息路由目标，并将其直接下级节点自动上移一级。"
+        confirmLabel="确认移除"
+        busyLabel="移除中…"
+        variant="danger"
+        busy={deletingAgent}
+        onCancel={() => { if (!deletingAgent) setDeleteAgentTarget(null) }}
+        onConfirm={() => void handleConfirmDeleteResidentAgent()}
+      />
     </div><RemoteDialogs remote={remote} />{renderMemorySaveDialog()}{renderShareDialog()}{renderHandoffDialog()}</ModelPreferencesProvider></AccountBoundaryGate>
   )
 }

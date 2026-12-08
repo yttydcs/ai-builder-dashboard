@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseMachine, parseSession, PlatformApi, sessionAttachmentUrl } from './api'
+import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseMachine, parseResidentAgent, parseSession, PlatformApi, sessionAttachmentUrl } from './api'
+import { parseEventSource, parseMessageChannel, parseMessageRoute, parsePlatformEvent } from './message-contract'
+import { parseScriptRun, parseScriptSummary } from './script-contract'
+import { parseTableSummary } from './table-contract'
 import type { Session } from './types'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -881,5 +884,222 @@ describe('Controller boundary', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('resident agents & tiered message flow contracts', () => {
+  const sampleAgent = {
+    id: 'agt_router_1',
+    scope: 'project',
+    projectId: 'project-1',
+    ownerId: 'user-1',
+    parentAgentId: '',
+    name: '项目总 Router',
+    description: '负责理解意图并分发',
+    roleKind: 'router',
+    instructions: '使用 aib event route 分流',
+    enabled: true,
+    sortOrder: -10,
+    machineId: 'machine-1',
+    cwd: '/workspace/core',
+    harnessId: 'codex',
+    modelId: 'gpt-6.2-sol',
+    configOptions: { reasoning: 'high' },
+    defaultWorktree: true,
+    boundDevices: [
+      { deviceId: 'res_ssh_1', mode: 'read_only', addedAt: '2026-12-07T12:00:00Z', name: '生产堡垒机', type: 'ssh', endpoint: 'ops@bastion.example.test' },
+    ],
+    epoch: 2,
+    activeSessionId: 'session-1',
+    activeSessionStatus: 'idle',
+    queuedInboxCount: 1,
+    circuitBroken: false,
+    createdAt: '2026-12-07T12:00:00Z',
+    updatedAt: '2026-12-07T12:05:00Z',
+  }
+
+  it('parses ResidentAgent fields including negative sortOrder, boundDevices, and Session resident metadata', () => {
+    const parsed = parseResidentAgent(sampleAgent)
+    expect(parsed.id).toBe('agt_router_1')
+    expect(parsed.parentAgentId).toBeUndefined()
+    expect(parsed.sortOrder).toBe(-10)
+    expect(parsed.boundDevices).toEqual([
+      { deviceId: 'res_ssh_1', mode: 'read_only', addedAt: '2026-12-07T12:00:00Z', name: '生产堡垒机', type: 'ssh', endpoint: 'ops@bastion.example.test' },
+    ])
+    expect(parsed.epoch).toBe(2)
+
+    const parsedSession = parseSession({ ...session, role: 'superagent', residentAgentId: 'agt_router_1', residentEpoch: 2, residentScope: 'system' })
+    expect(parsedSession.residentAgentId).toBe('agt_router_1')
+    expect(parsedSession.residentEpoch).toBe(2)
+    expect(parsedSession.residentScope).toBe('system')
+    expect(() => parseSession({ ...session, residentScope: 'invalid' })).toThrow(ApiError)
+  })
+
+  it('calls resident agent list/create/update/ensure-session/rollover/delete endpoints with exact methods and payloads', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ agents: [sampleAgent] }))
+      .mockResolvedValueOnce(response({ agent: sampleAgent, session }, 201))
+      .mockResolvedValueOnce(response({ agent: { ...sampleAgent, enabled: false } }))
+      .mockResolvedValueOnce(response({ agent: sampleAgent, session }))
+      .mockResolvedValueOnce(response({ agent: { ...sampleAgent, epoch: 3, activeSessionId: 'session-2' }, session: { ...session, id: 'session-2', residentAgentId: 'agt_router_1', residentEpoch: 3 }, previousSessionId: 'session-1' }))
+      .mockResolvedValueOnce(response({ ok: true }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example.test', 'token-sample')
+
+    const listed = await api.listResidentAgents({ scope: 'project', projectId: 'project-1' })
+    expect(listed.agents).toHaveLength(1)
+    expect(fetcher.mock.calls[0][0]).toBe('https://controller.example.test/api/v1/resident-agents?scope=project&projectId=project-1')
+
+    const created = await api.createResidentAgent({ scope: 'project', projectId: 'project-1', name: '项目总 Router', roleKind: 'router', openSession: true })
+    expect(created.agent.id).toBe('agt_router_1')
+    expect(created.session?.id).toBe('session-1')
+    expect(fetcher.mock.calls[1][1]?.method).toBe('POST')
+
+    const updated = await api.updateResidentAgent('agt_router_1', { enabled: false })
+    expect(updated.agent.enabled).toBe(false)
+    expect(fetcher.mock.calls[2][0]).toBe('https://controller.example.test/api/v1/resident-agents/agt_router_1')
+    expect(fetcher.mock.calls[2][1]?.method).toBe('PATCH')
+
+    const ensured = await api.ensureResidentAgentSession('agt_router_1')
+    expect(ensured.session.id).toBe('session-1')
+    expect(fetcher.mock.calls[3][0]).toBe('https://controller.example.test/api/v1/resident-agents/agt_router_1/ensure-session')
+
+    const rolled = await api.rolloverResidentAgent('agt_router_1', '交接给新一代', 2)
+    expect(rolled.agent.epoch).toBe(3)
+    expect(rolled.previousSessionId).toBe('session-1')
+    expect(JSON.parse(String(fetcher.mock.calls[4][1]?.body))).toEqual({ note: '交接给新一代', expectedEpoch: 2 })
+
+    const deleted = await api.deleteResidentAgent('agt_router_1', true)
+    expect(deleted.ok).toBe(true)
+    expect(JSON.parse(String(fetcher.mock.calls[5][1]?.body))).toEqual({ archiveSession: true })
+  })
+
+  it('forwards optional scope parameter on listMessageInteractions', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ openCount: 1, interactions: [] }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example.test', 'token-sample')
+    await api.listMessageInteractions({ status: 'open', scope: 'system', limit: 20 })
+    expect(fetcher.mock.calls[0][0]).toBe('https://controller.example.test/api/v1/messages/interactions?status=open&scope=system&limit=20')
+  })
+
+  it('supports scope=system in script and table contracts and API queries', async () => {
+    const sysScript = parseScriptSummary({
+      id: 'scr_sys_1',
+      scope: 'system',
+      ownerId: 'admin_1',
+      name: '平台自检脚本',
+      description: '检查共享集群健康',
+      runtime: 'python',
+      executionMode: 'inline',
+      concurrencyPolicy: 'queue',
+      timeoutSeconds: 120,
+      cronEnabled: false,
+      version: 1,
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    })
+    expect(sysScript.scope).toBe('system')
+
+    const sysRun = parseScriptRun({
+      id: 'run_sys_1',
+      scriptId: 'scr_sys_1',
+      scope: 'system',
+      status: 'succeeded',
+      trigger: 'event',
+      createdAt: '2026-12-07T00:00:00Z',
+    })
+    expect(sysRun.scope).toBe('system')
+
+    const sysTable = parseTableSummary({
+      id: 'tbl_sys_1',
+      scope: 'system',
+      ownerId: 'admin_1',
+      name: '平台告警台账',
+      description: '记录系统预警事件',
+      primaryColId: 'col_1',
+      schemaVersion: 1,
+      revision: 1,
+      rowEstimate: 0,
+      columns: [],
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    })
+    expect(sysTable.scope).toBe('system')
+
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response({ scripts: [sysScript] }))
+      .mockResolvedValueOnce(response({ tables: [sysTable] }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example.test', 'token-sample')
+    const scriptsRes = await api.scripts({ scope: 'system' })
+    const tablesRes = await api.tables({ scope: 'system' })
+    expect(scriptsRes.scripts[0].scope).toBe('system')
+    expect(tablesRes.tables[0].scope).toBe('system')
+    expect(fetcher.mock.calls[0][0]).toBe('https://controller.example.test/api/v1/scripts?scope=system')
+    expect(fetcher.mock.calls[1][0]).toBe('https://controller.example.test/api/v1/tables?scope=system')
+  })
+
+  it('parses system scope, severities, cooldownSeconds, and resident_agent route bindings in message-contract', () => {
+    const route = parseMessageRoute({
+      id: 'rt_sys_1',
+      scope: 'system',
+      ownerId: 'admin_1',
+      name: '平台故障自愈路由',
+      description: '系统严重故障自动触发自愈专家',
+      deliveryClass: 'notification',
+      enabled: true,
+      policy: { consumeMode: 'any', delayExternalSeconds: 0, cooldownSeconds: 300, onTimeout: 'keep_waiting' },
+      version: 1,
+      sources: [
+        {
+          id: 'rsrc_1',
+          routeId: 'rt_sys_1',
+          sourceKind: 'system_health',
+          sourceRef: 'platform',
+          emitterMode: 'lifecycle',
+          eventTypes: ['system.cluster.error'],
+          severities: ['error', 'critical'],
+          createdAt: '2026-12-07T12:00:00Z',
+        },
+        {
+          id: 'rsrc_2',
+          routeId: 'rt_sys_1',
+          sourceKind: 'resident_agent',
+          sourceRef: 'agt_router_1',
+          emitterMode: 'stream',
+          eventTypes: ['agent.route'],
+          filter: { fieldPath: 'routeKey', equalsValue: 'ops' },
+          createdAt: '2026-12-07T12:00:00Z',
+        },
+      ],
+      targets: [
+        {
+          id: 'rtgt_1',
+          routeId: 'rt_sys_1',
+          targetKind: 'resident_agent',
+          targetId: 'agt_healer_1',
+          targetName: '排障自愈专家',
+          enabled: true,
+          status: 'active',
+          createdAt: '2026-12-07T12:00:00Z',
+          updatedAt: '2026-12-07T12:00:00Z',
+        },
+      ],
+      createdAt: '2026-12-07T12:00:00Z',
+      updatedAt: '2026-12-07T12:00:00Z',
+    })
+    expect(route.scope).toBe('system')
+    expect(route.policy.cooldownSeconds).toBe(300)
+    expect(route.sources[0].sourceKind).toBe('system_health')
+    expect(route.sources[0].severities).toEqual(['error', 'critical'])
+    expect(route.sources[1].filter).toEqual({ fieldPath: 'routeKey', equalsValue: 'ops' })
+    expect(route.targets[0].targetKind).toBe('resident_agent')
+
+    const sysSource = parseEventSource({ id: 'esrc_sys', scope: 'system', name: '全局告警源', kind: 'system' })
+    expect(sysSource.scope).toBe('system')
+    const sysChannel = parseMessageChannel({ id: 'ch_sys', scope: 'system', name: '管理员飞书', provider: 'feishu', inboundEnabled: true, outboundEnabled: true })
+    expect(sysChannel.scope).toBe('system')
+    const evt = parsePlatformEvent({ id: 'evt_1', sourceId: 'esrc_sys', summary: 'Cluster reconcile failed', severity: 'critical', payload: {} })
+    expect(evt.severity).toBe('critical')
   })
 })

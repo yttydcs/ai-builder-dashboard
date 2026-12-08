@@ -702,6 +702,87 @@
   font-size: 12.5px;
 }
 
+.msg-severity-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.msg-severity-label {
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.msg-severity-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.msg-severity-pill:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--foreground);
+}
+
+.msg-severity-pill.is-active.is-warning {
+  background: color-mix(in oklab, #d97706 13%, var(--surface));
+  border-color: color-mix(in oklab, #d97706 42%, var(--border));
+  color: #b45309;
+}
+
+.msg-severity-pill.is-active.is-error {
+  background: color-mix(in oklab, #dc2626 12%, var(--surface));
+  border-color: color-mix(in oklab, #dc2626 40%, var(--border));
+  color: #b91c1c;
+}
+
+.msg-severity-pill.is-active.is-critical {
+  background: color-mix(in oklab, #991b1b 16%, var(--surface));
+  border-color: color-mix(in oklab, #991b1b 48%, var(--border));
+  color: #991b1b;
+}
+
+.msg-cooldown-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.msg-cooldown-preset {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.msg-cooldown-preset:hover:not(:disabled) {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+}
+
+.msg-cooldown-preset.is-active {
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in oklab, var(--accent) 36%, var(--border));
+  color: var(--accent);
+}
+
 /* ==========================================================================
    Pending Approvals Inbox
    ========================================================================== */

@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { ArrowUpRight, BookOpen, Check, ChevronRight, Clock, Cloud, Copy, CornerLeftUp, Cpu, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, KeyRound, Layers, LogOut, Play, Plus, RefreshCw, Sparkles, Terminal, Ticket, Trash2, UserMinus } from 'lucide-react'
-import type { CreatedInvitation, CreateProjectInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import { ArrowUpRight, BookOpen, Check, ChevronRight, Clock, Cloud, Copy, CornerLeftUp, Cpu, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, KeyRound, Layers, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Sparkles, Terminal, Ticket, Trash2, UserMinus } from 'lucide-react'
+import type { CreatedInvitation, CreateProjectInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
+import { buildResidentAgentTree, flattenResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
 import type { MemoryLibrary, MemoryScope, MemoryScopeInfo } from './memory-contract'
 import { scriptRuntimeLabels } from './script-contract'
 import type { ScriptRun, ScriptSummary } from './script-contract'
@@ -86,6 +88,14 @@ type ProjectViewProps = {
   onRunProjectScript?: (script: ScriptSummary) => Promise<ScriptRun | null>
   onOpenScriptLogs?: (script: ScriptSummary) => void
   onOpenProjectScripts?: (projectId: string) => void
+  residentAgents?: readonly ResidentAgent[]
+  onOpenResidentAgent?: (agent: ResidentAgent) => void
+  onCreateResidentAgent?: (parentAgentId?: string) => void
+  onEditResidentAgent?: (agent: ResidentAgent) => void
+  onRolloverResidentAgent?: (agent: ResidentAgent) => void
+  onToggleResidentAgentEnabled?: (agent: ResidentAgent, enabled: boolean) => void
+  onDeleteResidentAgent?: (agent: ResidentAgent) => void
+  onBootstrapResidentTeam?: () => Promise<void>
 }
 
 type PendingConfirm =
@@ -473,6 +483,14 @@ function ProjectViewInner({
   onRunProjectScript,
   onOpenScriptLogs,
   onOpenProjectScripts,
+  residentAgents = [],
+  onOpenResidentAgent,
+  onCreateResidentAgent,
+  onEditResidentAgent,
+  onRolloverResidentAgent,
+  onToggleResidentAgentEnabled,
+  onDeleteResidentAgent,
+  onBootstrapResidentTeam,
 }: ProjectViewProps) {
   const toast = useToast()
   const effectiveProject: Project = detail?.project ? { ...detail.project, ...project } : project
@@ -565,6 +583,17 @@ function ProjectViewInner({
   const [savingManifestLocId, setSavingManifestLocId] = useState<string | null>(null)
   const [defaultsBusy, setDefaultsBusy] = useState(false)
   const [defaultsError, setDefaultsError] = useState<string | null>(null)
+  const [bootstrappingTeam, setBootstrappingTeam] = useState(false)
+  const [bootstrapTeamError, setBootstrapTeamError] = useState<string | null>(null)
+  const flatResidentNodes = useMemo(
+    () => flattenResidentAgentTree(buildResidentAgentTree(residentAgents)),
+    [residentAgents],
+  )
+  const hasResidentAgents = residentAgents.length > 0
+  const primaryRootResidentAgent = useMemo(
+    () => flatResidentNodes.find((node) => node.depth === 1)?.agent ?? flatResidentNodes[0]?.agent,
+    [flatResidentNodes],
+  )
 
   const [activeTab, setActiveTab] = useState<ProjectTabId>('overview')
   const tabId = useId()
@@ -1206,7 +1235,7 @@ function ProjectViewInner({
     defaultModelId.trim() !== (effectiveProject.defaultModelId ?? '') ||
     defaultAutoApprove !== Boolean(effectiveProject.defaultAutoApprove) ||
     defaultWorktree !== Boolean(effectiveProject.defaultWorktree) ||
-    superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '') ||
+    (!hasResidentAgents && superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '')) ||
     (isOwner && gitCredentialId !== (effectiveProject.gitCredentialId ?? '')) ||
     gitCredentialIdsDirty ||
     accountPoolIdsDirty
@@ -1224,7 +1253,7 @@ function ProjectViewInner({
         defaultModelId: defaultModelId.trim(),
         ...(defaultAutoApprove !== Boolean(effectiveProject.defaultAutoApprove) ? { defaultAutoApprove } : {}),
         ...(defaultWorktree !== Boolean(effectiveProject.defaultWorktree) ? { defaultWorktree } : {}),
-        ...(superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '') ? { superAgentSessionId } : {}),
+        ...(!hasResidentAgents && superAgentSessionId !== (effectiveProject.superAgentSessionId ?? '') ? { superAgentSessionId } : {}),
         ...(isOwner && gitCredentialId !== (effectiveProject.gitCredentialId ?? '') ? { gitCredentialId } : {}),
         ...(gitCredentialIdsDirty ? { gitCredentialIds: normalizedDraftGitCredentialIds } : {}),
         ...(accountPoolIdsDirty ? { accountPoolIds: normalizedDraftAccountPoolIds } : {}),
@@ -2459,6 +2488,150 @@ function ProjectViewInner({
                 )}
               </section>
 
+              {(residentAgents.length > 0 || (canManage && (onCreateResidentAgent || onBootstrapResidentTeam))) ? (
+                <section className="management-section" aria-label="常驻路由与自愈团队">
+                  <div className="management-section-head">
+                    <div className="section-title-group">
+                      <h3>常驻路由与自愈团队</h3>
+                      <FieldHelpTooltip content="在工作区左侧置顶的多级常驻智能体树，支持按角色分发事件、隔离 Worktree 委派及无损换页交接。" />
+                    </div>
+                    {canManage ? (
+                      <div className="row-actions">
+                        {onBootstrapResidentTeam ? (
+                          <Button
+                            variant="default"
+                            size="sm"
+                            disabled={bootstrappingTeam}
+                            onClick={async () => {
+                              if (bootstrappingTeam) return
+                              setBootstrappingTeam(true)
+                              setBootstrapTeamError(null)
+                              try {
+                                await onBootstrapResidentTeam()
+                              } catch (caught) {
+                                setBootstrapTeamError(errorMessage(caught))
+                              } finally {
+                                setBootstrappingTeam(false)
+                              }
+                            }}
+                          >
+                            <Sparkles size={13} />
+                            {bootstrappingTeam ? '初始化中…' : hasResidentAgents ? '补齐标准路由组与路由' : '一键初始化标准路由组'}
+                          </Button>
+                        ) : null}
+                        {onCreateResidentAgent ? (
+                          <Button variant="primary" size="sm" onClick={() => onCreateResidentAgent()}>
+                            <Plus size={14} />新建常驻节点
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                  {bootstrapTeamError ? <Notice tone="error">{bootstrapTeamError}</Notice> : null}
+                  {flatResidentNodes.length > 0 ? (
+                    <div className="project-resident-list" role="list" aria-label="项目常驻智能体列表">
+                      {flatResidentNodes.map(({ agent, depth }) => (
+                        <div
+                          key={agent.id}
+                          role="listitem"
+                          className="project-resident-row"
+                          style={depth > 1 ? { paddingLeft: 10 + (depth - 1) * 20 } : undefined}
+                        >
+                          <div className="project-resident-main">
+                            <ResidentRoleIcon roleKind={agent.roleKind} size={14} />
+                            <div className="project-resident-text">
+                              <div className="project-resident-title">
+                                <strong>{agent.name}</strong>
+                                <span className={`resident-role-tag is-${agent.roleKind}`}>
+                                  {residentAgentRoleKindShortLabels[agent.roleKind]}
+                                </span>
+                                <span className="muted-tag">第 {agent.epoch} 代</span>
+                                {!agent.enabled ? <span className="resident-paused-tag">已暂停</span> : null}
+                              </div>
+                              <span className="project-resident-sub">
+                                {agent.description || residentAgentRoleKindLabels[agent.roleKind]}
+                                {agent.defaultWorktree ? ' · Worktree 隔离' : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="project-resident-actions">
+                            {onOpenResidentAgent ? (
+                              <Button variant="quiet" size="sm" onClick={() => onOpenResidentAgent(agent)}>
+                                对话
+                              </Button>
+                            ) : null}
+                            {canManage && onCreateResidentAgent && depth < 4 ? (
+                              <Button
+                                variant="quiet"
+                                size="sm"
+                                className="icon-button"
+                                aria-label={`为 ${agent.name} 新建下级常驻节点`}
+                                title="新建下级常驻节点"
+                                onClick={() => onCreateResidentAgent(agent.id)}
+                              >
+                                <Plus size={13} />
+                              </Button>
+                            ) : null}
+                            {canManage && onEditResidentAgent ? (
+                              <Button
+                                variant="quiet"
+                                size="sm"
+                                className="icon-button"
+                                aria-label={`编辑 ${agent.name}`}
+                                title="编辑角色与配置"
+                                onClick={() => onEditResidentAgent(agent)}
+                              >
+                                <Pencil size={13} />
+                              </Button>
+                            ) : null}
+                            {canManage && onRolloverResidentAgent ? (
+                              <Button
+                                variant="quiet"
+                                size="sm"
+                                className="icon-button"
+                                aria-label={`为 ${agent.name} 换新上下文`}
+                                title="换新上下文（换页交接）"
+                                onClick={() => onRolloverResidentAgent(agent)}
+                              >
+                                <RefreshCw size={13} />
+                              </Button>
+                            ) : null}
+                            {canManage && onToggleResidentAgentEnabled ? (
+                              <Button
+                                variant="quiet"
+                                size="sm"
+                                className="icon-button"
+                                aria-label={agent.enabled ? `暂停 ${agent.name}` : `恢复 ${agent.name}`}
+                                title={agent.enabled ? '暂停自动唤醒' : '恢复自动唤醒'}
+                                onClick={() => onToggleResidentAgentEnabled(agent, !agent.enabled)}
+                              >
+                                {agent.enabled ? <Pause size={13} /> : <Play size={13} />}
+                              </Button>
+                            ) : null}
+                            {canManage && onDeleteResidentAgent ? (
+                              <Button
+                                variant="quiet"
+                                size="sm"
+                                className="icon-button"
+                                aria-label={`移除 ${agent.name}`}
+                                title="移除常驻槽位"
+                                onClick={() => onDeleteResidentAgent(agent)}
+                              >
+                                <Trash2 size={13} />
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted-note">
+                      尚未配置常驻路由团队。可点击「一键初始化标准路由组」快速创建顶层项目总 Router、研发专家与排障自愈专家，或手动新建单个节点。
+                    </p>
+                  )}
+                </section>
+              ) : null}
+
               {canManage && onUpdateProject && !detailPending ? (
                 <section className="management-section" aria-label="默认执行环境">
                   <div className="management-section-head">
@@ -2521,7 +2694,15 @@ function ProjectViewInner({
                         />
                       </FormField>
                     )}
-                    {projectSessions.length > 0 || effectiveProject.superAgentSessionId ? (
+                    {hasResidentAgents ? (
+                      <FormField className="field-block" label="常驻总控会话（兼容指针）">
+                        <div className="msg-policy-readonly" role="status">
+                          {primaryRootResidentAgent
+                            ? `已自动跟随主常驻节点「${primaryRootResidentAgent.name}」活跃会话（第 ${primaryRootResidentAgent.epoch} 代）`
+                            : '已自动跟随主常驻节点活跃会话'}
+                        </div>
+                      </FormField>
+                    ) : projectSessions.length > 0 || effectiveProject.superAgentSessionId ? (
                       <FormField className="field-block" label="常驻总控会话" hint="绑定后，投递到项目的外部连接器与定时事件将自动唤醒此会话。">
                         <SelectControl
                           label="常驻总控会话"

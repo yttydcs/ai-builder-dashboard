@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
-import type { Machine, Project, Session } from './types'
+import type { Machine, Project, ResidentAgent, Session } from './types'
 import type { Resource } from './workspace-state'
 import { groupSessionTree, WorkspaceRail } from './workspace-rail'
 
@@ -585,5 +585,245 @@ describe('workspace resource rail accessibility, permanent search and navigation
     fireEvent.click(screen.getByRole('button', { name: /已归档/ }))
     fireEvent.click(screen.getByRole('button', { name: `${archivedParent.title} 打开方式` }))
     expect(screen.queryByRole('menuitem', { name: '交接到新会话…' })).toBeNull()
+  })
+
+  it('pins multi-level project resident agents above ordinary sessions, deduplicates activeSessionId, nests child workers beneath the agent, and isolates system guardians to site admins', async () => {
+    const routerActiveSession: Session = {
+      ...firstSession,
+      id: 'sess-router-active',
+      projectId: project.id,
+      title: '项目总 Router（第 1 代）',
+      role: 'superagent',
+      residentAgentId: 'agt-router',
+      residentEpoch: 1,
+    }
+    const healerActiveSession: Session = {
+      ...firstSession,
+      id: 'sess-healer-active',
+      projectId: project.id,
+      title: '排障自愈专家（第 2 代）',
+      role: 'superagent',
+      residentAgentId: 'agt-healer',
+      residentEpoch: 2,
+    }
+    const delegatedWorker: Session = {
+      ...firstSession,
+      id: 'sess-worker-fix',
+      projectId: project.id,
+      parentSessionId: healerActiveSession.id,
+      delegationDepth: 1,
+      title: '修复 CI 超时 worker',
+      status: 'running',
+      worktree: true,
+    }
+    const ordinaryProjectSession: Session = {
+      ...firstSession,
+      id: 'sess-ordinary',
+      projectId: project.id,
+      title: '普通研发对话',
+    }
+
+    const agents: ResidentAgent[] = [
+      {
+        id: 'agt-sys-guard',
+        scope: 'system',
+        ownerId: 'admin-1',
+        name: '平台集群守护',
+        roleKind: 'healer',
+        enabled: true,
+        sortOrder: 0,
+        epoch: 1,
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+      {
+        id: 'agt-personal-butler',
+        scope: 'personal',
+        ownerId: 'user-1',
+        name: '个人运维管家',
+        roleKind: 'specialist',
+        enabled: true,
+        sortOrder: 0,
+        epoch: 1,
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+      {
+        id: 'agt-router',
+        scope: 'project',
+        projectId: project.id,
+        ownerId: 'user-1',
+        name: '项目总 Router',
+        roleKind: 'router',
+        enabled: true,
+        sortOrder: 0,
+        epoch: 1,
+        activeSessionId: routerActiveSession.id,
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+      {
+        id: 'agt-healer',
+        scope: 'project',
+        projectId: project.id,
+        ownerId: 'user-1',
+        parentAgentId: 'agt-router',
+        name: '排障自愈专家',
+        roleKind: 'healer',
+        enabled: false,
+        sortOrder: 10,
+        epoch: 2,
+        activeSessionId: healerActiveSession.id,
+        createdAt: '2026-12-07T00:01:00Z',
+        updatedAt: '2026-12-07T00:01:00Z',
+      },
+    ]
+
+    const onOpenResidentAgent = vi.fn()
+    const onRolloverResidentAgent = vi.fn()
+    const onCreateResidentAgent = vi.fn()
+    const base = props()
+
+    // 1. Non-admin user MUST NOT see 系统守护 or system-scoped resident agents
+    const view = render(
+      <WorkspaceRail
+        {...base}
+        user={{ ...base.user, isSiteAdmin: false }}
+        sessions={[routerActiveSession, healerActiveSession, delegatedWorker, ordinaryProjectSession]}
+        residentAgents={agents}
+        onOpenResidentAgent={onOpenResidentAgent}
+        onRolloverResidentAgent={onRolloverResidentAgent}
+        onCreateResidentAgent={onCreateResidentAgent}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '系统守护' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '平台集群守护' })).toBeNull()
+    expect(screen.getByRole('button', { name: '个人运维管家' })).toBeTruthy()
+
+    // Project pinned resident tree renders above ordinary session; activeSessionId is NOT duplicated
+    const routerBtn = screen.getByRole('button', { name: '项目总 Router' })
+    const healerBtn = screen.getByRole('button', { name: '排障自愈专家' })
+    const workerBtn = screen.getByRole('button', { name: delegatedWorker.title })
+    const ordinaryBtn = screen.getByRole('button', { name: ordinaryProjectSession.title })
+
+    expect(screen.queryByRole('button', { name: routerActiveSession.title })).toBeNull()
+    expect(screen.queryByRole('button', { name: healerActiveSession.title })).toBeNull()
+    expect(screen.getAllByRole('button', { name: delegatedWorker.title })).toHaveLength(1)
+
+    // Verify ordering: Router precedes ordinary session; worker is nested under healer
+    expect(Boolean(routerBtn.compareDocumentPosition(ordinaryBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    const healerGroup = screen.getByRole('group', { name: '排障自愈专家 的下级节点与子会话' })
+    expect(within(healerGroup).getByRole('button', { name: delegatedWorker.title })).toBe(workerBtn)
+    expect(healerBtn.textContent).toContain('已暂停')
+
+    // Click resident agent -> invokes onOpenResidentAgent
+    fireEvent.click(routerBtn)
+    expect(onOpenResidentAgent).toHaveBeenCalledWith(agents[2], undefined)
+
+    // Action menu exposes child creation and rollover
+    fireEvent.click(screen.getByRole('button', { name: '项目总 Router 操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '换新上下文（换页交接）' }))
+    expect(onRolloverResidentAgent).toHaveBeenCalledWith(agents[2])
+
+    // 2. Site admin sees 系统守护 at top with system guardian node
+    view.rerender(
+      <WorkspaceRail
+        {...base}
+        user={{ ...base.user, isSiteAdmin: true }}
+        sessions={[routerActiveSession, healerActiveSession, delegatedWorker, ordinaryProjectSession]}
+        residentAgents={agents}
+        onOpenResidentAgent={onOpenResidentAgent}
+        onRolloverResidentAgent={onRolloverResidentAgent}
+        onCreateResidentAgent={onCreateResidentAgent}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '系统守护' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '平台集群守护' })).toBeTruthy()
+  })
+
+  it('aligns resident agents with newer live residentEpoch sessions, nests their child workers, and displays hibernated state', () => {
+    const liveEpoch2Session: Session = {
+      ...firstSession,
+      id: 'sess-router-epoch-2',
+      projectId: project.id,
+      title: '总路由（后台换代第 2 代）',
+      role: 'superagent',
+      residentAgentId: 'agt-router-live',
+      residentEpoch: 2,
+      hibernated: true,
+    }
+    const workerUnderEpoch2: Session = {
+      ...firstSession,
+      id: 'sess-worker-epoch-2',
+      projectId: project.id,
+      parentSessionId: liveEpoch2Session.id,
+      delegationDepth: 1,
+      title: '第 2 代派生子任务',
+      status: 'running',
+    }
+    const staleAgent: ResidentAgent = {
+      id: 'agt-router-live',
+      scope: 'project',
+      projectId: project.id,
+      ownerId: 'user-1',
+      name: '项目总 Router',
+      roleKind: 'router',
+      enabled: true,
+      sortOrder: 0,
+      epoch: 1,
+      activeSessionId: 'sess-old-epoch-1',
+      activeSessionStatus: 'idle',
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+    const hibernatedSlotWithoutSession: ResidentAgent = {
+      id: 'agt-healer-sleep',
+      scope: 'project',
+      projectId: project.id,
+      ownerId: 'user-1',
+      name: '休眠自愈专家',
+      roleKind: 'healer',
+      enabled: true,
+      sortOrder: 10,
+      epoch: 1,
+      activeSessionStatus: 'hibernated',
+      createdAt: '2026-12-07T00:01:00Z',
+      updatedAt: '2026-12-07T00:01:00Z',
+    }
+
+    const onOpenResidentAgent = vi.fn()
+    render(
+      <WorkspaceRail
+        {...props()}
+        sessions={[liveEpoch2Session, workerUnderEpoch2]}
+        residentAgents={[staleAgent, hibernatedSlotWithoutSession]}
+        selected={{ kind: 'session', sessionId: liveEpoch2Session.id }}
+        onOpenResidentAgent={onOpenResidentAgent}
+      />,
+    )
+
+    // Live epoch-2 session is deduplicated and not repeated in ordinary list
+    expect(screen.queryByRole('button', { name: liveEpoch2Session.title })).toBeNull()
+    const routerBtn = screen.getByRole('button', { name: '项目总 Router' })
+    expect(routerBtn.getAttribute('aria-current')).toBe('page')
+    expect(routerBtn.textContent).toContain('休眠')
+    expect(description(routerBtn)).toContain('状态：休眠')
+
+    // Child worker spawned by live epoch-2 session is nested beneath 项目总 Router
+    const routerGroup = screen.getByRole('group', { name: '项目总 Router 的下级节点与子会话' })
+    expect(within(routerGroup).getByRole('button', { name: workerUnderEpoch2.title })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: workerUnderEpoch2.title })).toHaveLength(1)
+
+    // Clicking opens with aligned activeSessionId & epoch
+    fireEvent.click(routerBtn)
+    expect(onOpenResidentAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'agt-router-live', activeSessionId: liveEpoch2Session.id, epoch: 2 }),
+      undefined,
+    )
+
+    // Agent whose activeSessionStatus === 'hibernated' also shows 休眠 tag
+    const sleepBtn = screen.getByRole('button', { name: '休眠自愈专家' })
+    expect(sleepBtn.textContent).toContain('休眠')
   })
 })

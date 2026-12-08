@@ -14,12 +14,14 @@ import type { PlatformApi } from './api'
 import { FormField, SwitchControl } from './form-controls'
 import type {
   EventFilterConfig,
+  EventSeverity,
   EventSource,
   EventTableColumnMapping,
   EventTableWriteMode,
   MessageChannel,
   MessageRoute,
   MessageRouteInput,
+  MessageScope,
   RouteDeliveryClass,
   RouteEmitterMode,
   RouteSourceKind,
@@ -27,15 +29,17 @@ import type {
 } from './message-contract'
 import {
   channelProviderLabels,
+  eventSeverities,
+  eventSeverityLabels,
   routeDeliveryClasses,
   routeDeliveryClassLabels,
   routeEmitterModeLabels,
   routeEmitterModes,
   routeSourceKindLabels,
-  routeSourceKinds,
   routeTargetKindLabels,
   routeTargetKinds,
 } from './message-contract'
+import type { DeviceProfile } from './device-resource-contract'
 import { MessagesFlowGraph } from './messages-flow-graph'
 import { DeliveryClassBadge, SourceKindIcon, StatusDot, TargetIcon, formatScopeBadge } from './messages-icons'
 import type { ScriptSummary } from './script-contract'
@@ -43,7 +47,8 @@ import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import type { TableSummary } from './table-contract'
 import { useToast } from './toast'
-import type { Project, Session } from './types'
+import type { Machine, Project, ResidentAgent, Session } from './types'
+import { residentAgentRoleKindLabels } from './types'
 import { Button, ConfirmDialog, Notice } from './ui'
 import { errorMessage } from './use-platform'
 
@@ -53,6 +58,8 @@ type SourceDraft = {
   sourceRef: string
   emitterMode: RouteEmitterMode
   eventTypesText: string
+  severities: EventSeverity[]
+  routeKey: string
   keyword: string
   /** Preserved advanced filter fields not edited inline */
   preservedFieldPath?: string
@@ -86,21 +93,62 @@ type RouteDraft = {
   deliveryClass: RouteDeliveryClass
   enabled: boolean
   delayExternalSeconds: number
+  cooldownSeconds: number
   sources: SourceDraft[]
   targets: TargetDraft[]
+}
+
+const COOLDOWN_PRESETS: readonly { label: string; seconds: number }[] = [
+  { label: '不限 0', seconds: 0 },
+  { label: '5 分钟 (300s)', seconds: 300 },
+  { label: '10 分钟 (600s)', seconds: 600 },
+]
+
+function parseScopeKey(scopeKey: string): { scope: MessageScope; projectId?: string } {
+  if (scopeKey === 'system') return { scope: 'system' }
+  if (scopeKey.startsWith('project:')) return { scope: 'project', projectId: scopeKey.slice('project:'.length) }
+  return { scope: 'personal' }
+}
+
+function allowedSourceKindsForScope(scope: MessageScope): readonly RouteSourceKind[] {
+  switch (scope) {
+    case 'system':
+      return ['system_health', 'machine', 'resident_agent', 'event_source', 'session', 'script', 'table']
+    case 'project':
+      return ['project_health', 'resident_agent', 'event_source', 'project_sessions', 'session', 'table', 'script']
+    case 'personal':
+      return ['machine', 'device', 'resident_agent', 'event_source', 'session', 'table', 'script']
+  }
 }
 
 function defaultEmitterModeFor(kind: RouteSourceKind): RouteEmitterMode {
   switch (kind) {
     case 'session':
     case 'project_sessions':
+    case 'system_health':
+    case 'project_health':
+    case 'machine':
+    case 'device':
+    case 'script':
       return 'lifecycle'
     case 'table':
       return 'change'
-    case 'script':
-      return 'lifecycle'
     default:
       return 'stream'
+  }
+}
+
+function defaultSourceRefFor(kind: RouteSourceKind, projectId?: string): string {
+  switch (kind) {
+    case 'system_health':
+      return 'platform'
+    case 'project_health':
+      return projectId ?? ''
+    case 'machine':
+    case 'device':
+      return 'all'
+    default:
+      return ''
   }
 }
 
@@ -112,6 +160,7 @@ function emptyRouteDraft(currentUserId: string): RouteDraft {
     deliveryClass: 'notification',
     enabled: true,
     delayExternalSeconds: 0,
+    cooldownSeconds: 0,
     sources: [
       {
         key: 'src-init-1',
@@ -119,6 +168,8 @@ function emptyRouteDraft(currentUserId: string): RouteDraft {
         sourceRef: '',
         emitterMode: 'stream',
         eventTypesText: '',
+        severities: [],
+        routeKey: '',
         keyword: '',
       },
     ],
@@ -139,23 +190,34 @@ function emptyRouteDraft(currentUserId: string): RouteDraft {
 
 function draftFromRoute(route: MessageRoute): RouteDraft {
   return {
-    scopeKey: route.scope === 'project' && route.projectId ? `project:${route.projectId}` : 'personal',
+    scopeKey:
+      route.scope === 'system'
+        ? 'system'
+        : route.scope === 'project' && route.projectId
+          ? `project:${route.projectId}`
+          : 'personal',
     name: route.name,
     description: route.description,
     deliveryClass: route.deliveryClass,
     enabled: route.enabled,
     delayExternalSeconds: Math.min(600, Math.max(0, route.policy.delayExternalSeconds ?? 0)),
-    sources: route.sources.map((s, idx) => ({
-      key: s.id || `src-${idx}`,
-      sourceKind: s.sourceKind,
-      sourceRef: s.sourceRef,
-      emitterMode: s.emitterMode,
-      eventTypesText: s.eventTypes.join(', '),
-      keyword: s.filter?.keyword ?? '',
-      preservedFieldPath: s.filter?.fieldPath,
-      preservedEqualsValue: s.filter?.equalsValue,
-      preservedEquals: s.filter?.equals,
-    })),
+    cooldownSeconds: Math.min(86400, Math.max(0, route.policy.cooldownSeconds ?? 0)),
+    sources: route.sources.map((s, idx) => {
+      const isRouteKeyFilter = s.sourceKind === 'resident_agent' && s.filter?.fieldPath === 'routeKey'
+      return {
+        key: s.id || `src-${idx}`,
+        sourceKind: s.sourceKind,
+        sourceRef: s.sourceRef,
+        emitterMode: s.emitterMode,
+        eventTypesText: s.eventTypes.join(', '),
+        severities: s.severities ? [...s.severities] : [],
+        routeKey: isRouteKeyFilter ? (s.filter?.equalsValue ?? '') : '',
+        keyword: s.filter?.keyword ?? '',
+        preservedFieldPath: isRouteKeyFilter ? undefined : s.filter?.fieldPath,
+        preservedEqualsValue: isRouteKeyFilter ? undefined : s.filter?.equalsValue,
+        preservedEquals: s.filter?.equals,
+      }
+    }),
     targets: route.targets.map((t, idx) => {
       const rawPayloadColId =
         typeof t.targetConfig?.rawPayloadColId === 'string' && t.targetConfig.rawPayloadColId.trim()
@@ -182,21 +244,26 @@ function draftFromRoute(route: MessageRoute): RouteDraft {
 }
 
 function buildSourceFilter(s: SourceDraft): EventFilterConfig | undefined {
+  const trimmedRouteKey = s.sourceKind === 'resident_agent' ? s.routeKey.trim() : ''
   const filter: EventFilterConfig = {
     ...(s.keyword.trim() ? { keyword: s.keyword.trim() } : {}),
-    ...(s.preservedFieldPath ? { fieldPath: s.preservedFieldPath } : {}),
-    ...(s.preservedEqualsValue ? { equalsValue: s.preservedEqualsValue } : {}),
     ...(s.preservedEquals !== undefined ? { equals: s.preservedEquals } : {}),
+    ...(trimmedRouteKey
+      ? { fieldPath: 'routeKey', equalsValue: trimmedRouteKey }
+      : {
+          ...(s.preservedFieldPath ? { fieldPath: s.preservedFieldPath } : {}),
+          ...(s.preservedEqualsValue ? { equalsValue: s.preservedEqualsValue } : {}),
+        }),
   }
   return Object.keys(filter).length > 0 ? filter : undefined
 }
 
 function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRouteInput {
-  const isProject = draft.scopeKey.startsWith('project:')
-  const projectId = isProject ? draft.scopeKey.slice('project:'.length) : undefined
+  const { scope, projectId } = parseScopeKey(draft.scopeKey)
   const delaySec = Math.min(600, Math.max(0, Math.trunc(Number(draft.delayExternalSeconds) || 0)))
+  const cooldownSec = Math.min(86400, Math.max(0, Math.trunc(Number(draft.cooldownSeconds) || 0)))
   return {
-    scope: isProject ? 'project' : 'personal',
+    scope,
     ...(projectId ? { projectId } : {}),
     name: draft.name.trim(),
     ...(draft.description.trim() ? { description: draft.description.trim() } : { description: '' }),
@@ -206,11 +273,22 @@ function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRoute
     policy: {
       consumeMode: 'any',
       delayExternalSeconds: delaySec,
+      cooldownSeconds: cooldownSec,
       onTimeout: 'keep_waiting',
     },
     sources: draft.sources
-      .filter((s) => s.sourceRef.trim())
       .map((s) => {
+        const effectiveRef =
+          s.sourceRef.trim() ||
+          (s.sourceKind === 'system_health'
+            ? 'platform'
+            : s.sourceKind === 'project_health' && projectId
+              ? projectId
+              : '')
+        return { s, effectiveRef }
+      })
+      .filter(({ effectiveRef }) => Boolean(effectiveRef))
+      .map(({ s, effectiveRef }) => {
         const eventTypes = s.eventTypesText
           .split(/[,，\s]+/)
           .map((t) => t.trim())
@@ -218,9 +296,10 @@ function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRoute
         const filter = buildSourceFilter(s)
         return {
           sourceKind: s.sourceKind,
-          sourceRef: s.sourceRef.trim(),
+          sourceRef: effectiveRef,
           emitterMode: s.emitterMode,
           ...(eventTypes.length > 0 ? { eventTypes } : {}),
+          ...(s.severities.length > 0 ? { severities: s.severities } : {}),
           ...(filter ? { filter } : {}),
         }
       }),
@@ -270,6 +349,9 @@ type Props = {
   projects: readonly Project[]
   sessions: readonly Session[]
   tables: readonly TableSummary[]
+  machines?: readonly Machine[]
+  residentAgents?: readonly ResidentAgent[]
+  devices?: readonly DeviceProfile[]
   loading: boolean
   loadError: string | null
   onRefresh: () => void
@@ -290,6 +372,9 @@ export function MessagesRoutesView({
   projects,
   sessions,
   tables,
+  machines = [],
+  residentAgents = [],
+  devices = [],
   loading,
   loadError,
   onRefresh,
@@ -302,6 +387,7 @@ export function MessagesRoutesView({
   const toast = useToast()
   const formId = useId()
   const currentUserId = api.currentUser?.id || 'self'
+  const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
   const selectedRoute = routeId ? routes.find((r) => r.id === routeId) ?? null : null
   const isCreateMode = !routeId
 
@@ -325,28 +411,115 @@ export function MessagesRoutesView({
     () => projects.filter((p) => ['owner', 'admin', 'editor'].includes(p.myRole)),
     [projects],
   )
+  const writableProjectIds = useMemo(() => new Set(writableProjects.map((p) => p.id)), [writableProjects])
   const scopeOptions = useMemo<ChoiceOption<string>[]>(
     () => [
+      ...(isSiteAdmin ? [{ value: 'system', label: '系统全局' }] : []),
       { value: 'personal', label: '个人路由' },
       ...writableProjects.map((p) => ({ value: `project:${p.id}`, label: `项目 · ${p.name}` })),
     ],
-    [writableProjects],
+    [isSiteAdmin, writableProjects],
+  )
+
+  const activeScopeInfo = parseScopeKey(draft.scopeKey)
+  const allowedSourceKinds = useMemo(
+    () => allowedSourceKindsForScope(activeScopeInfo.scope),
+    [activeScopeInfo.scope],
+  )
+  const ownedMachines = useMemo(
+    () => (api.currentUser?.id ? machines.filter((m) => !m.ownerId || m.ownerId === api.currentUser?.id) : machines),
+    [machines, api.currentUser?.id],
   )
 
   const outboundChannels = useMemo(() => channels.filter((c) => c.outboundEnabled), [channels])
 
+  function formatResidentAgentOption(agent: ResidentAgent, includeScopePrefix = false): ChoiceOption<string> {
+    const scopePrefix = includeScopePrefix
+      ? agent.scope === 'system'
+        ? '[系统] '
+        : agent.scope === 'project'
+          ? `[${(agent.projectId && projectNames.get(agent.projectId)) || '项目'}] `
+          : '[个人] '
+      : ''
+    return {
+      value: agent.id,
+      label: `${scopePrefix}${agent.name} · ${residentAgentRoleKindLabels[agent.roleKind]}`,
+      description: agent.description,
+    }
+  }
+
+  const systemResidentIds = useMemo(
+    () => new Set(residentAgents.filter((a) => a.scope === 'system').map((a) => a.id)),
+    [residentAgents],
+  )
+  const isSystemSession = (s: Session): boolean =>
+    s.residentScope === 'system' || Boolean(s.residentAgentId && systemResidentIds.has(s.residentAgentId))
+
   function sourceRefOptions(kind: RouteSourceKind): ChoiceOption<string>[] {
     switch (kind) {
+      case 'system_health':
+        return [{ value: 'platform', label: '平台系统健康与报错 (platform)' }]
+      case 'project_health': {
+        if (activeScopeInfo.projectId) {
+          const pname = projectNames.get(activeScopeInfo.projectId) ?? activeScopeInfo.projectId
+          return [{ value: activeScopeInfo.projectId, label: `${pname} · 项目健康与报错聚合` }]
+        }
+        return projects.map((p) => ({ value: p.id, label: `${p.name} · 项目健康与报错聚合` }))
+      }
+      case 'machine': {
+        const list = activeScopeInfo.scope === 'system' ? machines : ownedMachines
+        return [
+          { value: 'all', label: activeScopeInfo.scope === 'system' ? '全部机器节点 (all)' : '我的全部机器 (all)' },
+          ...list.map((m) => ({ value: m.id, label: m.name, description: m.os })),
+        ]
+      }
+      case 'device':
+        return [
+          { value: 'all', label: '我的全部连接设备 (all)' },
+          ...devices.map((d) => ({ value: d.id, label: `${d.name} (${d.endpoint})`, description: d.type })),
+        ]
+      case 'resident_agent': {
+        const scoped = residentAgents.filter((a) => {
+          if (activeScopeInfo.scope === 'system') return a.scope === 'system'
+          if (activeScopeInfo.scope === 'project') return a.scope === 'project' && (!activeScopeInfo.projectId || a.projectId === activeScopeInfo.projectId)
+          return a.scope === 'personal'
+        })
+        return scoped.map((a) => formatResidentAgentOption(a))
+      }
       case 'event_source':
         return sources.map((s) => ({ value: s.id, label: s.name, description: s.kind }))
       case 'session':
-        return sessions.filter((s) => !s.archivedAt).map((s) => ({ value: s.id, label: s.title, description: s.cwd }))
+        return sessions
+          .filter((s) => !s.archivedAt && (activeScopeInfo.scope !== 'system' || isSystemSession(s)))
+          .map((s) => ({ value: s.id, label: s.title, description: s.cwd }))
       case 'project_sessions':
         return projects.map((p) => ({ value: p.id, label: `项目全部会话 · ${p.name}` }))
-      case 'table':
-        return tables.map((t) => ({ value: t.id, label: t.name }))
-      case 'script':
-        return scripts.map((s) => ({ value: s.id, label: s.name, description: s.runtime }))
+      case 'table': {
+        const list =
+          activeScopeInfo.scope === 'system'
+            ? [...tables]
+                .filter((t) => t.scope === 'system' || (t.scope === 'project' && Boolean(t.projectId && writableProjectIds.has(t.projectId))))
+                .sort((a, b) => (a.scope === 'system' ? -1 : 0) - (b.scope === 'system' ? -1 : 0))
+            : tables
+        return list.map((t) => ({
+          value: t.id,
+          label: t.scope === 'system' ? `[系统] ${t.name}` : t.name,
+          description: formatScopeBadge(t.scope, t.projectId, projectNames),
+        }))
+      }
+      case 'script': {
+        const list =
+          activeScopeInfo.scope === 'system'
+            ? [...scripts]
+                .filter((s) => s.scope === 'system' || (s.scope === 'project' && Boolean(s.projectId && writableProjectIds.has(s.projectId))))
+                .sort((a, b) => (a.scope === 'system' ? -1 : 0) - (b.scope === 'system' ? -1 : 0))
+            : scripts
+        return list.map((s) => ({
+          value: s.id,
+          label: s.scope === 'system' ? `[系统] ${s.name}` : s.name,
+          description: `${formatScopeBadge(s.scope, s.projectId, projectNames)} · ${s.runtime}`,
+        }))
+      }
     }
   }
 
@@ -357,18 +530,74 @@ export function MessagesRoutesView({
           { value: currentUserId, label: '我（个人待处理）' },
           { value: 'project_editors', label: '项目可写成员' },
         ]
-      case 'channel':
-        return outboundChannels.map((c) => ({
+      case 'channel': {
+        const list =
+          activeScopeInfo.scope === 'system'
+            ? outboundChannels.filter(
+                (c) => c.scope === 'system' || (c.scope === 'project' && Boolean(c.projectId && writableProjectIds.has(c.projectId))),
+              )
+            : outboundChannels
+        return list.map((c) => ({
           value: c.id,
-          label: c.name,
+          label: activeScopeInfo.scope === 'system' && c.scope === 'system' ? `[系统] ${c.name}` : c.name,
           description: channelProviderLabels[c.provider],
         }))
+      }
+      case 'resident_agent': {
+        if (activeScopeInfo.scope === 'system') {
+          return residentAgents
+            .filter(
+              (a) =>
+                a.scope === 'system' ||
+                (a.scope === 'project' && Boolean(a.projectId && writableProjectIds.has(a.projectId))),
+            )
+            .map((a) => formatResidentAgentOption(a, true))
+        }
+        if (activeScopeInfo.scope === 'project') {
+          return residentAgents
+            .filter((a) => a.scope === 'project' && (!activeScopeInfo.projectId || a.projectId === activeScopeInfo.projectId))
+            .map((a) => formatResidentAgentOption(a))
+        }
+        return residentAgents
+          .filter((a) => a.scope === 'personal')
+          .map((a) => formatResidentAgentOption(a))
+      }
       case 'session':
-        return sessions.filter((s) => !s.archivedAt).map((s) => ({ value: s.id, label: s.title }))
-      case 'script':
-        return scripts.map((s) => ({ value: s.id, label: s.name }))
-      case 'table':
-        return tables.map((t) => ({ value: t.id, label: t.name }))
+        return sessions
+          .filter(
+            (s) =>
+              !s.archivedAt &&
+              (activeScopeInfo.scope !== 'system' ||
+                isSystemSession(s) ||
+                Boolean(s.projectId && writableProjectIds.has(s.projectId))),
+          )
+          .map((s) => ({ value: s.id, label: s.title }))
+      case 'script': {
+        const list =
+          activeScopeInfo.scope === 'system'
+            ? [...scripts]
+                .filter((s) => s.scope === 'system' || (s.scope === 'project' && Boolean(s.projectId && writableProjectIds.has(s.projectId))))
+                .sort((a, b) => (a.scope === 'system' ? -1 : 0) - (b.scope === 'system' ? -1 : 0))
+            : scripts
+        return list.map((s) => ({
+          value: s.id,
+          label: s.scope === 'system' ? `[系统] ${s.name}` : s.name,
+          description: formatScopeBadge(s.scope, s.projectId, projectNames),
+        }))
+      }
+      case 'table': {
+        const list =
+          activeScopeInfo.scope === 'system'
+            ? [...tables]
+                .filter((t) => t.scope === 'system' || (t.scope === 'project' && Boolean(t.projectId && writableProjectIds.has(t.projectId))))
+                .sort((a, b) => (a.scope === 'system' ? -1 : 0) - (b.scope === 'system' ? -1 : 0))
+            : tables
+        return list.map((t) => ({
+          value: t.id,
+          label: t.scope === 'system' ? `[系统] ${t.name}` : t.name,
+          description: formatScopeBadge(t.scope, t.projectId, projectNames),
+        }))
+      }
     }
   }
 
@@ -388,6 +617,11 @@ export function MessagesRoutesView({
       name: draft.name.trim() || selectedRoute.name,
       deliveryClass: draft.deliveryClass,
       enabled: draft.enabled,
+      policy: {
+        ...selectedRoute.policy,
+        delayExternalSeconds: draft.delayExternalSeconds,
+        cooldownSeconds: draft.cooldownSeconds,
+      },
       sources: draft.sources
         .filter((s) => s.sourceRef.trim())
         .map((s) => ({
@@ -398,6 +632,8 @@ export function MessagesRoutesView({
           sourceName: resolveSourceName(s),
           emitterMode: s.emitterMode,
           eventTypes: s.eventTypesText.split(/[,，\s]+/).filter(Boolean),
+          ...(s.severities.length > 0 ? { severities: s.severities } : {}),
+          ...(buildSourceFilter(s) ? { filter: buildSourceFilter(s) } : {}),
           createdAt: selectedRoute.createdAt,
         })),
       targets: draft.targets
@@ -414,7 +650,7 @@ export function MessagesRoutesView({
           updatedAt: selectedRoute.updatedAt,
         })),
     }
-  }, [selectedRoute, draft, sources, channels, scripts, projects, sessions, tables, currentUserId])
+  }, [selectedRoute, draft, sources, channels, scripts, projects, sessions, tables, machines, residentAgents, devices, currentUserId])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -470,19 +706,47 @@ export function MessagesRoutesView({
   }
 
   function addSourceRow() {
+    const defaultKind = allowedSourceKinds[0] ?? 'event_source'
     setDraft((cur) => ({
       ...cur,
       sources: [
         ...cur.sources,
         {
           key: `src-${Date.now()}-${cur.sources.length}`,
-          sourceKind: 'event_source',
-          sourceRef: '',
-          emitterMode: 'stream',
+          sourceKind: defaultKind,
+          sourceRef: defaultSourceRefFor(defaultKind, activeScopeInfo.projectId),
+          emitterMode: defaultEmitterModeFor(defaultKind),
           eventTypesText: '',
+          severities: [],
+          routeKey: '',
           keyword: '',
         },
       ],
+    }))
+  }
+
+  function handleScopeKeyChange(nextScopeKey: string) {
+    const nextInfo = parseScopeKey(nextScopeKey)
+    const nextAllowed = allowedSourceKindsForScope(nextInfo.scope)
+    setDraft((cur) => ({
+      ...cur,
+      scopeKey: nextScopeKey,
+      sources: cur.sources.map((src) => {
+        if (!nextAllowed.includes(src.sourceKind)) {
+          const fallbackKind: RouteSourceKind = nextInfo.scope === 'system' ? 'system_health' : 'event_source'
+          return {
+            ...src,
+            sourceKind: fallbackKind,
+            sourceRef: defaultSourceRefFor(fallbackKind, nextInfo.projectId),
+            emitterMode: defaultEmitterModeFor(fallbackKind),
+            routeKey: '',
+          }
+        }
+        if (src.sourceKind === 'project_health') {
+          return { ...src, sourceRef: nextInfo.projectId ?? '' }
+        }
+        return src
+      }),
     }))
   }
 
@@ -553,7 +817,7 @@ export function MessagesRoutesView({
               value={draft.scopeKey}
               options={scopeOptions}
               disabled={saving}
-              onChange={(value) => setDraft((cur) => ({ ...cur, scopeKey: value }))}
+              onChange={handleScopeKeyChange}
             />
           </FormField>
         ) : null}
@@ -625,6 +889,35 @@ export function MessagesRoutesView({
               }
             />
           </FormField>
+          <FormField label="同类报错冷却窗口（秒）" htmlFor={`${formId}-cooldown`} hint="防告警风暴，窗口内相同报错不重复唤醒 (0-86400)">
+            <input
+              id={`${formId}-cooldown`}
+              type="number"
+              min={0}
+              max={86400}
+              value={draft.cooldownSeconds}
+              disabled={saving}
+              onChange={(event) =>
+                setDraft((cur) => ({
+                  ...cur,
+                  cooldownSeconds: Math.min(86400, Math.max(0, Number(event.target.value) || 0)),
+                }))
+              }
+            />
+            <div className="msg-cooldown-presets" role="group" aria-label="冷却窗口快捷预设">
+              {COOLDOWN_PRESETS.map((preset) => (
+                <button
+                  key={preset.seconds}
+                  type="button"
+                  className={`msg-cooldown-preset${draft.cooldownSeconds === preset.seconds ? ' is-active' : ''}`}
+                  disabled={saving}
+                  onClick={() => setDraft((cur) => ({ ...cur, cooldownSeconds: preset.seconds }))}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </FormField>
           <FormField label="超时动作 (onTimeout)">
             <div className="msg-policy-readonly" aria-label="超时动作">
               保持等待 (keep_waiting)
@@ -646,6 +939,9 @@ export function MessagesRoutesView({
           <div className="msg-route-entries">
             {draft.sources.map((src, idx) => {
               const refOptions = sourceRefOptions(src.sourceKind)
+              const kindChoices = allowedSourceKinds.includes(src.sourceKind)
+                ? allowedSourceKinds
+                : [src.sourceKind, ...allowedSourceKinds]
               const hasPreservedFieldFilter = Boolean(src.preservedFieldPath || src.preservedEqualsValue || src.preservedEquals !== undefined)
               return (
                 <div key={src.key} className="msg-route-entry-card">
@@ -686,15 +982,16 @@ export function MessagesRoutesView({
                               ? {
                                   ...item,
                                   sourceKind: nextKind,
-                                  sourceRef: '',
+                                  sourceRef: defaultSourceRefFor(nextKind, activeScopeInfo.projectId),
                                   emitterMode: defaultEmitterModeFor(nextKind),
+                                  routeKey: nextKind === 'resident_agent' ? item.routeKey : '',
                                 }
                               : item,
                           ),
                         }))
                       }}
                     >
-                      {routeSourceKinds.map((k) => (
+                      {kindChoices.map((k) => (
                         <option key={k} value={k}>{routeSourceKindLabels[k]}</option>
                       ))}
                     </select>
@@ -751,6 +1048,53 @@ export function MessagesRoutesView({
                       }
                     />
                   )}
+                  {src.sourceKind === 'resident_agent' ? (
+                    <input
+                      aria-label={`消息源 ${idx + 1} 路由分发标签`}
+                      className="mono"
+                      placeholder="路由分发标签 routeKey（如 frontend / ops，匹配 aib event route --key）"
+                      value={src.routeKey}
+                      disabled={saving}
+                      onChange={(event) =>
+                        setDraft((cur) => ({
+                          ...cur,
+                          sources: cur.sources.map((item) =>
+                            item.key === src.key ? { ...item, routeKey: event.target.value } : item,
+                          ),
+                        }))
+                      }
+                    />
+                  ) : null}
+                  <div className="msg-severity-bar" role="group" aria-label={`消息源 ${idx + 1} 严重度分级`}>
+                    <span className="msg-severity-label">严重度：</span>
+                    {eventSeverities.map((sev) => {
+                      const active = src.severities.includes(sev)
+                      return (
+                        <button
+                          key={sev}
+                          type="button"
+                          className={`msg-severity-pill is-${sev}${active ? ' is-active' : ''}`}
+                          aria-pressed={active}
+                          disabled={saving}
+                          onClick={() =>
+                            setDraft((cur) => ({
+                              ...cur,
+                              sources: cur.sources.map((item) => {
+                                if (item.key !== src.key) return item
+                                const next = active
+                                  ? item.severities.filter((entry) => entry !== sev)
+                                  : [...item.severities, sev]
+                                return { ...item, severities: next }
+                              }),
+                            }))
+                          }
+                        >
+                          {eventSeverityLabels[sev]}
+                        </button>
+                      )
+                    })}
+                    {src.severities.length === 0 ? <span className="msg-severity-label">全部级别</span> : null}
+                  </div>
                   <div className="msg-route-entry-row">
                     <input
                       aria-label={`消息源 ${idx + 1} 事件类型过滤`}
@@ -1143,6 +1487,7 @@ export function MessagesRoutesView({
                           <span>{formatScopeBadge(route.scope, route.projectId, projectNames)}</span>
                           <span>{route.sources.length} 源 → {route.targets.length} 目标</span>
                           {route.policy.delayExternalSeconds ? <span>延迟 {route.policy.delayExternalSeconds}s</span> : null}
+                          {route.policy.cooldownSeconds ? <span>冷却 {route.policy.cooldownSeconds}s</span> : null}
                         </div>
                       </button>
                     ))}

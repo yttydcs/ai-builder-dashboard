@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Columns2, ExternalLink, FolderKanban, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Plus, Search, SquarePen } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Bot, Columns2, ExternalLink, FolderKanban, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
-import type { Machine, Project, Session, User } from './types'
+import type { Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
+import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
 import type { OpenPlacement, Resource } from './workspace-state'
 import { ActionMenu, Button, statusNames, Tooltip } from './ui'
-import { canCreateProjectSession } from './composer-helpers'
+import type { ActionMenuItem } from './ui'
+import { canCreateProjectSession, canManageProject } from './composer-helpers'
 import { isBusySession } from './session-state'
 import { HarnessIcon } from './harness-icon'
 import { harnessLabel } from './harness-label'
@@ -17,6 +19,8 @@ import type { RemoteWorkspace } from './use-remote-workspace'
 import type { RemoteDrag } from './kubernetes-workspace'
 import { clusterReplicaSummary, MachineIcon } from './machine-icon'
 import { NavTree, NavTreeItem } from './nav-tree'
+import { buildResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
+import type { ResidentAgentTreeNode } from './resident-agent-modal'
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, RailSearch, useRailResize } from './section-rail'
 
 type Props = {
@@ -27,6 +31,7 @@ type Props = {
   isLegacy?: boolean
   machines: Machine[]
   sessions: Session[]
+  residentAgents?: readonly ResidentAgent[]
   unreadSessionIds?: ReadonlySet<string>
   projects: Project[]
   selected: Resource | undefined
@@ -34,6 +39,12 @@ type Props = {
   error?: boolean
   onCollapse?: () => void
   onOpen: (resource: Resource, placement?: OpenPlacement) => void
+  onOpenResidentAgent?: (agent: ResidentAgent, placement?: OpenPlacement) => void
+  onCreateResidentAgent?: (params: { scope: ResidentAgentScope; projectId?: string; parentAgentId?: string }) => void
+  onEditResidentAgent?: (agent: ResidentAgent) => void
+  onRolloverResidentAgent?: (agent: ResidentAgent) => void
+  onToggleResidentAgentEnabled?: (agent: ResidentAgent, enabled: boolean) => void
+  onDeleteResidentAgent?: (agent: ResidentAgent) => void
   onPopoutSession?: (sessionId: string) => void
   canControlSession?: (session: Session) => boolean
   onArchiveSession?: (session: Session) => void
@@ -86,9 +97,11 @@ export function groupSessionTree(
 export function WorkspaceRail({
   remote,
   onRemoteDragStart,
+  user,
   isLegacy = false,
   machines,
   sessions,
+  residentAgents = [],
   unreadSessionIds,
   projects,
   selected,
@@ -96,6 +109,12 @@ export function WorkspaceRail({
   error = false,
   onCollapse,
   onOpen,
+  onOpenResidentAgent,
+  onCreateResidentAgent,
+  onEditResidentAgent,
+  onRolloverResidentAgent,
+  onToggleResidentAgentEnabled,
+  onDeleteResidentAgent,
   onPopoutSession,
   canControlSession,
   onArchiveSession,
@@ -111,6 +130,8 @@ export function WorkspaceRail({
   const [showArchived, setShowArchived] = useState(true)
   const [folded, setFolded] = useState<Set<string>>(new Set())
   const [foldedProjects, setFoldedProjects] = useState<Set<string>>(new Set())
+  const [foldedResidentGroups, setFoldedResidentGroups] = useState<Set<string>>(new Set())
+  const [foldedAgents, setFoldedAgents] = useState<Set<string>>(new Set())
   const [expandedIdleParents, setExpandedIdleParents] = useState<Set<string>>(new Set())
   const [collapsedActiveParents, setCollapsedActiveParents] = useState<Map<string, string>>(new Map())
   const [archivedExpanded, setArchivedExpanded] = useState(false)
@@ -165,7 +186,137 @@ export function WorkspaceRail({
 
   const activeSessions = sessions.filter((session) => !session.archivedAt)
   const archivedSessions = sessions.filter((session) => Boolean(session.archivedAt))
-  const machineScopedSessions = activeSessions.filter((session) => !isClaimedByShownProject(session))
+
+  const isSiteAdmin = Boolean(user?.isSiteAdmin)
+  const systemAgents = !isLegacy && isSiteAdmin ? residentAgents.filter((agent) => agent.scope === 'system') : []
+  const personalAgents = !isLegacy ? residentAgents.filter((agent) => agent.scope === 'personal') : []
+  const projectAgentsByProject = new Map<string, ResidentAgent[]>()
+  if (!isLegacy) {
+    for (const agent of residentAgents) {
+      if (agent.scope === 'project' && agent.projectId && projectMap.has(agent.projectId)) {
+        const list = projectAgentsByProject.get(agent.projectId) ?? []
+        list.push(agent)
+        projectAgentsByProject.set(agent.projectId, list)
+      }
+    }
+  }
+
+  const visibleResidentAgents: ResidentAgent[] = [
+    ...systemAgents,
+    ...personalAgents,
+    ...(showProjects ? [...projectAgentsByProject.values()].flat() : []),
+  ]
+
+  // Align each ResidentAgent with any live unarchived session carrying residentAgentId
+  // (e.g., lazily spawned by backend message routes or rolled over remotely before residentAgents refreshes).
+  const liveSessionsByResidentId = new Map<string, Session[]>()
+  for (const session of activeSessions) {
+    if (!session.residentAgentId) continue
+    const list = liveSessionsByResidentId.get(session.residentAgentId) ?? []
+    list.push(session)
+    liveSessionsByResidentId.set(session.residentAgentId, list)
+  }
+
+  const effectiveSessionByAgentId = new Map<string, { session?: Session; sessionId?: string; epoch: number }>()
+  const activeSessionToAgentId = new Map<string, string>()
+  for (const agent of visibleResidentAgents) {
+    const liveCandidates = liveSessionsByResidentId.get(agent.id) ?? []
+    const newestLive = [...liveCandidates].sort((a, b) => {
+      const epochDiff = (b.residentEpoch ?? 0) - (a.residentEpoch ?? 0)
+      if (epochDiff !== 0) return epochDiff
+      return b.updatedAt.localeCompare(a.updatedAt)
+    })[0]
+    const configuredSession = agent.activeSessionId ? allSessionsById.get(agent.activeSessionId) : undefined
+    const configuredUnarchived = configuredSession && !configuredSession.archivedAt ? configuredSession : undefined
+    const preferLive = Boolean(
+      newestLive &&
+        (!agent.activeSessionId ||
+          !configuredUnarchived ||
+          (newestLive.residentEpoch ?? 0) >= agent.epoch),
+    )
+    const resolvedSession = preferLive ? newestLive : configuredUnarchived
+    const resolvedSessionId = resolvedSession?.id ?? agent.activeSessionId
+    const resolvedEpoch = Math.max(agent.epoch, resolvedSession?.residentEpoch ?? 0)
+    effectiveSessionByAgentId.set(agent.id, {
+      session: resolvedSession,
+      sessionId: resolvedSessionId,
+      epoch: resolvedEpoch,
+    })
+    if (resolvedSessionId) activeSessionToAgentId.set(resolvedSessionId, agent.id)
+    if (agent.activeSessionId) activeSessionToAgentId.set(agent.activeSessionId, agent.id)
+    for (const candidate of liveCandidates) {
+      activeSessionToAgentId.set(candidate.id, agent.id)
+    }
+  }
+
+  const claimedByResidentSessionIds = new Set<string>(activeSessionToAgentId.keys())
+  const childSessionsByAgentId = new Map<string, Session[]>()
+  for (const session of activeSessions) {
+    if (activeSessionToAgentId.has(session.id)) continue
+    const visited = new Set<string>([session.id])
+    let cursor = session.parentSessionId
+    let ownerAgentId: string | undefined
+    while (cursor) {
+      if (visited.has(cursor)) break
+      visited.add(cursor)
+      const matchedAgent = activeSessionToAgentId.get(cursor)
+      if (matchedAgent) {
+        ownerAgentId = matchedAgent
+        break
+      }
+      cursor = allSessionsById.get(cursor)?.parentSessionId
+    }
+    if (ownerAgentId) {
+      claimedByResidentSessionIds.add(session.id)
+      const list = childSessionsByAgentId.get(ownerAgentId) ?? []
+      list.push(session)
+      childSessionsByAgentId.set(ownerAgentId, list)
+    }
+  }
+
+  function residentAgentSelfMatches(agent: ResidentAgent): boolean {
+    if (!hasQuery) return true
+    const activeSession = effectiveSessionByAgentId.get(agent.id)?.session
+    const activeMatches = activeSession ? sessionMatches(activeSession, machineMap.get(activeSession.machineId)) : false
+    if (activeMatches) return true
+    return `${agent.name} ${agent.description ?? ''} ${agent.roleKind} ${residentAgentRoleKindLabels[agent.roleKind]}`.toLowerCase().includes(query)
+  }
+
+  function filterResidentTree(nodes: readonly ResidentAgentTreeNode[]): ResidentAgentTreeNode[] {
+    if (!hasQuery) return [...nodes]
+    const out: ResidentAgentTreeNode[] = []
+    for (const node of nodes) {
+      const filteredChildren = filterResidentTree(node.children)
+      const childSessions = childSessionsByAgentId.get(node.agent.id) ?? []
+      const hasMatchingChildSession = childSessions.some((session) => sessionMatches(session, machineMap.get(session.machineId)))
+      if (residentAgentSelfMatches(node.agent) || filteredChildren.length > 0 || hasMatchingChildSession) {
+        out.push({
+          ...node,
+          children: filteredChildren.length > 0 ? filteredChildren : node.children,
+        })
+      }
+    }
+    return out
+  }
+
+  const systemAgentTree = filterResidentTree(buildResidentAgentTree(systemAgents))
+  const personalAgentTree = filterResidentTree(buildResidentAgentTree(personalAgents))
+  const showSystemResidentGroup =
+    !isLegacy &&
+    isSiteAdmin &&
+    (hasQuery
+      ? systemAgentTree.length > 0 || '系统守护'.includes(query)
+      : systemAgents.length > 0 || Boolean(onCreateResidentAgent))
+  const showPersonalResidentGroup =
+    !isLegacy &&
+    Boolean(user) &&
+    (hasQuery
+      ? personalAgentTree.length > 0 || '个人常驻管家'.includes(query)
+      : personalAgents.length > 0 || Boolean(onCreateResidentAgent))
+
+  const machineScopedSessions = activeSessions.filter(
+    (session) => !isClaimedByShownProject(session) && !claimedByResidentSessionIds.has(session.id),
+  )
   const orphanSessions = machineScopedSessions.filter(
     (session) => !machineIds.has(session.machineId) && sessionMatches(session),
   )
@@ -180,14 +331,20 @@ export function WorkspaceRail({
     }]
   })
   const visibleProjectGroups = projects.flatMap((project) => {
-    const projectSessions = activeSessions.filter((session) => session.projectId === project.id)
+    const projectAgents = projectAgentsByProject.get(project.id) ?? []
+    const projectAgentTree = buildResidentAgentTree(projectAgents)
+    const matchingAgentTree = filterResidentTree(projectAgentTree)
+    const projectSessions = activeSessions.filter(
+      (session) => session.projectId === project.id && !claimedByResidentSessionIds.has(session.id),
+    )
     const matchingSessions = hasQuery
       ? projectSessions.filter((session) => sessionMatches(session, machineMap.get(session.machineId)))
       : projectSessions
     const projectNameMatches = hasQuery && project.name.toLowerCase().includes(query)
-    if (hasQuery && !projectNameMatches && matchingSessions.length === 0) return []
+    if (hasQuery && !projectNameMatches && matchingSessions.length === 0 && matchingAgentTree.length === 0) return []
     return [{
       project,
+      agentTree: hasQuery ? (matchingAgentTree.length > 0 ? matchingAgentTree : projectAgentTree) : projectAgentTree,
       sessions: hasQuery ? (matchingSessions.length > 0 ? matchingSessions : projectSessions) : projectSessions,
     }]
   })
@@ -216,10 +373,217 @@ export function WorkspaceRail({
       })
     : []
   const enabledMatchCount =
+    (showSystemResidentGroup ? Math.max(1, systemAgentTree.length) : 0) +
+    (showPersonalResidentGroup ? Math.max(1, personalAgentTree.length) : 0) +
     (showProjects ? visibleProjectGroups.length : 0) +
     (showMachines ? visibleMachineGroups.length + orphanSessions.length + remoteMatches.length : 0) +
     (showArchived ? visibleArchivedSessions.length : 0)
   const noSearchResults = hasQuery && enabledMatchCount === 0
+
+  function toggleResidentGroup(key: string) {
+    setFoldedResidentGroups((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  function toggleAgentNode(agentId: string) {
+    setFoldedAgents((current) => {
+      const next = new Set(current)
+      if (next.has(agentId)) next.delete(agentId)
+      else next.add(agentId)
+      return next
+    })
+  }
+
+  function canManageResidentAgent(agent: ResidentAgent): boolean {
+    if (agent.scope === 'system') return isSiteAdmin
+    if (agent.scope === 'personal') return !user?.id || !agent.ownerId || agent.ownerId === user.id
+    const project = agent.projectId ? projectMap.get(agent.projectId) : undefined
+    return Boolean(project && canManageProject(project.myRole))
+  }
+
+  function openResidentAgent(agent: ResidentAgent, placement?: OpenPlacement) {
+    const resolved = effectiveSessionByAgentId.get(agent.id)
+    const effectiveAgent: ResidentAgent =
+      resolved && (resolved.sessionId !== agent.activeSessionId || resolved.epoch !== agent.epoch)
+        ? { ...agent, ...(resolved.sessionId ? { activeSessionId: resolved.sessionId } : {}), epoch: resolved.epoch }
+        : agent
+    if (onOpenResidentAgent) {
+      onOpenResidentAgent(effectiveAgent, placement)
+    } else if (effectiveAgent.activeSessionId) {
+      onOpen({ kind: 'session', sessionId: effectiveAgent.activeSessionId }, placement)
+    }
+  }
+
+  function residentAgentMenuItems(agent: ResidentAgent, depth: number): ActionMenuItem[] {
+    const canManage = canManageResidentAgent(agent)
+    const canOpen = Boolean(onOpenResidentAgent || agent.activeSessionId)
+    const openItems: ActionMenuItem[] = canOpen
+      ? [
+          { id: 'tab', label: '在新工作区打开', icon: <Plus size={13} />, onSelect: () => openResidentAgent(agent, 'tab') },
+          {
+            id: 'split',
+            label: '分屏打开',
+            icon: <Columns2 size={13} />,
+            children: [
+              { id: 'right', label: '在右侧打开', icon: <PanelRightOpen size={13} />, onSelect: () => openResidentAgent(agent, 'right') },
+              { id: 'left', label: '在左侧分屏打开', icon: <PanelLeftOpen size={13} />, onSelect: () => openResidentAgent(agent, 'left') },
+              { id: 'bottom', label: '在下方打开', icon: <PanelBottomOpen size={13} />, onSelect: () => openResidentAgent(agent, 'bottom') },
+              { id: 'top', label: '在上方分屏打开', icon: <PanelTopOpen size={13} />, onSelect: () => openResidentAgent(agent, 'top') },
+            ],
+          },
+        ]
+      : []
+    const manageItems: ActionMenuItem[] = !canManage
+      ? []
+      : [
+          ...(onCreateResidentAgent
+            ? [{
+                id: 'add-child',
+                label: depth >= 4 ? '新建下级常驻节点（已达最大层级）' : '新建下级常驻节点',
+                icon: <Plus size={13} />,
+                dividerBefore: openItems.length > 0,
+                disabled: depth >= 4,
+                onSelect: () => onCreateResidentAgent({ scope: agent.scope, projectId: agent.projectId, parentAgentId: agent.id }),
+              }]
+            : []),
+          ...(onEditResidentAgent
+            ? [{
+                id: 'edit',
+                label: '编辑角色与配置',
+                icon: <Pencil size={13} />,
+                dividerBefore: openItems.length > 0 && !onCreateResidentAgent,
+                onSelect: () => onEditResidentAgent(agent),
+              }]
+            : []),
+          ...(onRolloverResidentAgent
+            ? [{
+                id: 'rollover',
+                label: '换新上下文（换页交接）',
+                icon: <RefreshCw size={13} />,
+                onSelect: () => onRolloverResidentAgent(agent),
+              }]
+            : []),
+          ...(onToggleResidentAgentEnabled
+            ? [{
+                id: 'toggle-enabled',
+                label: agent.enabled ? '暂停自动唤醒' : '恢复自动唤醒',
+                icon: agent.enabled ? <Pause size={13} /> : <Play size={13} />,
+                onSelect: () => onToggleResidentAgentEnabled(agent, !agent.enabled),
+              }]
+            : []),
+          ...(onDeleteResidentAgent
+            ? [{
+                id: 'delete',
+                label: '移除常驻槽位',
+                icon: <Trash2 size={13} />,
+                danger: true,
+                dividerBefore: true,
+                onSelect: () => onDeleteResidentAgent(agent),
+              }]
+            : []),
+        ]
+    return [...openItems, ...manageItems]
+  }
+
+  function renderResidentAgentNode(node: ResidentAgentTreeNode, keyPrefix: string): ReactNode {
+    const { agent, children } = node
+    const resolved = effectiveSessionByAgentId.get(agent.id)
+    const activeSession = resolved?.session
+    const effectiveSessionId = resolved?.sessionId
+    const effectiveEpoch = resolved?.epoch ?? agent.epoch
+    const childSessions = childSessionsByAgentId.get(agent.id) ?? []
+    const visibleChildSessions = hasQuery
+      ? childSessions.filter((session) => sessionMatches(session, machineMap.get(session.machineId)))
+      : childSessions
+    const effectiveChildSessions = hasQuery && visibleChildSessions.length > 0 ? visibleChildSessions : childSessions
+    const hasNested = children.length > 0 || effectiveChildSessions.length > 0
+    const isExpanded = hasQuery ? true : !foldedAgents.has(agent.id)
+    const isSelected = Boolean(
+      selected?.kind === 'session' &&
+        ((effectiveSessionId && selected.sessionId === effectiveSessionId) ||
+          (agent.activeSessionId && selected.sessionId === agent.activeSessionId)),
+    )
+    const unread = Boolean(activeSession && unreadSessionIds?.has(activeSession.id))
+    const isHibernated = Boolean(
+      activeSession
+        ? activeSession.hibernated ||
+            (agent.activeSessionStatus === 'hibernated' &&
+              activeSession.status !== 'running' &&
+              activeSession.status !== 'opening' &&
+              activeSession.status !== 'waiting_permission')
+        : agent.activeSessionStatus === 'hibernated',
+    )
+    const descId = `${statusId}-${keyPrefix}-agent-${encodeURIComponent(agent.id)}`
+    const menuItems = residentAgentMenuItems(agent, node.depth)
+    const statusSummary = isHibernated
+      ? '休眠'
+      : activeSession
+        ? statusNames[activeSession.status]
+        : agent.activeSessionStatus && agent.activeSessionStatus in statusNames
+          ? statusNames[agent.activeSessionStatus as keyof typeof statusNames]
+          : '待命'
+    const tooltipParts = [
+      agent.name,
+      residentAgentRoleKindLabels[agent.roleKind],
+      `第 ${effectiveEpoch} 代`,
+      agent.enabled ? statusSummary : '已暂停自动唤醒',
+      agent.description,
+    ].filter(Boolean)
+
+    return (
+      <NavTreeItem
+        key={agent.id}
+        nodeKey={`${keyPrefix}:agent:${agent.id}`}
+        label={agent.name}
+        ariaLabel={agent.name}
+        ariaDescribedBy={descId}
+        icon={<ResidentRoleIcon roleKind={agent.roleKind} size={14} />}
+        tooltip={tooltipParts.join(' · ')}
+        selected={isSelected}
+        muted={!agent.enabled}
+        onSelect={() => openResidentAgent(agent)}
+        expandable={hasNested}
+        expanded={isExpanded}
+        expandToggleDisabled={hasQuery}
+        expandLabel={hasNested ? `${isExpanded ? '收起' : '展开'} ${agent.name}` : undefined}
+        onToggle={hasNested ? () => toggleAgentNode(agent.id) : undefined}
+        groupLabel={hasNested ? `${agent.name} 的下级节点与子会话` : undefined}
+        meta={
+          <>
+            {activeSession ? <SessionActivity status={activeSession.status} unread={unread} tooltip={false} /> : null}
+            <span className={`resident-role-tag is-${agent.roleKind}`} aria-hidden="true">
+              {residentAgentRoleKindShortLabels[agent.roleKind]}
+            </span>
+            {agent.enabled && isHibernated ? (
+              <span className="resident-hibernated-tag" aria-hidden="true">休眠</span>
+            ) : null}
+            {!agent.enabled ? <span className="resident-paused-tag" aria-hidden="true">已暂停</span> : null}
+            <span className="sr-only" id={descId}>
+              {residentAgentRoleKindLabels[agent.roleKind]} · {agent.enabled ? `状态：${statusSummary}` : '已暂停'}{unread ? ' · 有未读结果' : ''}
+            </span>
+          </>
+        }
+        actions={
+          menuItems.length > 0 ? (
+            <ActionMenu
+              label={`${agent.name} 操作`}
+              title="常驻节点操作"
+              items={menuItems}
+            />
+          ) : undefined
+        }
+      >
+        {children.map((child) => renderResidentAgentNode(child, keyPrefix))}
+        {effectiveChildSessions.length > 0
+          ? renderSessionGroup(effectiveChildSessions, `${keyPrefix}-agent-${agent.id}`, undefined, agent.scope === 'project')
+          : null}
+      </NavTreeItem>
+    )
+  }
 
   function toggleMachine(id: string) {
     setFolded((current) => {
@@ -557,7 +921,69 @@ export function WorkspaceRail({
             ) : null}
 
             <NavTree label="工作区资源">
-              {showProjects ? visibleProjectGroups.map(({ project, sessions: projectMatches }) => {
+              {showSystemResidentGroup ? (
+                <NavTreeItem
+                  nodeKey="resident:system"
+                  emphasis="root"
+                  label="系统守护"
+                  ariaLabel="系统守护"
+                  icon={<Shield size={15} aria-hidden="true" />}
+                  tooltip="站点管理员系统级常驻守护节点"
+                  expandable={systemAgentTree.length > 0}
+                  expanded={hasQuery ? true : !foldedResidentGroups.has('system')}
+                  expandToggleDisabled={hasQuery}
+                  onToggle={systemAgentTree.length > 0 ? () => toggleResidentGroup('system') : undefined}
+                  meta={systemAgents.length > 0 ? <span className="nav-tree-count">{systemAgents.length}</span> : undefined}
+                  actions={
+                    onCreateResidentAgent ? (
+                      <Button
+                        variant="quiet"
+                        className="icon-button"
+                        aria-label="新建系统守护节点"
+                        title="新建系统守护节点"
+                        onClick={() => onCreateResidentAgent({ scope: 'system' })}
+                      >
+                        <Plus size={14} />
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {systemAgentTree.map((node) => renderResidentAgentNode(node, 'system'))}
+                </NavTreeItem>
+              ) : null}
+
+              {showPersonalResidentGroup ? (
+                <NavTreeItem
+                  nodeKey="resident:personal"
+                  emphasis="root"
+                  label="个人常驻管家"
+                  ariaLabel="个人常驻管家"
+                  icon={<Bot size={15} aria-hidden="true" />}
+                  tooltip="个人常驻智能体，可直接挂载本人名下的远程设备"
+                  expandable={personalAgentTree.length > 0}
+                  expanded={hasQuery ? true : !foldedResidentGroups.has('personal')}
+                  expandToggleDisabled={hasQuery}
+                  onToggle={personalAgentTree.length > 0 ? () => toggleResidentGroup('personal') : undefined}
+                  meta={personalAgents.length > 0 ? <span className="nav-tree-count">{personalAgents.length}</span> : undefined}
+                  actions={
+                    onCreateResidentAgent ? (
+                      <Button
+                        variant="quiet"
+                        className="icon-button"
+                        aria-label="新建个人常驻管家"
+                        title="新建个人常驻管家"
+                        onClick={() => onCreateResidentAgent({ scope: 'personal' })}
+                      >
+                        <Plus size={14} />
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {personalAgentTree.map((node) => renderResidentAgentNode(node, 'personal'))}
+                </NavTreeItem>
+              ) : null}
+
+              {showProjects ? visibleProjectGroups.map(({ project, agentTree, sessions: projectMatches }) => {
                 const isFolded = hasQuery ? false : foldedProjects.has(project.id)
                 const isProjectSelected = selected?.kind === 'project' && selected.projectId === project.id
                 return (
@@ -589,6 +1015,7 @@ export function WorkspaceRail({
                       ) : undefined
                     }
                   >
+                    {agentTree.length > 0 ? agentTree.map((node) => renderResidentAgentNode(node, `project-${project.id}`)) : null}
                     {projectMatches.length > 0 ? renderSessionGroup(projectMatches, `project-${project.id}`, undefined, true) : null}
                   </NavTreeItem>
                 )

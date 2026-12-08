@@ -100,7 +100,8 @@ import {
 import { MessageMarkdown } from './message-markdown'
 import { NavTree, NavTreeItem } from './nav-tree'
 import { RailSearch, SectionRail } from './section-rail'
-import type { Machine, Project, ProjectDetail, ResourceActivityData, Session, SessionEvent } from './types'
+import type { DeviceProfile } from './device-resource-contract'
+import type { Machine, Project, ProjectDetail, ResidentAgent, ResourceActivityData, Session, SessionEvent } from './types'
 import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, time, Tooltip } from './ui'
 import { CheckboxControl, FormField } from './form-controls'
 import { SelectControl } from './select-control'
@@ -134,7 +135,7 @@ type MemorySelection =
 
 type Selection =
   | MemorySelection
-  | { kind: 'tables'; scope: 'personal' | 'project'; projectId?: string; tableId?: string }
+  | { kind: 'tables'; scope: TableScope; projectId?: string; tableId?: string }
   | ({ kind: 'messages' } & MessageSelection)
   | { kind: 'files'; projectId?: string }
   | { kind: 'storage-volume'; volumeId: string }
@@ -159,6 +160,8 @@ type Props = {
   active: boolean
   enableUnifiedDrive?: boolean
   machines?: readonly Machine[]
+  residentAgents?: readonly ResidentAgent[]
+  devices?: readonly DeviceProfile[]
   onDirtyChange?: (dirty: boolean) => void
   sessions?: Session[]
   projects?: Project[]
@@ -564,6 +567,8 @@ function InformationWorkspaceInner({
   active,
   enableUnifiedDrive = false,
   machines = [],
+  residentAgents,
+  devices,
   onDirtyChange,
   sessions = [],
   projects = [],
@@ -901,7 +906,9 @@ function InformationWorkspaceInner({
     const controller = new AbortController()
     const seq = ++msgTreeSeqRef.current
     refreshMsgOpenCount(controller.signal)
+    const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
     const scopePairs: Array<{ scope: MessageScope; projectId?: string }> = [
+      ...(isSiteAdmin ? [{ scope: 'system' as const }] : []),
       { scope: 'personal' },
       ...projects.map((p) => ({ scope: 'project' as const, projectId: p.id })),
     ]
@@ -3585,6 +3592,9 @@ function InformationWorkspaceInner({
             projects={projects}
             sessions={sessions}
             tables={allTables}
+            machines={machines}
+            residentAgents={residentAgents}
+            devices={devices}
             openInteractionCount={msgOpenCount}
             onRefreshOpenCount={triggerRefreshMsgOpenCount}
             onSelect={(next) => requestSelection({ kind: 'messages', ...next })}

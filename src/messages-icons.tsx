@@ -1,13 +1,18 @@
 import {
+  Activity,
   Bell,
+  Bot,
   FileCode2,
   FolderKanban,
   GitBranch,
   Inbox,
   Mail,
   MessageSquare,
+  Monitor,
   Radio,
   Send,
+  Server,
+  ShieldAlert,
   Table2,
   Webhook,
   Zap,
@@ -41,6 +46,8 @@ export function TargetIcon({ kind, size = 14 }: { kind: EventTargetKind | RouteT
   switch (kind) {
     case 'in_app':
       return <Inbox size={size} aria-hidden="true" />
+    case 'resident_agent':
+      return <Bot size={size} aria-hidden="true" />
     case 'session':
       return <MessageSquare size={size} aria-hidden="true" />
     case 'script':
@@ -56,6 +63,16 @@ export function SourceKindIcon({ kind, size = 14 }: { kind: RouteSourceKind; siz
   switch (kind) {
     case 'event_source':
       return <Radio size={size} aria-hidden="true" />
+    case 'resident_agent':
+      return <Bot size={size} aria-hidden="true" />
+    case 'system_health':
+      return <ShieldAlert size={size} aria-hidden="true" />
+    case 'project_health':
+      return <Activity size={size} aria-hidden="true" />
+    case 'machine':
+      return <Monitor size={size} aria-hidden="true" />
+    case 'device':
+      return <Server size={size} aria-hidden="true" />
     case 'session':
       return <MessageSquare size={size} aria-hidden="true" />
     case 'project_sessions':
@@ -136,6 +153,7 @@ export function channelConnectionTone(status: ChannelConnectionStatus, connected
 }
 
 export function formatScopeBadge(scope: MessageScope, projectId: string | undefined, projectNames: ReadonlyMap<string, string>): string {
+  if (scope === 'system') return '系统全局'
   if (scope === 'personal') return '个人'
   return projectId ? (projectNames.get(projectId) ?? '项目') : '项目'
 }

@@ -1,4 +1,5 @@
-export type TableScope = 'personal' | 'project'
+export const tableScopes = ['system', 'project', 'personal'] as const
+export type TableScope = (typeof tableScopes)[number]
 
 export const tableColumnTypes = [
   'primary_text',
@@ -529,7 +530,7 @@ export function parseTableSummary(value: unknown): TableSummary {
   rawColumns.sort((a, b) => (a.ord !== b.ord ? a.ord - b.ord : a.id.localeCompare(b.id)))
   return {
     id: asIdentifier(data.id, '表格 ID'),
-    scope: asOneOf(data.scope, ['personal', 'project'] as const, '表格范围'),
+    scope: asOneOf(data.scope, tableScopes, '表格范围'),
     ...(asOptionalString(data.projectId, '项目 ID') ? { projectId: asOptionalString(data.projectId, '项目 ID') } : {}),
     ownerId: asOptionalString(data.ownerId, '所有者 ID') ?? '',
     name: asString(data.name, '表格名称'),

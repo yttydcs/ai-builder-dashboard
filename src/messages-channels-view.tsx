@@ -132,10 +132,11 @@ export function MessagesChannelsView({
   )
   const scopeOptions = useMemo<ChoiceOption<string>[]>(
     () => [
+      ...(isSiteAdmin ? [{ value: 'system', label: '系统全局渠道' }] : []),
       { value: 'personal', label: '个人渠道' },
       ...writableProjects.map((p) => ({ value: `project:${p.id}`, label: `项目 · ${p.name}` })),
     ],
-    [writableProjects],
+    [isSiteAdmin, writableProjects],
   )
 
   // Parent node: Inline Create Channel state
@@ -300,6 +301,7 @@ export function MessagesChannelsView({
       setCreateError('请至少启用「接收消息」或「发送消息」之一。')
       return
     }
+    const isSystem = createScopeKey === 'system'
     const isProject = createScopeKey.startsWith('project:')
     const projectId = isProject ? createScopeKey.slice('project:'.length) : undefined
     const initConfig: ChannelConfig =
@@ -320,7 +322,7 @@ export function MessagesChannelsView({
     setCreateError(null)
     try {
       const res = await api.createChannel({
-        scope: isProject ? 'project' : 'personal',
+        scope: isSystem ? 'system' : isProject ? 'project' : 'personal',
         ...(projectId ? { projectId } : {}),
         name: createName.trim(),
         ...(createDesc.trim() ? { description: createDesc.trim() } : {}),

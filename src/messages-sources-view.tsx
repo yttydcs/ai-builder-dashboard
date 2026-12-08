@@ -21,6 +21,7 @@ import { FormField, SwitchControl } from './form-controls'
 import type {
   CreateEventSubscriptionInput,
   EventDelivery,
+  EventSeverity,
   EventSource,
   EventSubscription,
   EventTableColumnMapping,
@@ -33,6 +34,8 @@ import type {
 import {
   channelProviderLabels,
   eventDeliveryStatusLabels,
+  eventSeverities,
+  eventSeverityLabels,
   eventSourceKindLabels,
   eventTargetKindLabels,
 } from './message-contract'
@@ -525,6 +528,7 @@ function EmitTestEventModal({
   const formId = useId()
   const [summary, setSummary] = useState('')
   const [sender, setSender] = useState('dashboard-test')
+  const [severity, setSeverity] = useState<EventSeverity | ''>('')
   const [payloadText, setPayloadText] = useState('{\n  "level": "info",\n  "message": "hello"\n}')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -551,6 +555,7 @@ function EmitTestEventModal({
       const res = await api.emitEvent(source.id, {
         summary: summary.trim(),
         ...(sender.trim() ? { sender: sender.trim() } : {}),
+        ...(severity ? { severity } : {}),
         payload,
       })
       onEmitted(res.event)
@@ -583,6 +588,31 @@ function EmitTestEventModal({
             disabled={busy}
             onChange={(event) => setSender(event.target.value)}
           />
+        </FormField>
+        <FormField label="严重度级别（可选）">
+          <div className="msg-severity-bar" role="group" aria-label="测试事件严重度">
+            <button
+              type="button"
+              className={`msg-severity-pill${severity === '' ? ' is-active' : ''}`}
+              aria-pressed={severity === ''}
+              disabled={busy}
+              onClick={() => setSeverity('')}
+            >
+              不指定
+            </button>
+            {eventSeverities.map((sev) => (
+              <button
+                key={sev}
+                type="button"
+                className={`msg-severity-pill is-${sev}${severity === sev ? ' is-active' : ''}`}
+                aria-pressed={severity === sev}
+                disabled={busy}
+                onClick={() => setSeverity(sev)}
+              >
+                {eventSeverityLabels[sev]}
+              </button>
+            ))}
+          </div>
         </FormField>
         <FormField label="JSON Payload" htmlFor={`${formId}-payload`}>
           <textarea
@@ -652,6 +682,7 @@ export function MessagesSourcesView({
   const tabId = useId()
   const createFormId = useId()
 
+  const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
   const selectedSource = sourceId ? sources.find((s) => s.id === sourceId) ?? null : null
   const projectNames = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
   const writableProjects = useMemo(
@@ -660,10 +691,11 @@ export function MessagesSourcesView({
   )
   const scopeOptions = useMemo<ChoiceOption<string>[]>(
     () => [
+      ...(isSiteAdmin ? [{ value: 'system', label: '系统全局事件源' }] : []),
       { value: 'personal', label: '个人事件源' },
       ...writableProjects.map((p) => ({ value: `project:${p.id}`, label: `项目 · ${p.name}` })),
     ],
-    [writableProjects],
+    [isSiteAdmin, writableProjects],
   )
   const outboundChannels = useMemo(() => channels.filter((c) => c.outboundEnabled), [channels])
 
@@ -763,13 +795,14 @@ export function MessagesSourcesView({
       setCreateError('请填写事件源名称。')
       return
     }
+    const isSystem = createScopeKey === 'system'
     const isProject = createScopeKey.startsWith('project:')
     const projectId = isProject ? createScopeKey.slice('project:'.length) : undefined
     setCreating(true)
     setCreateError(null)
     try {
       const res = await api.createEventSource({
-        scope: isProject ? 'project' : 'personal',
+        scope: isSystem ? 'system' : isProject ? 'project' : 'personal',
         ...(projectId ? { projectId } : {}),
         name: trimmed,
         ...(createDesc.trim() ? { description: createDesc.trim() } : {}),

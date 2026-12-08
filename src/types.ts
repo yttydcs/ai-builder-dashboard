@@ -261,6 +261,9 @@ export type Session = {
   archiveUpdatedAt?: string
   lastResultSequence?: number
   role?: SessionRole
+  residentAgentId?: string
+  residentEpoch?: number
+  residentScope?: ResidentAgentScope
   queuedInboxCount?: number
   circuitBroken?: boolean
   parentSessionId?: string
@@ -412,6 +415,104 @@ export type ProjectBoundDevice = {
   type?: import('./device-resource-contract').DeviceType
   endpoint?: string
   namespace?: string
+}
+
+export const residentAgentScopes = ['system', 'project', 'personal'] as const
+export type ResidentAgentScope = (typeof residentAgentScopes)[number]
+
+export const residentAgentRoleKinds = ['router', 'specialist', 'healer'] as const
+export type ResidentAgentRoleKind = (typeof residentAgentRoleKinds)[number]
+
+export const residentAgentRoleKindLabels: Record<ResidentAgentRoleKind, string> = {
+  router: '路由分发',
+  specialist: '领域专家',
+  healer: '排障自愈',
+}
+
+export const residentAgentRoleKindShortLabels: Record<ResidentAgentRoleKind, string> = {
+  router: '路由',
+  specialist: '专家',
+  healer: '自愈',
+}
+
+export type ResidentAgentBoundDevice = {
+  deviceId: string
+  mode: ProjectBoundDeviceMode
+  addedAt?: string
+  name?: string
+  type?: import('./device-resource-contract').DeviceType
+  endpoint?: string
+  namespace?: string
+}
+
+export type ResidentAgent = {
+  id: string
+  scope: ResidentAgentScope
+  projectId?: string
+  ownerId: string
+  parentAgentId?: string
+  name: string
+  description?: string
+  roleKind: ResidentAgentRoleKind
+  instructions?: string
+  enabled: boolean
+  sortOrder: number
+  machineId?: string
+  cwd?: string
+  harnessId?: string
+  modelId?: string
+  configOptions?: Record<string, string>
+  defaultWorktree?: boolean
+  boundDevices?: ResidentAgentBoundDevice[]
+  epoch: number
+  activeSessionId?: string
+  activeSessionStatus?: string
+  queuedInboxCount?: number
+  circuitBroken?: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export type CreateResidentAgentInput = {
+  scope: ResidentAgentScope
+  projectId?: string
+  parentAgentId?: string
+  name: string
+  description?: string
+  roleKind: ResidentAgentRoleKind
+  instructions?: string
+  enabled?: boolean
+  sortOrder?: number
+  machineId?: string
+  cwd?: string
+  harnessId?: string
+  modelId?: string
+  configOptions?: Record<string, string>
+  defaultWorktree?: boolean
+  boundDevices?: Array<{ deviceId: string; mode: ProjectBoundDeviceMode }>
+  openSession?: boolean
+}
+
+export type UpdateResidentAgentInput = {
+  parentAgentId?: string
+  name?: string
+  description?: string
+  roleKind?: ResidentAgentRoleKind
+  instructions?: string
+  enabled?: boolean
+  sortOrder?: number
+  machineId?: string
+  cwd?: string
+  harnessId?: string
+  modelId?: string
+  configOptions?: Record<string, string>
+  defaultWorktree?: boolean
+  boundDevices?: Array<{ deviceId: string; mode: ProjectBoundDeviceMode }>
+}
+
+export type RolloverResidentAgentInput = {
+  note?: string
+  expectedEpoch?: number
 }
 export type ProjectLocationMode = '' | 'attached' | 'managed'
 export type ProjectLocationSyncStatus = 'idle' | 'syncing' | 'ready' | 'failed'
