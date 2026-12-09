@@ -1,7 +1,7 @@
 .tool-call-group {
-  margin: 0 0 12px 32px;
+  margin: 0 0 12px 0;
   min-width: 0;
-  max-width: calc(100% - 32px);
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-subtle);
