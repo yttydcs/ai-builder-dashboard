@@ -583,13 +583,63 @@ describe('Composer UI interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
     expect(onEnsureModelSettings).toHaveBeenLastCalledWith('model-b', true)
 
-    // Auto-approve switch remains clickable even while active (running / waiting_permission)
-    const toggle = screen.getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
+    // Auto-approve switch lives inside ModelPicker when models/options exist, and stays accessible while active
+    expect(screen.queryByRole('switch', { name: '跳过审批' })).toBeNull()
+    const modelTrigger = screen.getByRole('button', { name: '模型 Model B' }) as HTMLButtonElement
+    expect(modelTrigger.disabled).toBe(false)
+    fireEvent.click(modelTrigger)
+    const dialog = screen.getByRole('dialog', { name: '选择模型' })
+    expect((within(dialog).getByRole('button', { name: '选择模型 Model A' }) as HTMLButtonElement).disabled).toBe(true)
+    const toggle = within(dialog).getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
     expect(toggle.disabled).toBe(false)
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(toggle.getAttribute('title')).toBeNull()
     fireEvent.click(toggle)
     expect(onAutoApproveChange).toHaveBeenCalledExactlyOnceWith(true)
+
+    // Shows enabled auto-approve indicator on the trigger button
+    view.rerender(
+      <Composer
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="输入消息"
+        canSend={false}
+        active
+        canInterrupt
+        onInterrupt={vi.fn()}
+        sessionConfig
+        contextKey="m-1::antigravity::/srv::"
+        catalog={catalog}
+        models={catalog.models}
+        modelSelection
+        selectedModelId="model-b"
+        onModelChange={vi.fn()}
+        onEnsureModelSettings={onEnsureModelSettings}
+        canSkipPermissions
+        autoApprove
+        onAutoApproveChange={onAutoApproveChange}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '模型 Model B · 已开启跳过审批' })).toBeTruthy()
+
+    // Falls back to standalone switch chip when no models or native options are loaded
+    view.rerender(
+      <Composer
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        placeholder="输入消息"
+        canSend
+        canSkipPermissions
+        autoApprove={false}
+        onAutoApproveChange={onAutoApproveChange}
+      />,
+    )
+    const fallbackToggle = screen.getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
+    expect(fallbackToggle.disabled).toBe(false)
+    fireEvent.click(fallbackToggle)
+    expect(onAutoApproveChange).toHaveBeenCalledTimes(2)
 
     // Hidden when harness does not support permissions
     view.rerender(

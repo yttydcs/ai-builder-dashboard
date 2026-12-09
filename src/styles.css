@@ -208,7 +208,7 @@ button svg { flex-shrink: 0 }
 
 /* Unified non-native Tooltip */
 .ui-tooltip {
-  z-index: 150;
+  z-index: 1200;
   width: max-content;
   max-width: 280px;
   padding: 5px 9px;

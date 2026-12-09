@@ -1194,9 +1194,19 @@ export function Composer({
                   onChange={(next) => onModelChange?.(next)}
                   harnessKey={catalog?.harnessKey}
                   currentModelId={currentNativeModelId}
-                  disabled={disabled || active}
+                  disabled={disabled}
+                  optionsDisabled={active}
                   showModelList={showModelPicker}
                   settingsLoading={modelSettingsLoading}
+                  autoApproveControl={
+                    canSkipPermissions && onAutoApproveChange
+                      ? {
+                          enabled: Boolean(autoApprove),
+                          disabled,
+                          onChange: onAutoApproveChange,
+                        }
+                      : undefined
+                  }
                   nativeOptions={nativeOptions.map((option): ModelPickerNativeOption => ({
                     option,
                     value: nativeValues[option.id] ?? confirmedConfigOptions?.[option.id] ?? option.currentValue,
@@ -1220,12 +1230,12 @@ export function Composer({
                   读取模型与设置
                 </Button>
               ) : null}
-              {canSkipPermissions && onAutoApproveChange ? (
+              {!showModelPicker && nativeOptions.length === 0 && canSkipPermissions && onAutoApproveChange ? (
                 <Tooltip
                   content={
                     autoApprove
-                      ? '已开启跳过审批：自动批准文件修改与命令执行'
-                      : '跳过审批：自动批准该会话的文件修改与命令执行'
+                      ? '已开启平台自动审批：AI Builder 平台将自动允许（allow）当前及后续权限请求，独立于原生模式'
+                      : '平台自动审批：由 AI Builder 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换'
                   }
                 >
                   <button
