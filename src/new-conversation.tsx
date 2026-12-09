@@ -788,28 +788,32 @@ export function NewConversationPage({
           />
         </span>
       ) : null}
-      <span className="composer-bar-divider" aria-hidden="true" />
-      <SelectControl
-        compact
-        compactTier="primary"
-        showPopoverHeader
-        triggerIcon={<Terminal size={13} />}
-        label="Harness"
-        value={effectiveHarnessId}
-        options={harnessOptions}
-        disabled={!selectedMachine || !harnessOptions.length}
-        placeholder="选择 Harness"
-        onChange={(next) => {
-          setHarnessId(next)
-          setModelId('')
-          setError(null)
-        }}
-        footerAction={selectedMachine ? {
-          label: '查看能力与历史记录…',
-          onSelect: () => onOpenHarnesses({ machineId: selectedMachine.id, harnessId: effectiveHarnessId || undefined, projectId: projectId || undefined, cwd: effectiveCwd || undefined, modelId: validModelId || undefined }),
-        } : undefined}
-      />
     </div>
+  )
+
+  const harnessControl = (
+    <SelectControl
+      compact
+      compactTier="primary"
+      align="end"
+      className="composer-harness-icon-only"
+      showPopoverHeader
+      triggerIcon={<Terminal size={13} />}
+      label="Harness"
+      value={effectiveHarnessId}
+      options={harnessOptions}
+      disabled={!selectedMachine || !harnessOptions.length}
+      placeholder="选择 Harness"
+      onChange={(next) => {
+        setHarnessId(next)
+        setModelId('')
+        setError(null)
+      }}
+      footerAction={selectedMachine ? {
+        label: '查看能力与历史记录…',
+        onSelect: () => onOpenHarnesses({ machineId: selectedMachine.id, harnessId: effectiveHarnessId || undefined, projectId: projectId || undefined, cwd: effectiveCwd || undefined, modelId: validModelId || undefined }),
+      } : undefined}
+    />
   )
 
   const canWarmCluster = canInspectCatalog && isClusterOwner(selectedMachine, currentUserId)
@@ -960,6 +964,7 @@ export function NewConversationPage({
           selectedModelId={validModelId}
           onModelChange={next => { setModelId(next); setModelReviewed(true) }}
           contextControls={contextControls}
+          harnessControl={harnessControl}
           trailingAction={resumeSessionId && onResumeOnly ? (
             <Button variant="quiet" size="sm" disabled={!ready || !composerConfiguration.valid || isSubmitting} onClick={() => void handleResumeOnly()}>
               <span>{activeProject ? `在项目「${activeProject.name}」中继续` : '仅恢复连接'}</span>

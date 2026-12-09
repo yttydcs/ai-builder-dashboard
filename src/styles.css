@@ -2052,7 +2052,8 @@ button svg { flex-shrink: 0 }
 .composer-context-bar .choice-picker[data-compact-tier='native'] {
   flex: 0 0 auto;
 }
-.composer-context-bar .choice-picker[data-compact-tier='model'] {
+.composer-context-bar .choice-picker[data-compact-tier='model'],
+.composer-model-group .choice-picker[data-compact-tier='model'] {
   flex: 0 2 auto;
   min-width: 88px;
   max-width: min(300px, 100%);
@@ -2060,6 +2061,52 @@ button svg { flex-shrink: 0 }
 .composer-context-bar .picker-host > .choice-picker {
   width: 100%;
   max-width: 100%;
+}
+.composer-right-controls {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.composer-model-group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.composer-harness-icon-only {
+  flex: 0 0 auto;
+}
+.composer-harness-icon-only .choice-picker-trigger {
+  min-width: var(--composer-control-height, 32px);
+  padding-inline: 7px;
+  gap: 3px;
+}
+.composer-harness-icon-only .choice-picker-trigger-icon {
+  color: var(--foreground);
+}
+.composer-harness-icon-only .choice-picker-trigger[data-placeholder] .choice-picker-trigger-icon {
+  color: var(--muted-foreground);
+}
+.composer-harness-icon-only .choice-picker-trigger-value {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 .composer-session-context {
   min-width: 0;
@@ -2084,7 +2131,6 @@ button svg { flex-shrink: 0 }
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  margin-left: auto;
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
@@ -2217,14 +2263,17 @@ button svg { flex-shrink: 0 }
     display: none;
   }
   .composer-context-bar { gap: 2px }
-  .composer-context-bar .choice-picker[data-compact-tier='model'] {
+  .composer-context-bar .choice-picker[data-compact-tier='model'],
+  .composer-model-group .choice-picker[data-compact-tier='model'] {
     max-width: min(132px, 100%);
   }
-  .composer-context-bar .choice-picker[data-compact-tier='model'] .model-picker-trigger-suffix {
+  .composer-context-bar .choice-picker[data-compact-tier='model'] .model-picker-trigger-suffix,
+  .composer-model-group .choice-picker[data-compact-tier='model'] .model-picker-trigger-suffix {
     display: none;
   }
   .composer-context-bar .worktree-toggle-chip,
-  .composer-context-bar .auto-approve-toggle-chip {
+  .composer-context-bar .auto-approve-toggle-chip,
+  .composer-model-group .auto-approve-toggle-chip {
     width: var(--composer-control-height, 32px);
     min-width: var(--composer-control-height, 32px);
     padding: 0;
@@ -2232,7 +2281,8 @@ button svg { flex-shrink: 0 }
     gap: 0;
   }
   .composer-context-bar .worktree-toggle-chip > span,
-  .composer-context-bar .auto-approve-toggle-chip > span {
+  .composer-context-bar .auto-approve-toggle-chip > span,
+  .composer-model-group .auto-approve-toggle-chip > span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2249,20 +2299,24 @@ button svg { flex-shrink: 0 }
 @container composer (max-width: 360px) {
   .composer-bottom { padding: 5px 8px 8px; gap: 4px }
   .composer-context-bar { gap: 2px }
-  .composer-context-bar .choice-picker[data-compact-tier='model'] {
+  .composer-context-bar .choice-picker[data-compact-tier='model'],
+  .composer-model-group .choice-picker[data-compact-tier='model'] {
     min-width: var(--composer-control-height, 32px);
   }
-  .composer-context-bar .choice-picker[data-compact-tier='model'] .choice-picker-trigger {
+  .composer-context-bar .choice-picker[data-compact-tier='model'] .choice-picker-trigger,
+  .composer-model-group .choice-picker[data-compact-tier='model'] .choice-picker-trigger {
     width: var(--composer-control-height, 32px);
     min-width: var(--composer-control-height, 32px);
     padding: 0;
     justify-content: center;
     gap: 0;
   }
-  .composer-context-bar .choice-picker[data-compact-tier='model'] .choice-picker-trigger-icon {
+  .composer-context-bar .choice-picker[data-compact-tier='model'] .choice-picker-trigger-icon,
+  .composer-model-group .choice-picker[data-compact-tier='model'] .choice-picker-trigger-icon {
     color: var(--foreground);
   }
   .composer-context-bar .choice-picker[data-compact-tier='model'] .choice-picker-trigger-value,
+  .composer-model-group .choice-picker[data-compact-tier='model'] .choice-picker-trigger-value,
   .composer-stop-button > span {
     position: absolute;
     width: 1px;
@@ -2275,7 +2329,9 @@ button svg { flex-shrink: 0 }
     white-space: nowrap;
     border: 0;
   }
-  .composer-context-bar .choice-picker[data-compact-tier='model'] .choice-picker-chevron {
+  .composer-context-bar .choice-picker[data-compact-tier='model'] .choice-picker-chevron,
+  .composer-model-group .choice-picker[data-compact-tier='model'] .choice-picker-chevron,
+  .composer-harness-icon-only .choice-picker-chevron {
     display: none;
   }
   .composer-stop-button {

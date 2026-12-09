@@ -37,7 +37,7 @@ function nativeOptionIcon(option: Pick<NativeConfigOption, 'id' | 'category' | '
   return <SlidersHorizontal size={12} />
 }
 
-const DEFAULT_MODE_VALUES = new Set(['', 'default', 'code', 'normal', 'standard', 'auto', 'agent'])
+const DEFAULT_MODE_VALUES = new Set(['', 'default', 'code', 'normal', 'standard', 'auto', 'agent', 'workspace_write'])
 
 function choiceDisplayName(entry: ModelPickerNativeOption): string {
   return entry.option.options.find(choice => choice.value === entry.value)?.name ?? entry.value
@@ -214,6 +214,7 @@ export function ModelPicker({
   nativeOptions = [],
   settingsLoading = false,
   autoApproveControl,
+  align = 'start',
 }: {
   models: readonly Model[]
   value: string
@@ -226,6 +227,7 @@ export function ModelPicker({
   nativeOptions?: readonly ModelPickerNativeOption[]
   settingsLoading?: boolean
   autoApproveControl?: ModelPickerAutoApproveControl
+  align?: 'start' | 'end'
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -291,7 +293,7 @@ export function ModelPicker({
     if (restoreFocus) trigger.current?.focus({ preventScroll: true })
   }
 
-  const { host, position, prepareHost } = useFloatingPosition({ open, triggerRef: trigger, popupRef: popup, wrapperRef: wrapper, align: 'start', preferredSide: 'above', onClose: closePicker })
+  const { host, position, prepareHost } = useFloatingPosition({ open, triggerRef: trigger, popupRef: popup, wrapperRef: wrapper, align, preferredSide: 'above', onClose: closePicker })
   const term = filterQuery.trim().toLowerCase()
   const matching = models.filter(model => !term || `${model.name} ${model.id} ${model.description ?? ''}`.toLowerCase().includes(term))
   const matchingById = new Map(matching.map(model => [model.id, model]))

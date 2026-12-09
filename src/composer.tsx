@@ -96,6 +96,7 @@ type ComposerProps = {
   onPersistedNativeChoicesChange?: (next: { scope: string; values: Record<string, string> }) => void
   onConfigurationChange?: (configuration: { values: Record<string, string>; valid: boolean }) => void
   contextControls?: ReactNode
+  harnessControl?: ReactNode
   trailingAction?: ReactNode
   contextUsage?: SessionContextUsage
   onContextHandoff?: () => void
@@ -265,6 +266,7 @@ export function Composer({
   onPersistedNativeChoicesChange,
   onConfigurationChange,
   contextControls,
+  harnessControl,
   trailingAction,
   contextUsage,
   onContextHandoff,
@@ -1184,77 +1186,84 @@ export function Composer({
               </Tooltip>
             </>
           ) : null}
-          {contextControls || showModelPicker || nativeOptions.length > 0 || (canSkipPermissions && onAutoApproveChange) || (!contextControls && inspectLoading) || showBottomAwaitingWorker || showBottomAwaitingCredentials || showBottomUnloadedRefresh ? (
+          {contextControls ? (
             <div className="composer-context-bar">
               {contextControls}
-              {showModelPicker || nativeOptions.length > 0 ? (
-                <ModelPicker
-                  models={models}
-                  value={selectedModelId}
-                  onChange={(next) => onModelChange?.(next)}
-                  harnessKey={catalog?.harnessKey}
-                  currentModelId={currentNativeModelId}
-                  disabled={disabled}
-                  optionsDisabled={active}
-                  showModelList={showModelPicker}
-                  settingsLoading={modelSettingsLoading}
-                  autoApproveControl={
-                    canSkipPermissions && onAutoApproveChange
-                      ? {
-                          enabled: Boolean(autoApprove),
-                          disabled,
-                          onChange: onAutoApproveChange,
-                        }
-                      : undefined
-                  }
-                  nativeOptions={nativeOptions.map((option): ModelPickerNativeOption => ({
-                    option,
-                    value: nativeValues[option.id] ?? confirmedConfigOptions?.[option.id] ?? option.currentValue,
-                    onChange: (nextValue) => updateNativeChoices({ scope: nativeScope, values: { ...nativeValues, [option.id]: nextValue } }),
-                  }))}
-                />
-              ) : !contextControls && inspectLoading ? (
-                <span className="composer-model-tag text-shimmer">正在读取模型与设置…</span>
-              ) : showBottomAwaitingWorker ? (
-                showBottomWarmClusterButton && onWarmClusterCatalog ? (
-                  <Button variant="quiet" size="sm" type="button" disabled={disabled} onClick={onWarmClusterCatalog}>
-                    加载模型
-                  </Button>
-                ) : (
-                  <span className="composer-model-tag">默认模型 · 待命</span>
-                )
-              ) : showBottomAwaitingCredentials ? (
-                <span className="composer-model-tag">等待凭据…</span>
-              ) : showBottomUnloadedRefresh ? (
-                <Button variant="quiet" size="sm" type="button" disabled={disabled} onClick={() => { if (onRefreshCatalog) onRefreshCatalog(); else onRequestModelSettings?.('') }}>
-                  读取模型与设置
-                </Button>
-              ) : null}
-              {!showModelPicker && nativeOptions.length === 0 && canSkipPermissions && onAutoApproveChange ? (
-                <Tooltip
-                  content={
-                    autoApprove
-                      ? '已开启平台自动审批：AI Builder 平台将自动允许（allow）当前及后续权限请求，独立于原生模式'
-                      : '平台自动审批：由 AI Builder 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换'
-                  }
-                >
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={Boolean(autoApprove)}
-                    aria-label="跳过审批"
-                    className={`worktree-toggle-chip auto-approve-toggle-chip${autoApprove ? ' is-active' : ''}`}
-                    disabled={disabled}
-                    onClick={() => onAutoApproveChange(!autoApprove)}
-                  >
-                    <ShieldOff size={13} aria-hidden="true" />
-                    <span>跳过审批</span>
-                  </button>
-                </Tooltip>
-              ) : null}
             </div>
           ) : null}
-          <div className="composer-submit-group">
+          <div className="composer-right-controls">
+            {harnessControl || showModelPicker || nativeOptions.length > 0 || (canSkipPermissions && onAutoApproveChange) || (!contextControls && inspectLoading) || showBottomAwaitingWorker || showBottomAwaitingCredentials || showBottomUnloadedRefresh ? (
+              <div className="composer-model-group">
+                {harnessControl}
+                {showModelPicker || nativeOptions.length > 0 ? (
+                  <ModelPicker
+                    models={models}
+                    value={selectedModelId}
+                    onChange={(next) => onModelChange?.(next)}
+                    harnessKey={catalog?.harnessKey}
+                    currentModelId={currentNativeModelId}
+                    disabled={disabled}
+                    optionsDisabled={active}
+                    showModelList={showModelPicker}
+                    settingsLoading={modelSettingsLoading}
+                    align="end"
+                    autoApproveControl={
+                      canSkipPermissions && onAutoApproveChange
+                        ? {
+                            enabled: Boolean(autoApprove),
+                            disabled,
+                            onChange: onAutoApproveChange,
+                          }
+                        : undefined
+                    }
+                    nativeOptions={nativeOptions.map((option): ModelPickerNativeOption => ({
+                      option,
+                      value: nativeValues[option.id] ?? confirmedConfigOptions?.[option.id] ?? option.currentValue,
+                      onChange: (nextValue) => updateNativeChoices({ scope: nativeScope, values: { ...nativeValues, [option.id]: nextValue } }),
+                    }))}
+                  />
+                ) : !contextControls && inspectLoading ? (
+                  <span className="composer-model-tag text-shimmer">正在读取模型与设置…</span>
+                ) : showBottomAwaitingWorker ? (
+                  showBottomWarmClusterButton && onWarmClusterCatalog ? (
+                    <Button variant="quiet" size="sm" type="button" disabled={disabled} onClick={onWarmClusterCatalog}>
+                      加载模型
+                    </Button>
+                  ) : (
+                    <span className="composer-model-tag">默认模型 · 待命</span>
+                  )
+                ) : showBottomAwaitingCredentials ? (
+                  <span className="composer-model-tag">等待凭据…</span>
+                ) : showBottomUnloadedRefresh ? (
+                  <Button variant="quiet" size="sm" type="button" disabled={disabled} onClick={() => { if (onRefreshCatalog) onRefreshCatalog(); else onRequestModelSettings?.('') }}>
+                    读取模型与设置
+                  </Button>
+                ) : null}
+                {!showModelPicker && nativeOptions.length === 0 && canSkipPermissions && onAutoApproveChange ? (
+                  <Tooltip
+                    content={
+                      autoApprove
+                        ? '已开启平台自动审批：AI Builder 平台将自动允许（allow）当前及后续权限请求，独立于原生模式'
+                        : '平台自动审批：由 AI Builder 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换'
+                    }
+                  >
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(autoApprove)}
+                      aria-label="跳过审批"
+                      className={`worktree-toggle-chip auto-approve-toggle-chip${autoApprove ? ' is-active' : ''}`}
+                      disabled={disabled}
+                      onClick={() => onAutoApproveChange(!autoApprove)}
+                    >
+                      <ShieldOff size={13} aria-hidden="true" />
+                      <span>跳过审批</span>
+                    </button>
+                  </Tooltip>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="composer-submit-group">
             <ContextUsageIndicator usage={contextUsage} onHandoff={onContextHandoff} disabled={disabled} />
             {trailingAction}
             {active ? (
@@ -1320,6 +1329,7 @@ export function Composer({
                 )}
               </ComposerActionTooltip>
             )}
+          </div>
           </div>
         </div>
       </form>
