@@ -61,7 +61,7 @@
 .model-picker-mode-native .model-picker-segments { gap: 3px }
 .model-picker-mode-native .model-picker-segment { min-width: 0; padding: 4px 6px }
 .model-picker-platform-group { align-content: start }
-.model-picker-platform-group.is-split { flex: 0 0 auto; border-left: 1px solid var(--border); padding-left: 10px; justify-items: center }
+.model-picker-platform-group.is-split { flex: 0 0 auto; justify-items: center }
 .model-picker-platform-group.is-standalone { justify-items: start }
 .model-picker-platform-group.is-standalone.has-divider { padding-top: 8px; border-top: 1px solid var(--border) }
 .model-picker-auto-approve { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--chrome-subtle); color: var(--muted-foreground); cursor: pointer; transition: background 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease }
