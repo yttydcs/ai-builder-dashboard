@@ -25,6 +25,7 @@ import {
   Hash,
   Image as ImageIcon,
   KeyRound,
+  LayoutGrid,
   Link2,
   Loader2,
   Lock,
@@ -40,6 +41,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  Table2,
   Tags,
   Trash2,
   Type,
@@ -125,6 +127,7 @@ import {
 import type { TableRowDrawerHandle } from './table-row-drawer'
 import type { CsvImportProgress } from './table-row-drawer'
 import { TableImageLightboxModal, TableImagePickerModal } from './table-image-widgets'
+import { TableGalleryView } from './table-gallery-view'
 import {
   DEFAULT_ROW_HEIGHT,
   buildSparseRowMetrics,
@@ -137,6 +140,7 @@ import {
   unscaledRowTop,
   writeStoredTableLayout,
 } from './table-layout-helpers'
+import type { GalleryCardSize, GalleryImageFit, TableViewMode } from './table-layout-helpers'
 import { TableColumnsPopover, TableRowHeightPopover } from './table-layout-popovers'
 import { TablePresenceBar, useShareTableFocus } from './table-presence-bar'
 import { TableShareModal } from './table-share-modal'
@@ -438,6 +442,25 @@ export function DataTableView({
   const [hiddenColumnIds, setHiddenColumnIds] = useState<Set<string>>(() => new Set(initialStoredLayout.hiddenColumnIds ?? []))
   const [localColumnWidths, setLocalColumnWidths] = useState<Record<string, number>>(() => initialStoredLayout.columnWidths ?? {})
   const [localColumnOrder, setLocalColumnOrder] = useState<string[]>(() => initialStoredLayout.columnOrder ?? [])
+  const [viewMode, setViewMode] = useState<TableViewMode>(() =>
+    initialStoredLayout.viewMode === 'gallery' ? 'gallery' : 'table',
+  )
+  const [galleryCoverColumnId, setGalleryCoverColumnId] = useState<string | undefined>(
+    () => initialStoredLayout.galleryCoverColumnId,
+  )
+  const [galleryCompare, setGalleryCompare] = useState<boolean>(() => Boolean(initialStoredLayout.galleryCompare))
+  const [galleryCompareColumnId, setGalleryCompareColumnId] = useState<string | undefined>(
+    () => initialStoredLayout.galleryCompareColumnId,
+  )
+  const [galleryCardSize, setGalleryCardSize] = useState<GalleryCardSize>(() =>
+    initialStoredLayout.galleryCardSize === 'sm' || initialStoredLayout.galleryCardSize === 'lg'
+      ? initialStoredLayout.galleryCardSize
+      : 'md',
+  )
+  const [galleryImageFit, setGalleryImageFit] = useState<GalleryImageFit>(() =>
+    initialStoredLayout.galleryImageFit === 'contain' ? 'contain' : 'cover',
+  )
+  const [galleryLoadingMore, setGalleryLoadingMore] = useState(false)
 
   // Query filter / sort / quick search / layout popovers
   const [quickSearch, setQuickSearch] = useState('')
@@ -601,6 +624,15 @@ export function DataTableView({
     setHiddenColumnIds(new Set(stored.hiddenColumnIds ?? []))
     setLocalColumnWidths(stored.columnWidths ?? {})
     setLocalColumnOrder(stored.columnOrder ?? [])
+    setViewMode(stored.viewMode === 'gallery' ? 'gallery' : 'table')
+    setGalleryCoverColumnId(stored.galleryCoverColumnId)
+    setGalleryCompare(Boolean(stored.galleryCompare))
+    setGalleryCompareColumnId(stored.galleryCompareColumnId)
+    setGalleryCardSize(
+      stored.galleryCardSize === 'sm' || stored.galleryCardSize === 'lg' ? stored.galleryCardSize : 'md',
+    )
+    setGalleryImageFit(stored.galleryImageFit === 'contain' ? 'contain' : 'cover')
+    setGalleryLoadingMore(false)
     pageCacheRef.current.clear()
     rowLocationMapRef.current.clear()
     pageEndCursorsRef.current.clear()
@@ -668,6 +700,12 @@ export function DataTableView({
       hiddenColumnIds: [...hiddenColumnIds],
       columnWidths: localColumnWidths,
       columnOrder: localColumnOrder,
+      viewMode,
+      ...(galleryCoverColumnId ? { galleryCoverColumnId } : {}),
+      galleryCompare,
+      ...(galleryCompareColumnId ? { galleryCompareColumnId } : {}),
+      galleryCardSize,
+      galleryImageFit,
     })
   }, [
     table.id,
@@ -678,6 +716,12 @@ export function DataTableView({
     hiddenColumnIds,
     localColumnWidths,
     localColumnOrder,
+    viewMode,
+    galleryCoverColumnId,
+    galleryCompare,
+    galleryCompareColumnId,
+    galleryCardSize,
+    galleryImageFit,
     layoutCommitTick,
   ])
 
@@ -983,10 +1027,18 @@ export function DataTableView({
 
   const selectColumnsRef = useRef<string[] | undefined>(undefined)
   const omittedColsInCacheRef = useRef<Set<string>>(new Set())
-  selectColumnsRef.current =
-    effectiveHiddenIds.size > 0 && visibleColumns.length > 0
-      ? visibleColumns.map((col) => col.id)
-      : undefined
+  selectColumnsRef.current = (() => {
+    if (effectiveHiddenIds.size === 0 || visibleColumns.length === 0) return undefined
+    const ids = new Set(visibleColumns.map((col) => col.id))
+    if (viewMode === 'gallery') {
+      if (table.primaryColId) ids.add(table.primaryColId)
+      for (const col of orderedColumns) {
+        if (col.type === 'image') ids.add(col.id)
+      }
+      if (ids.size >= orderedColumns.length) return undefined
+    }
+    return [...ids]
+  })()
 
   const executeQuery = useCallback(
     async (options: { cursor?: string; offset?: number; minRevision?: number; signal?: AbortSignal } = {}) => {
@@ -1212,6 +1264,37 @@ export function DataTableView({
       }
     },
     [applyTotalPreservingViewport, executeQuery, publicShare, putCachedPage, toast],
+  )
+
+  const handleLoadMoreGalleryRows = useCallback(async () => {
+    if (galleryLoadingMore || loading) return
+    const nextPageIndex = Math.floor(cachedRows.length / PAGE_LIMIT)
+    if (cachedRows.length >= total) return
+    setGalleryLoadingMore(true)
+    try {
+      await fetchWindowPage(nextPageIndex)
+    } finally {
+      setGalleryLoadingMore(false)
+    }
+  }, [cachedRows.length, fetchWindowPage, galleryLoadingMore, loading, total])
+
+  const handleSwitchViewMode = useCallback(
+    (nextMode: TableViewMode) => {
+      setViewMode(nextMode)
+      if (nextMode === 'gallery') {
+        setRowHeightPopoverOpen(false)
+        setEditingCell(null)
+        setSelectOverlay(null)
+        // If any image column was omitted from cached pages while hidden in table mode, reload so gallery covers appear immediately.
+        const missingImage = orderedColumns.some(
+          (col) => col.type === 'image' && omittedColsInCacheRef.current.has(col.id),
+        )
+        if (missingImage) {
+          window.setTimeout(() => void reloadRowsRef.current(), 0)
+        }
+      }
+    },
+    [orderedColumns],
   )
 
   const refreshTailPageInPlace = useCallback(
@@ -3558,6 +3641,27 @@ export function DataTableView({
             </Tooltip>
           ) : null}
 
+          <div className="segment-control data-table-view-switch" role="group" aria-label="数据视图切换">
+            <button
+              type="button"
+              className={viewMode === 'table' ? 'is-active' : undefined}
+              aria-pressed={viewMode === 'table'}
+              onClick={() => handleSwitchViewMode('table')}
+            >
+              <Table2 size={13} aria-hidden="true" />
+              <span>表格</span>
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'gallery' ? 'is-active' : undefined}
+              aria-pressed={viewMode === 'gallery'}
+              onClick={() => handleSwitchViewMode('gallery')}
+            >
+              <LayoutGrid size={13} aria-hidden="true" />
+              <span>画册</span>
+            </button>
+          </div>
+
           {!isSnapshot ? (
             <>
               <label className="data-table-search">
@@ -3649,25 +3753,27 @@ export function DataTableView({
             </Button>
           </span>
 
-          <span ref={rowHeightBtnRef}>
-            <Button
-              variant={baseRowHeight !== DEFAULT_ROW_HEIGHT || customRowCount > 0 ? 'default' : 'quiet'}
-              size="sm"
-              aria-expanded={rowHeightPopoverOpen}
-              onClick={() => {
-                setFilterOpen(false)
-                setSortOpen(false)
-                setColumnsPopoverOpen(false)
-                setRowHeightPopoverOpen((open) => !open)
-              }}
-            >
-              <MoveVertical size={13} />
-              行高
-              {baseRowHeight !== DEFAULT_ROW_HEIGHT || customRowCount > 0 ? (
-                <span className="data-table-filter-pill">{baseRowHeight}px</span>
-              ) : null}
-            </Button>
-          </span>
+          {viewMode === 'table' ? (
+            <span ref={rowHeightBtnRef}>
+              <Button
+                variant={baseRowHeight !== DEFAULT_ROW_HEIGHT || customRowCount > 0 ? 'default' : 'quiet'}
+                size="sm"
+                aria-expanded={rowHeightPopoverOpen}
+                onClick={() => {
+                  setFilterOpen(false)
+                  setSortOpen(false)
+                  setColumnsPopoverOpen(false)
+                  setRowHeightPopoverOpen((open) => !open)
+                }}
+              >
+                <MoveVertical size={13} />
+                行高
+                {baseRowHeight !== DEFAULT_ROW_HEIGHT || customRowCount > 0 ? (
+                  <span className="data-table-filter-pill">{baseRowHeight}px</span>
+                ) : null}
+              </Button>
+            </span>
+          ) : null}
 
           {selectedRowIds.size > 0 && canWriteRows && !isPublic ? (
             <Button variant="danger" size="sm" disabled={mutating} onClick={() => setDeleteRowsOpen(true)}>
@@ -3742,6 +3848,59 @@ export function DataTableView({
         </div>
       ) : null}
 
+      {viewMode === 'gallery' ? (
+        <TableGalleryView
+          origin={api.origin}
+          table={table}
+          rows={cachedRows}
+          visibleColumns={visibleColumns}
+          allColumns={orderedColumns}
+          numberFormats={numberFormats}
+          effectiveTotal={effectiveTotal}
+          loading={loading}
+          loadingMore={galleryLoadingMore}
+          hasActiveFilters={hasActiveFilter}
+          canWriteRows={canWriteRows}
+          isPublic={isPublic}
+          publicScopeBase={
+            publicShare
+              ? {
+                  shareToken: publicShare.shareToken,
+                  viewToken: publicShare.viewToken,
+                  visitorId: publicShare.visitorId,
+                }
+              : undefined
+          }
+          selectedRowIds={selectedRowIds}
+          coverColumnId={galleryCoverColumnId}
+          compareEnabled={galleryCompare}
+          compareColumnId={galleryCompareColumnId}
+          cardSize={galleryCardSize}
+          imageFit={galleryImageFit}
+          onCoverColumnChange={(colId) => {
+            setGalleryCoverColumnId(colId)
+            if (galleryCompareColumnId === colId) {
+              setGalleryCompareColumnId(undefined)
+            }
+          }}
+          onCompareToggle={setGalleryCompare}
+          onCompareColumnChange={setGalleryCompareColumnId}
+          onCardSizeChange={setGalleryCardSize}
+          onImageFitChange={setGalleryImageFit}
+          onToggleRowSelect={(rowId, checked) => {
+            setSelectedRowIds((prev) => {
+              const next = new Set(prev)
+              if (checked) next.add(rowId)
+              else next.delete(rowId)
+              return next
+            })
+          }}
+          onOpenRowDrawer={(rowId) => setDrawerTarget({ tableId: table.id, rowId })}
+          onOpenLightbox={(payload) => setLightboxState(payload)}
+          onLoadMore={() => void handleLoadMoreGalleryRows()}
+          onAppendRow={canWriteRows ? () => void handleAppendRow() : undefined}
+        />
+      ) : (
       <div
         ref={gridFrameRef}
         className="data-table-grid-frame"
@@ -4160,17 +4319,21 @@ export function DataTableView({
           </div>
         ) : null}
       </div>
+      )}
 
       <footer className="data-table-footer">
         <div className="data-table-footer-meta">
           <span>
             {hasActiveFilter ? '已筛选' : '共'} <strong>{total.toLocaleString('zh-CN')}{totalExact ? '' : '+'}</strong> 行
           </span>
-          {effectiveTotal > 0 ? (
+          {viewMode === 'table' && effectiveTotal > 0 ? (
             <span>
               当前第 {(Math.min(effectiveTotal, Math.max(1, Math.floor(firstRowFloat) + 1))).toLocaleString('zh-CN')}–
               {(Math.min(effectiveTotal, Math.max(1, Math.ceil(firstRowFloat + visibleCapacity)))).toLocaleString('zh-CN')} 行
             </span>
+          ) : null}
+          {viewMode === 'gallery' && cachedRows.length > 0 ? (
+            <span>画册已加载 {cachedRows.length.toLocaleString('zh-CN')} 张</span>
           ) : null}
           {cachedRows.length > 0 && cachedRows.length < total ? (
             <span>缓存 {cachedRows.length.toLocaleString('zh-CN')} 行</span>

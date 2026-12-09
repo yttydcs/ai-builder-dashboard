@@ -17,6 +17,10 @@ export const ROW_HEIGHT_PRESETS: ReadonlyArray<{ id: string; label: string; px: 
   { id: 'tall', label: '宽松', px: 76 },
 ]
 
+export type TableViewMode = 'table' | 'gallery'
+export type GalleryCardSize = 'sm' | 'md' | 'lg'
+export type GalleryImageFit = 'cover' | 'contain'
+
 export type StoredTableLayoutPrefs = {
   /** Local default row height override (used by read-only / public viewers) */
   defaultRowHeight?: number
@@ -30,6 +34,18 @@ export type StoredTableLayoutPrefs = {
   columnWidths?: Record<string, number>
   /** Local column order override (used by read-only viewers) */
   columnOrder?: string[]
+  /** Active display mode: spreadsheet grid or fixed-height gallery cards */
+  viewMode?: TableViewMode
+  /** Selected primary image column for gallery card covers */
+  galleryCoverColumnId?: string
+  /** Optional side-by-side comparison mode when table has >= 2 image columns */
+  galleryCompare?: boolean
+  /** Selected secondary image column for gallery side-by-side comparison */
+  galleryCompareColumnId?: string
+  /** Gallery card grid density */
+  galleryCardSize?: GalleryCardSize
+  /** Gallery cover image object-fit mode */
+  galleryImageFit?: GalleryImageFit
 }
 
 export function clampRowHeight(px: number): number {

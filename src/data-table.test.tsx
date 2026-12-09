@@ -2216,4 +2216,145 @@ describe('Data Tables Phase 2 frontend', () => {
     // 3. Zero destructive full-cache eviction / redundant queries fired for already-full pages!
     expect(querySpy.mock.calls.length).toBe(queriesBeforeAppend)
   })
+
+  it('switches between table and fixed-height gallery view, supports dual-image compare, lightbox, row drawer, and persists view prefs', async () => {
+    const galleryCols: TableColumn[] = [
+      { id: 'col_name', name: '页面名称', type: 'primary_text', ord: 0, unique: false, esSlot: 'txt_0', config: {} },
+      {
+        id: 'col_status',
+        name: '视觉结论',
+        type: 'single_select',
+        ord: 1,
+        unique: false,
+        esSlot: 'kw_1',
+        config: {
+          options: [
+            { id: 'opt_ok', label: '基准已建立', color: 'green' },
+            { id: 'opt_err', label: '页面异常', color: 'red' },
+          ],
+        },
+      },
+      { id: 'col_base', name: '基准截图', type: 'image', ord: 2, unique: false, config: {} },
+      { id: 'col_latest', name: '最新巡检截图', type: 'image', ord: 3, unique: false, config: {} },
+      { id: 'col_note', name: '视觉变动说明', type: 'text', ord: 4, unique: false, esSlot: 'txt_1', config: {} },
+    ]
+    const galleryTable: TableSummary = {
+      ...sampleTable,
+      id: 'tbl_visual_gallery',
+      name: '界面视觉基准库',
+      primaryColId: 'col_name',
+      columns: galleryCols,
+      rowEstimate: 2,
+    }
+    const galleryRows: TableRow[] = [
+      {
+        id: 'row_vis_1',
+        rowSeq: 1,
+        version: 1,
+        cells: {
+          col_name: '时尚首页',
+          col_status: 'opt_ok',
+          col_base: ['asset_base_1'],
+          col_latest: ['asset_latest_1'],
+          col_note: '首屏 6 张卡片布局完整',
+        },
+        createdAt: '2026-12-09T03:00:00Z',
+        updatedAt: '2026-12-09T03:00:00Z',
+      },
+      {
+        id: 'row_vis_2',
+        rowSeq: 2,
+        version: 1,
+        cells: {
+          col_name: '灵感画廊',
+          col_status: 'opt_err',
+          col_base: ['asset_base_2'],
+          col_latest: [],
+          col_note: '封面图片未加载',
+        },
+        createdAt: '2026-12-09T03:05:00Z',
+        updatedAt: '2026-12-09T03:05:00Z',
+      },
+    ]
+
+    const api = makeApi()
+    vi.spyOn(api, 'table').mockResolvedValue({ table: galleryTable, permissions: fullPerms })
+    vi.spyOn(api, 'queryTableRows').mockResolvedValue({
+      rows: galleryRows,
+      nextCursor: '',
+      hasMore: false,
+      total: 2,
+      totalExact: true,
+      revision: 3,
+      columns: galleryCols,
+    })
+    const rowDetailSpy = vi.spyOn(api, 'tableRow').mockResolvedValue({
+      row: galleryRows[0],
+      backlinks: [],
+    })
+    vi.spyOn(api, 'postTablePresence').mockResolvedValue({ viewers: [] })
+
+    const { container, unmount } = render(
+      <ToastProvider>
+        <DataTableView
+          api={api}
+          table={galleryTable}
+          permissions={fullPerms}
+          availableTables={[galleryTable]}
+          currentUserId="user_gallery_test"
+        />
+      </ToastProvider>,
+    )
+
+    await waitFor(() => {
+      expect(getCanvasTexts(container)).toContain('时尚首页')
+    })
+
+    // Switch to Gallery View (画册)
+    fireEvent.click(screen.getByRole('button', { name: '画册' }))
+    expect(await screen.findByText('首屏 6 张卡片布局完整')).toBeTruthy()
+    expect(screen.getByText('基准已建立')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /行高/ })).toBeNull()
+    expect(container.querySelectorAll('.data-table-gallery-card')).toHaveLength(2)
+
+    // Enable dual-image side-by-side compare mode (双图对比)
+    fireEvent.click(screen.getByRole('button', { name: '双图对比' }))
+    expect(container.querySelectorAll('.data-table-gallery-compare-split')).toHaveLength(2)
+    expect(screen.getByText('最新巡检截图 · 暂无图片')).toBeTruthy()
+
+    // Click image to open fullscreen lightbox
+    const zoomBtns = screen.getAllByRole('button', { name: '放大查看 基准截图' })
+    fireEvent.click(zoomBtns[0])
+    expect(await screen.findByRole('dialog', { name: '图片预览 · 基准截图' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '关闭图片预览' }))
+
+    // Change card size to 大 & fit mode to 适应
+    fireEvent.click(screen.getByRole('button', { name: '大' }))
+    fireEvent.click(screen.getByRole('button', { name: '图片显示方式：铺满' }))
+    expect(container.querySelector('.data-table-gallery-grid.is-lg')).not.toBeNull()
+    expect(container.querySelector('.data-table-gallery-img.is-contain')).not.toBeNull()
+
+    // Click card body to open row detail drawer
+    fireEvent.click(screen.getByRole('button', { name: '查看详情 · 时尚首页' }))
+    await waitFor(() => {
+      expect(rowDetailSpy).toHaveBeenCalled()
+    })
+
+    // Remount and verify gallery view mode, compare mode, size & fit persisted in localStorage
+    unmount()
+    const remounted = render(
+      <ToastProvider>
+        <DataTableView
+          api={api}
+          table={galleryTable}
+          permissions={fullPerms}
+          availableTables={[galleryTable]}
+          currentUserId="user_gallery_test"
+        />
+      </ToastProvider>,
+    )
+    expect(await remounted.findByText('首屏 6 张卡片布局完整')).toBeTruthy()
+    expect(remounted.container.querySelector('.data-table-gallery-grid.is-lg.is-compare')).not.toBeNull()
+    expect(remounted.container.querySelector('.data-table-gallery-img.is-contain')).not.toBeNull()
+  })
 })
