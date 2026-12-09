@@ -181,7 +181,7 @@ describe('live conversation-first workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: '选择模型 Pro' }))
     fireEvent.click(screen.getByRole('button', { name: /模型 Pro · 默认/ }))
     const thoughtGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '思考模式' })
-    fireEvent.click(within(thoughtGroup).getByRole('button', { name: '深入' }))
+    fireEvent.change(within(thoughtGroup).getByRole('slider', { name: '思考模式' }), { target: { value: '1' } })
     fireEvent.keyDown(screen.getByRole('dialog', { name: '选择模型' }), { key: 'Escape' })
     fireEvent.change(screen.getByLabelText('会话消息'), { target: { value: '移动后发送' } })
     fireEvent.click(screen.getByRole('button', { name: '新建工作区' }))
@@ -973,7 +973,7 @@ describe('live conversation-first workspace', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('button', { name: '选择模型 Model Pro' }))
     fireEvent.click(compose().getByRole('button', { name: /模型 Model Pro · 标准/ }))
     const thinkingGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '思考强度' })
-    fireEvent.click(within(thinkingGroup).getByRole('button', { name: '深入推理' }))
+    fireEvent.change(within(thinkingGroup).getByRole('slider', { name: '思考强度' }), { target: { value: '1' } })
     fireEvent.keyDown(screen.getByRole('dialog', { name: '选择模型' }), { key: 'Escape' })
     fireEvent.change(compose().getByLabelText('新对话消息'), { target: { value: '移动后仍完整保留的新对话' } })
 

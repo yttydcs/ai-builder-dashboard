@@ -350,7 +350,7 @@ describe('Composer UI interactions', () => {
       fireEvent.click(unifiedTrigger)
       const popover = screen.getByRole('dialog', { name: '选择模型' })
       const thinkingGroup = within(popover).getByRole('group', { name: '原生思考' })
-      fireEvent.click(within(thinkingGroup).getByRole('button', { name: 'High' }))
+      fireEvent.change(within(thinkingGroup).getByRole('slider', { name: '原生思考' }), { target: { value: '1' } })
       const modeGroup = within(popover).getByRole('group', { name: '模式' })
       fireEvent.click(within(modeGroup).getByRole('button', { name: 'Plan' }))
       fireEvent.keyDown(popover, { key: 'Escape' })

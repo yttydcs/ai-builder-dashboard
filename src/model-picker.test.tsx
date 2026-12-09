@@ -175,7 +175,7 @@ describe('searchable model selection and account pins', () => {
     expect(screen.queryByRole('dialog', { name: '选择模型' })).toBeNull()
   })
 
-  it('renders thinking level as a stepped slider with drag/label switching, tooltips, and unobstructed range keyboard events', async () => {
+  it('renders thinking level as a thick progress slider without bottom labels, shows real-time hover/focus tooltips, and keeps range keyboard events unobstructed', async () => {
     const onThoughtChange = vi.fn()
     const thoughtOption = {
       id: 'thought_level',
@@ -204,36 +204,57 @@ describe('searchable model selection and account pins', () => {
     const dialog = await screen.findByRole('dialog', { name: '选择模型' })
     const group = within(dialog).getByRole('group', { name: 'Thinking Level' })
     const slider = within(group).getByRole('slider', { name: 'Thinking Level' }) as HTMLInputElement
+    const trackWrap = group.querySelector('.model-picker-slider-track-wrap') as HTMLElement
+    const rail = group.querySelector('.model-picker-slider-rail') as HTMLElement
 
     expect(slider.min).toBe('0')
     expect(slider.max).toBe('3')
     expect(slider.step).toBe('1')
     expect(slider.value).toBe('1')
     expect(dialog.querySelector('.model-picker-option-value')?.textContent).toBe('Medium')
+    // No bottom text label row or protruding thumb ring
+    expect(group.querySelector('.model-picker-slider-labels')).toBeNull()
+    expect(group.querySelector('.model-picker-slider-thumb')).toBeNull()
+    expect(within(group).queryAllByRole('button')).toHaveLength(0)
 
     // Dragging / changing range input updates the selected thinking level
     fireEvent.change(slider, { target: { value: '2' } })
     expect(onThoughtChange).toHaveBeenCalledWith('high')
 
-    // Clicking a tick label below the track jumps directly to that level
-    const extraBtn = within(group).getByRole('button', { name: 'Extra' })
-    fireEvent.click(extraBtn)
-    expect(onThoughtChange).toHaveBeenLastCalledWith('extra')
+    // Hovering across the thick bar shows real-time portal tooltip for the pointed level
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      top: 200,
+      right: 400,
+      bottom: 218,
+      width: 300,
+      height: 18,
+      x: 100,
+      y: 200,
+      toJSON() {},
+    })
+    fireEvent.pointerMove(trackWrap, { clientX: 391 })
+    const extraTip = await screen.findByRole('tooltip')
+    expect(extraTip.textContent).toBe('Extra · 最高推理预算')
+    expect(dialog.contains(extraTip)).toBe(false)
 
-    // Hovering a label with description renders Tooltip
-    fireEvent.mouseEnter(extraBtn)
-    expect(await screen.findByRole('tooltip')).toBeTruthy()
-    expect(screen.getByRole('tooltip').textContent).toBe('最高推理预算')
-    fireEvent.mouseLeave(extraBtn)
+    fireEvent.mouseMove(trackWrap, { clientX: 109 })
+    expect(screen.getByRole('tooltip').textContent).toBe('Low · 快速响应，最少思考')
 
-    // Keyboard navigation on range input is not intercepted by ModelPicker.navigate
-    slider.focus()
+    fireEvent.mouseLeave(trackWrap)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+
+    // Keyboard focus shows current level tooltip and keyboard navigation is not intercepted
+    act(() => { slider.focus() })
+    expect(screen.getByRole('tooltip').textContent).toBe('Medium · 平衡速度与推理深度')
     const rightEvent = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
     slider.dispatchEvent(rightEvent)
     expect(rightEvent.defaultPrevented).toBe(false)
     const homeEvent = new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
     slider.dispatchEvent(homeEvent)
     expect(homeEvent.defaultPrevented).toBe(false)
+    act(() => { slider.blur() })
+    expect(screen.queryByRole('tooltip')).toBeNull()
 
     // Unmatched value gracefully falls back to index 0
     view.rerender(
@@ -251,7 +272,7 @@ describe('searchable model selection and account pins', () => {
     expect(screen.queryByRole('dialog', { name: '选择模型' })).toBeNull()
   })
 
-  it('places autoApprove switch in an independent Platform group beside Mode, falls back cleanly without Mode, respects optionsDisabled, and shows updated tooltips', async () => {
+  it('places icon-only autoApprove toggle in an independent Platform group beside Mode, falls back cleanly without Mode, respects optionsDisabled, and shows updated tooltips', async () => {
     const onModelChange = vi.fn()
     const onThoughtChange = vi.fn()
     const onModeChange = vi.fn()
@@ -294,10 +315,13 @@ describe('searchable model selection and account pins', () => {
       />,
     )
 
-    // Trigger stays enabled when optionsDisabled is true as long as autoApproveControl is present, and shows enabled badge + aria/tooltip
+    // Trigger stays enabled when optionsDisabled is true as long as autoApproveControl is present, and shows compact icon-only badge + aria/tooltip
     const trigger = screen.getByRole('button', { name: '模型 Native model 0 · Medium · 已开启跳过审批' }) as HTMLButtonElement
     expect(trigger.disabled).toBe(false)
-    expect(trigger.querySelector('.model-picker-trigger-auto-approve')?.textContent).toContain('跳过审批')
+    const triggerBadge = trigger.querySelector('.model-picker-trigger-auto-approve') as HTMLElement
+    expect(triggerBadge).toBeTruthy()
+    expect(triggerBadge.textContent).toBe('')
+    expect(triggerBadge.querySelector('svg')).toBeTruthy()
     fireEvent.mouseEnter(trigger)
     expect((await screen.findByRole('tooltip')).textContent).toContain('跳过审批：已开启')
     fireEvent.mouseLeave(trigger)
@@ -305,7 +329,7 @@ describe('searchable model selection and account pins', () => {
     fireEvent.click(trigger)
     const dialog = await screen.findByRole('dialog', { name: '选择模型' })
 
-    // Split row keeps native Mode group on the left and independent Platform group on the right
+    // Split row keeps native Mode group on the left and independent Platform group on the right with pure icon toggle
     const splitRow = dialog.querySelector('.model-picker-mode-split') as HTMLElement
     expect(splitRow).toBeTruthy()
     expect(splitRow.querySelector('.model-picker-mode-native')?.textContent).toContain('Mode')
@@ -315,16 +339,20 @@ describe('searchable model selection and account pins', () => {
     const modeSwitch = within(platformGroup).getByRole('switch', { name: '跳过审批' }) as HTMLButtonElement
     expect(modeSwitch.disabled).toBe(false)
     expect(modeSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(modeSwitch.classList.contains('is-active')).toBe(true)
+    expect(modeSwitch.textContent).toBe('')
+    expect(modeSwitch.querySelector('.model-picker-switch-track')).toBeNull()
+    expect(modeSwitch.querySelector('svg')).toBeTruthy()
 
-    // Hovering enabled auto-approve switch shows platform auto-approve tooltip
+    // Hovering enabled auto-approve icon button shows platform auto-approve tooltip
     fireEvent.mouseEnter(modeSwitch)
-    expect((await screen.findByRole('tooltip')).textContent).toBe('已开启平台自动审批：AI Builder 平台将自动允许（allow）当前及后续权限请求，独立于左侧 Harness 原生模式')
+    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（已开启）：AI Builder 平台将自动允许（allow）当前及后续权限请求，独立于左侧 Harness 原生模式')
     fireEvent.mouseLeave(modeSwitch)
 
     // Model choices, thinking slider, and mode segments are disabled when optionsDisabled is true
     expect((within(dialog).getByRole('button', { name: '选择模型 Native model 1' }) as HTMLButtonElement).disabled).toBe(true)
     expect((within(dialog).getByRole('slider', { name: 'Thinking Level' }) as HTMLInputElement).disabled).toBe(true)
-    expect((within(dialog).getByRole('button', { name: 'Low' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(dialog).queryByRole('button', { name: 'Low' })).toBeNull()
     expect((within(dialog).getByRole('button', { name: 'Plan' }) as HTMLButtonElement).disabled).toBe(true)
 
     // Toggling autoApprove works while optionsDisabled is true
@@ -347,8 +375,11 @@ describe('searchable model selection and account pins', () => {
     expect(standaloneGroup.textContent).toContain('平台')
     const standaloneSwitch = within(standaloneGroup).getByRole('switch', { name: '跳过审批' })
     expect(standaloneSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(standaloneSwitch.classList.contains('is-active')).toBe(false)
+    expect(standaloneSwitch.textContent).toBe('')
+    expect(standaloneSwitch.querySelector('.model-picker-switch-track')).toBeNull()
     fireEvent.mouseEnter(standaloneSwitch)
-    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批：由 AI Builder 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换')
+    expect((await screen.findByRole('tooltip')).textContent).toBe('平台自动审批（未开启）：由 AI Builder 平台自动回复允许（allow）工具与权限请求，独立于原生模式，随时可切换')
     fireEvent.mouseLeave(standaloneSwitch)
 
     // When optionsDisabled is true and no autoApproveControl is passed, trigger itself is disabled

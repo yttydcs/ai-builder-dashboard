@@ -37,7 +37,7 @@ describe('conversation command transitions', () => {
     fireEvent.change(screen.getByLabelText('会话消息'), { target: { value: '追问并修改原生思考设置' } })
     fireEvent.click(screen.getByRole('button', { name: /模型 Native A · Native default/ }))
     const thinkingGroup = within(screen.getByRole('dialog', { name: '选择模型' })).getByRole('group', { name: '思考强度' })
-    fireEvent.click(within(thinkingGroup).getByRole('button', { name: 'Native deep' }))
+    fireEvent.change(within(thinkingGroup).getByRole('slider', { name: '思考强度' }), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: '发送消息' }))
     await waitFor(() => expect(action).toHaveBeenCalledExactlyOnceWith('messages', { text: '追问并修改原生思考设置', modelId: 'native-a', configOptions: { thought_level: 'deep-native' } }))
   })

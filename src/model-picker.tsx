@@ -43,6 +43,165 @@ function choiceDisplayName(entry: ModelPickerNativeOption): string {
   return entry.option.options.find(choice => choice.value === entry.value)?.name ?? entry.value
 }
 
+function ThoughtProgressSlider({
+  option,
+  activeIndex,
+  disabled,
+  host,
+  onSelect,
+}: {
+  option: NativeConfigOption
+  activeIndex: number
+  disabled: boolean
+  host: HTMLElement
+  onSelect: (value: string) => void
+}) {
+  const railRef = useRef<HTMLDivElement>(null)
+  const tooltipRef = useRef<HTMLDivElement>(null)
+  const pointerDownRef = useRef(false)
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number; placement: 'above' | 'below' } | null>(null)
+
+  const count = option.options.length
+  const maxIndex = Math.max(1, count - 1)
+  const ratio = activeIndex / maxIndex
+  const activeChoice = option.options[activeIndex]
+  const previewIndex = dragging ? activeIndex : hoveredIndex !== null ? hoveredIndex : keyboardFocused ? activeIndex : null
+  const previewChoice = previewIndex !== null ? option.options[previewIndex] : undefined
+
+  function indexFromClientX(clientX: number): number {
+    const rect = railRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return activeIndex
+    const pad = Math.min(rect.height / 2, rect.width / 4)
+    const usable = Math.max(1, rect.width - pad * 2)
+    const clamped = Math.max(0, Math.min(1, (clientX - (rect.left + pad)) / usable))
+    return Math.round(clamped * maxIndex)
+  }
+
+  useEffect(() => {
+    if (!dragging) return
+    const stopDragging = () => {
+      pointerDownRef.current = false
+      setDragging(false)
+    }
+    window.addEventListener('pointerup', stopDragging)
+    window.addEventListener('pointercancel', stopDragging)
+    window.addEventListener('mouseup', stopDragging)
+    return () => {
+      window.removeEventListener('pointerup', stopDragging)
+      window.removeEventListener('pointercancel', stopDragging)
+      window.removeEventListener('mouseup', stopDragging)
+    }
+  }, [dragging])
+
+  useLayoutEffect(() => {
+    if (previewIndex === null || !railRef.current) {
+      setTooltipPos(null)
+      return
+    }
+    const rect = railRef.current.getBoundingClientRect()
+    const tipRect = tooltipRef.current?.getBoundingClientRect()
+    const viewport = window.visualViewport
+    const vpLeft = viewport?.offsetLeft ?? 0
+    const vpTop = viewport?.offsetTop ?? 0
+    const vpWidth = viewport?.width ?? window.innerWidth
+    const edge = 8
+    const gap = 8
+    const pad = Math.min(rect.height / 2, rect.width / 4)
+    const usable = Math.max(0, rect.width - pad * 2)
+    const rawCenterX = rect.left + pad + usable * (previewIndex / maxIndex)
+    const halfW = (tipRect?.width ?? 0) / 2
+    const minCenter = vpLeft + edge + halfW
+    const maxCenter = Math.max(minCenter, vpLeft + vpWidth - edge - halfW)
+    const left = Math.max(minCenter, Math.min(rawCenterX, maxCenter))
+    const tipHeight = tipRect?.height ?? 0
+    const placement: 'above' | 'below' = rect.top - gap - tipHeight < vpTop + edge ? 'below' : 'above'
+    const top = placement === 'above' ? rect.top - gap : rect.bottom + gap
+    setTooltipPos({ left, top, placement })
+  }, [previewIndex, maxIndex, previewChoice?.name, previewChoice?.description])
+
+  return (
+    <div
+      className={`model-picker-slider${disabled ? ' is-disabled' : ''}`}
+      role="group"
+      aria-label={option.name}
+    >
+      <div
+        className="model-picker-slider-track-wrap"
+        style={{ '--slider-ratio': String(ratio) } as CSSProperties}
+        onPointerMove={event => setHoveredIndex(indexFromClientX(event.clientX))}
+        onMouseMove={event => setHoveredIndex(indexFromClientX(event.clientX))}
+        onPointerLeave={() => setHoveredIndex(null)}
+        onMouseLeave={() => setHoveredIndex(null)}
+      >
+        <input
+          type="range"
+          className="model-picker-slider-input"
+          min={0}
+          max={count - 1}
+          step={1}
+          value={activeIndex}
+          disabled={disabled}
+          aria-label={option.name}
+          aria-valuetext={activeChoice?.name ?? ''}
+          onPointerDown={event => {
+            if (disabled) return
+            pointerDownRef.current = true
+            setDragging(true)
+            setHoveredIndex(indexFromClientX(event.clientX))
+          }}
+          onFocus={() => {
+            if (!pointerDownRef.current) setKeyboardFocused(true)
+          }}
+          onBlur={() => {
+            pointerDownRef.current = false
+            setKeyboardFocused(false)
+          }}
+          onChange={event => {
+            const nextChoice = option.options[Number(event.target.value)]
+            if (nextChoice) onSelect(nextChoice.value)
+          }}
+        />
+        <div ref={railRef} className="model-picker-slider-rail" aria-hidden="true">
+          <div className="model-picker-slider-fill" />
+          {option.options.map((choice, idx) => (
+            <span
+              key={choice.value}
+              className={`model-picker-slider-stop${idx <= activeIndex ? ' is-filled' : ''}${idx === activeIndex ? ' is-current' : ''}${idx === hoveredIndex && !disabled ? ' is-hovered' : ''}`}
+              style={{ '--stop-ratio': String(idx / maxIndex) } as CSSProperties}
+            />
+          ))}
+        </div>
+      </div>
+      {previewChoice
+        ? createPortal(
+            <div
+              ref={tooltipRef}
+              role="tooltip"
+              className="ui-tooltip model-picker-slider-tooltip"
+              data-placement={tooltipPos?.placement ?? 'above'}
+              style={{
+                position: 'fixed',
+                left: tooltipPos?.left ?? 0,
+                top: tooltipPos?.top ?? 0,
+                transform: (tooltipPos?.placement ?? 'above') === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+                visibility: tooltipPos ? 'visible' : 'hidden',
+              }}
+            >
+              <span className="model-picker-slider-tooltip-name">{previewChoice.name}</span>
+              {previewChoice.description ? (
+                <span className="model-picker-slider-tooltip-desc"> · {previewChoice.description}</span>
+              ) : null}
+            </div>,
+            host,
+          )
+        : null}
+    </div>
+  )
+}
+
 export function ModelPicker({
   models,
   value,
@@ -235,8 +394,8 @@ export function ModelPicker({
     if (!autoApproveControl) return null
     const scopeHint = nextToMode ? '独立于左侧 Harness 原生模式' : '独立于原生模式'
     const tooltipText = autoApproveControl.enabled
-      ? `已开启平台自动审批：AI Builder 平台将自动允许（allow）当前及后续权限请求，${scopeHint}`
-      : `平台自动审批：由 AI Builder 平台自动回复允许（allow）工具与权限请求，${scopeHint}，随时可切换`
+      ? `平台自动审批（已开启）：AI Builder 平台将自动允许（allow）当前及后续权限请求，${scopeHint}`
+      : `平台自动审批（未开启）：由 AI Builder 平台自动回复允许（allow）工具与权限请求，${scopeHint}，随时可切换`
     return (
       <Tooltip content={tooltipText}>
         <button
@@ -248,11 +407,7 @@ export function ModelPicker({
           disabled={autoApproveControl.disabled}
           onClick={() => autoApproveControl.onChange(!autoApproveControl.enabled)}
         >
-          <ShieldOff size={12} aria-hidden="true" />
-          <span>跳过审批</span>
-          <span className="model-picker-switch-track" aria-hidden="true">
-            <span className="model-picker-switch-thumb" />
-          </span>
+          <ShieldOff size={15} aria-hidden="true" />
         </button>
       </Tooltip>
     )
@@ -305,9 +460,8 @@ export function ModelPicker({
             </span>
           )}
           {autoApproveEnabled ? (
-            <span className="model-picker-trigger-auto-approve">
+            <span className="model-picker-trigger-auto-approve" aria-hidden="true">
               <ShieldOff size={11} aria-hidden="true" />
-              <span>跳过审批</span>
             </span>
           ) : null}
         </span>
@@ -356,8 +510,6 @@ export function ModelPicker({
             const matchedIndex = entry.option.options.findIndex(choice => choice.value === entry.value)
             const activeIndex = matchedIndex >= 0 ? matchedIndex : 0
             const activeChoice = entry.option.options[activeIndex]
-            const maxIndex = Math.max(1, entry.option.options.length - 1)
-            const pct = (activeIndex / maxIndex) * 100
             const group = (
               <div className={`model-picker-option-group${isSplitMode ? ' model-picker-mode-native' : ''}`} key={isSplitMode ? undefined : entry.option.id}>
                 <div className="model-picker-option-head">
@@ -370,58 +522,15 @@ export function ModelPicker({
                   ) : null}
                 </div>
                 {isThoughtSlider ? (
-                  <div
-                    className={`model-picker-slider${optionsDisabled ? ' is-disabled' : ''}`}
-                    role="group"
-                    aria-label={entry.option.name}
-                  >
-                    <div className="model-picker-slider-track-wrap" style={{ '--slider-pct': `${pct}%` } as CSSProperties}>
-                      <input
-                        type="range"
-                        className="model-picker-slider-input"
-                        min={0}
-                        max={entry.option.options.length - 1}
-                        step={1}
-                        value={activeIndex}
-                        disabled={optionsDisabled}
-                        aria-label={entry.option.name}
-                        aria-valuetext={activeChoice?.name ?? entry.value}
-                        onChange={event => {
-                          const nextChoice = entry.option.options[Number(event.target.value)]
-                          if (nextChoice && nextChoice.value !== entry.value) entry.onChange(nextChoice.value)
-                        }}
-                      />
-                      <div className="model-picker-slider-rail" aria-hidden="true">
-                        <div className="model-picker-slider-fill" />
-                        {entry.option.options.map((choice, idx) => (
-                          <span
-                            key={choice.value}
-                            className={`model-picker-slider-stop${idx <= activeIndex ? ' is-filled' : ''}${idx === activeIndex ? ' is-current' : ''}`}
-                            style={{ left: `${(idx / maxIndex) * 100}%` }}
-                          />
-                        ))}
-                        <div className="model-picker-slider-thumb" />
-                      </div>
-                    </div>
-                    <div className="model-picker-slider-labels">
-                      {entry.option.options.map((choice, idx) => {
-                        const isActive = idx === activeIndex
-                        const labelBtn = (
-                          <button
-                            key={choice.value}
-                            type="button"
-                            className={`model-picker-slider-label${isActive ? ' is-active' : ''}`}
-                            aria-pressed={isActive}
-                            disabled={optionsDisabled}
-                            onClick={() => entry.onChange(choice.value)}
-                          >
-                            {choice.name}
-                          </button>
-                        )
-                        return choice.description ? <Tooltip key={choice.value} content={choice.description}>{labelBtn}</Tooltip> : labelBtn
-                      })}
-                    </div>
-                  </div>
+                  <ThoughtProgressSlider
+                    option={entry.option}
+                    activeIndex={activeIndex}
+                    disabled={optionsDisabled}
+                    host={host}
+                    onSelect={nextValue => {
+                      if (nextValue !== entry.value) entry.onChange(nextValue)
+                    }}
+                  />
                 ) : (
                   <div className="model-picker-segments" role="group" aria-label={entry.option.name}>
                     {entry.option.options.map(choice => {
