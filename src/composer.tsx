@@ -1194,7 +1194,6 @@ export function Composer({
           <div className="composer-right-controls">
             {harnessControl || showModelPicker || nativeOptions.length > 0 || (canSkipPermissions && onAutoApproveChange) || (!contextControls && inspectLoading) || showBottomAwaitingWorker || showBottomAwaitingCredentials || showBottomUnloadedRefresh ? (
               <div className="composer-model-group">
-                {harnessControl}
                 {showModelPicker || nativeOptions.length > 0 ? (
                   <ModelPicker
                     models={models}
@@ -1261,6 +1260,7 @@ export function Composer({
                     </button>
                   </Tooltip>
                 ) : null}
+                {harnessControl}
               </div>
             ) : null}
             <div className="composer-submit-group">
