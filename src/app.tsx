@@ -1,8 +1,7 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react'
 import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard, LogOut, Menu, Plus, Settings2, SquarePen, Ticket, X } from 'lucide-react'
 import { ApiError, ConversationStartError, PlatformApi, sessionAttachmentUrl } from './api'
-import type { AccountBoundary } from './api'
 import type {
   AuthStatus,
   ComposerAttachmentItem,
@@ -16,7 +15,6 @@ import type {
   MessageReference,
   Operation,
   OpenSession,
-  PresenceViewer,
   Project,
   ProjectDetail,
   ResidentAgent,
@@ -55,8 +53,20 @@ import { latestErrorSequence } from './session-state'
 import { AuthEntryPage } from './auth-page'
 import { Conversation, HandoffSessionModal, SaveMemoryDialog } from './conversation'
 import { parseEmailActionTokenFromLocation, parseMessageSelectionFromSearch } from './message-contract'
-import { useSessionPresence, useShareReadingPosition } from './session-presence'
 import { SessionShareModal } from './session-share-modal'
+import {
+  EmailActionRouteView,
+  ModuleLoadingFallback,
+  PublicSessionShareRouteView,
+  PublicTableShareRouteView,
+} from './app-public-routes'
+import {
+  AccountBoundaryGate,
+  AppDangerConfirmDialogs,
+  ProjectLoader,
+  SessionCatalogLoader,
+  SessionLivePane,
+} from './app-shell-helpers'
 import { ConnectionDialog, EnrollmentDialog, MachineDialog } from './dialogs'
 import type { DeviceResource } from './machine-view'
 import type { DriveFocusTarget, MemoryFocusTarget, TableFocusTarget } from './memory-workspace'
@@ -83,23 +93,12 @@ const ScriptsWorkspace = lazy(() => import('./scripts-workspace').then((m) => ({
 const ScriptRunPane = lazy(() => import('./script-run-console').then((m) => ({ default: m.ScriptRunPane })))
 const MemorySplitPane = lazy(() => import('./workspace-resource-panes').then((m) => ({ default: m.MemorySplitPane })))
 const TableSplitPane = lazy(() => import('./workspace-resource-panes').then((m) => ({ default: m.TableSplitPane })))
-const PublicShareView = lazy(() => import('./public-share-view').then((m) => ({ default: m.PublicShareView })))
-const PublicTableShareView = lazy(() => import('./public-table-share-view').then((m) => ({ default: m.PublicTableShareView })))
-const EmailActionConfirmView = lazy(() => import('./email-action-confirm-view').then((m) => ({ default: m.EmailActionConfirmView })))
 const MachineView = lazy(() => import('./machine-view').then((m) => ({ default: m.MachineView })))
 const MemoryWorkspace = lazy(() => import('./memory-workspace').then((m) => ({ default: m.MemoryWorkspace })))
 const ProjectView = lazy(() => import('./project-view').then((m) => ({ default: m.ProjectView })))
 const CreateProjectModal = lazy(() => import('./project-view').then((m) => ({ default: m.CreateProjectModal })))
 const AcceptInviteModal = lazy(() => import('./project-view').then((m) => ({ default: m.AcceptInviteModal })))
 const RemoteSessionPane = lazy(() => import('./remote-session-pane').then((m) => ({ default: m.RemoteSessionPane })))
-
-function ModuleLoadingFallback() {
-  return (
-    <div className="flex h-full min-h-[240px] w-full items-center justify-center text-sm text-muted-foreground" role="status" aria-live="polite">
-      正在加载模块…
-    </div>
-  )
-}
 import type { RemoteResource } from './workspace-state'
 import type { RemoteSession as ExternalSession } from './remote-contract'
 import {
@@ -3098,12 +3097,10 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
 
   if (emailActionToken && !emailActionAwaitingLogin) {
     return (
-      <Suspense fallback={<ModuleLoadingFallback />}>
-      <EmailActionConfirmView
-        key={`${emailActionToken}:${activeUser?.id ?? 'anon'}`}
+      <EmailActionRouteView
         api={api}
         token={emailActionToken}
-        currentUser={activeUser}
+        activeUser={activeUser}
         authChecking={authPhase === 'checking'}
         onRequireLogin={() => {
           writePendingEmailActionToken(emailActionToken)
@@ -3128,17 +3125,15 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           setEmailActionToken(null)
         }}
       />
-      </Suspense>
     )
   }
 
   if (publicTableShareToken) {
     return (
-      <Suspense fallback={<ModuleLoadingFallback />}>
-      <PublicTableShareView
+      <PublicTableShareRouteView
         api={api}
         shareToken={publicTableShareToken}
-        currentUser={activeUser}
+        activeUser={activeUser}
         onEnterWorkspace={(targetTableId) => {
           const url = new URL(window.location.href)
           url.searchParams.delete('tableShare')
@@ -3151,17 +3146,15 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           }
         }}
       />
-      </Suspense>
     )
   }
 
   if (publicShareToken) {
     return (
-      <Suspense fallback={<ModuleLoadingFallback />}>
-      <PublicShareView
+      <PublicSessionShareRouteView
         api={api}
         shareToken={publicShareToken}
-        currentUser={activeUser}
+        activeUser={activeUser}
         onEnterWorkspace={(targetSessionId) => {
           const url = new URL(window.location.href)
           url.searchParams.delete('share')
@@ -3178,7 +3171,6 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           }
         }}
       />
-      </Suspense>
     )
   }
 
@@ -5199,156 +5191,20 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         />
       ) : null}
 
-      <ConfirmDialog
-        open={Boolean(deleteAgentTarget)}
-        title={deleteAgentTarget ? `移除常驻槽位「${deleteAgentTarget.name}」？` : '移除常驻槽位？'}
-        description="移除后将归档其当前活跃会话、暂停指向该节点的消息路由目标，并将其直接下级节点自动上移一级。"
-        confirmLabel="确认移除"
-        busyLabel="移除中…"
-        variant="danger"
-        busy={deletingAgent}
-        onCancel={() => { if (!deletingAgent) setDeleteAgentTarget(null) }}
-        onConfirm={() => void handleConfirmDeleteResidentAgent()}
-      />
-
-      <ConfirmDialog
-        open={Boolean(deleteSessionTarget)}
-        title={deleteSessionTarget ? `永久删除「${deleteSessionTarget.title}」？` : '永久删除会话？'}
-        description="永久删除后将清除该会话的对话记录、分享链接与平台归档，且无法恢复。"
-        confirmLabel="永久删除"
-        busyLabel="删除中…"
-        variant="danger"
-        busy={deletingSession}
-        onCancel={() => { if (!deletingSession) setDeleteSessionTarget(null) }}
-        onConfirm={() => void handleConfirmDeleteSession()}
-      />
-
-      <ConfirmDialog
-        open={Boolean(purgeArchivedTargets)}
-        title="清空已归档会话？"
-        description={
-          purgeArchivedTargets && purgeArchivedTargets.length > 0
-            ? `将永久删除当前账号下 ${purgeArchivedTargets.length} 条可清理的已归档会话及其记录与分享链接，且无法恢复（绑定活跃常驻节点或仍有未归档子会话的条目会自动跳过）。`
-            : '将永久删除当前账号下所有可清理的已归档会话，且无法恢复。'
-        }
-        confirmLabel="确认清空"
-        busyLabel="清空中…"
-        variant="danger"
-        busy={purgingArchived}
-        onCancel={() => { if (!purgingArchived) setPurgeArchivedTargets(null) }}
-        onConfirm={() => void handleConfirmPurgeArchivedSessions()}
+      <AppDangerConfirmDialogs
+        deleteAgentTarget={deleteAgentTarget}
+        deletingAgent={deletingAgent}
+        onCancelDeleteAgent={() => { if (!deletingAgent) setDeleteAgentTarget(null) }}
+        onConfirmDeleteAgent={() => void handleConfirmDeleteResidentAgent()}
+        deleteSessionTarget={deleteSessionTarget}
+        deletingSession={deletingSession}
+        onCancelDeleteSession={() => { if (!deletingSession) setDeleteSessionTarget(null) }}
+        onConfirmDeleteSession={() => void handleConfirmDeleteSession()}
+        purgeArchivedTargets={purgeArchivedTargets}
+        purgingArchived={purgingArchived}
+        onCancelPurgeArchived={() => { if (!purgingArchived) setPurgeArchivedTargets(null) }}
+        onConfirmPurgeArchived={() => void handleConfirmPurgeArchivedSessions()}
       />
     </div><RemoteDialogs remote={remote} />{renderMemorySaveDialog()}{renderShareDialog()}{renderHandoffDialog()}</ModelPreferencesProvider></AccountBoundaryGate>
   )
-}
-
-function SessionLivePane({
-  api,
-  sessionId,
-  currentUserId,
-  presenceEnabled,
-  children,
-}: {
-  api: PlatformApi
-  sessionId: string
-  currentUserId?: string
-  presenceEnabled: boolean
-  children: (state: {
-    viewers: PresenceViewer[]
-    shareFocus: boolean
-    onShareFocusChange: (next: boolean) => void
-    onFocusSequenceChange: (seq: number) => void
-  }) => ReactNode
-}) {
-  const [focusState, setFocusState] = useState<{ sessionId: string; seq: number }>({ sessionId: '', seq: 0 })
-  const [shareFocus, setShareFocus] = useShareReadingPosition()
-  const focusSequence = focusState.sessionId === sessionId ? focusState.seq : 0
-  const handleFocusSequenceChange = useCallback((seq: number) => {
-    setFocusState((current) => (current.sessionId === sessionId && current.seq === seq ? current : { sessionId, seq }))
-  }, [sessionId])
-  const viewers = useSessionPresence({
-    api,
-    sessionId,
-    enabled: presenceEnabled,
-    currentUserId,
-    focusSequence,
-    shareFocus,
-  })
-  return (
-    <>
-      {children({
-        viewers,
-        shareFocus,
-        onShareFocusChange: setShareFocus,
-        onFocusSequenceChange: handleFocusSequenceChange,
-      })}
-    </>
-  )
-}
-
-function ProjectLoader({ projectId, load, onLoadCredentials, onLoadDevices, onLoadAccountPools, onLoadMemories, onLoadScripts, children }: { projectId: string; load: (id: string) => void; onLoadCredentials?: () => void; onLoadDevices?: () => void; onLoadAccountPools?: () => void; onLoadMemories?: () => void; onLoadScripts?: (id: string) => void; children: ReactNode }) {
-  useEffect(() => { load(projectId) }, [projectId, load])
-  useEffect(() => { onLoadCredentials?.() }, [onLoadCredentials])
-  useEffect(() => { onLoadDevices?.() }, [onLoadDevices])
-  useEffect(() => { onLoadAccountPools?.() }, [projectId, onLoadAccountPools])
-  useEffect(() => { onLoadMemories?.() }, [onLoadMemories])
-  useEffect(() => { onLoadScripts?.(projectId) }, [projectId, onLoadScripts])
-  return <>{children}</>
-}
-
-function AccountBoundaryGate({ api, boundary, dirty, children }: { api: PlatformApi; boundary: AccountBoundary; dirty: boolean; children: ReactNode }) {
-  const [confirming, setConfirming] = useState(false)
-  const [retrying, setRetrying] = useState(false)
-  const locked = Boolean(api.currentUser && boundary.status !== 'ready')
-  const scope = useRef<HTMLDivElement>(null)
-  const dialogs = useRef<HTMLDialogElement[]>([])
-  const previousFocus = useRef<HTMLElement | null>(null)
-  useLayoutEffect(() => {
-    if (locked) {
-      previousFocus.current = document.activeElement instanceof HTMLElement && scope.current?.contains(document.activeElement) ? document.activeElement : null
-      dialogs.current = [...(scope.current?.querySelectorAll<HTMLDialogElement>('dialog[open]') ?? [])]
-      for (const dialog of dialogs.current) dialog.close()
-      window.dispatchEvent(new Event('aibuilder:account-suspended'))
-    } else {
-      for (const dialog of dialogs.current) if (dialog.isConnected && scope.current?.contains(dialog) && !dialog.open) dialog.showModal()
-      dialogs.current = []
-      if (previousFocus.current?.isConnected && scope.current?.contains(previousFocus.current)) previousFocus.current.focus({ preventScroll: true })
-      previousFocus.current = null
-    }
-  }, [locked])
-  return <>
-    <div ref={scope} className="account-scope-content" hidden={locked} inert={locked}>{children}</div>
-    {locked ? <main className="auth-shell account-verification" aria-label="确认当前登录"><section className="auth-card"><h1>确认当前登录</h1><p role="alert">{boundary.message || '正在确认账户…'}</p>{dirty ? <p>本页未保存的编辑仍保留在原账户内存中。恢复原账户后，可以继续编辑。</p> : null}<div className="account-verification-actions"><Button disabled={retrying || confirming} onClick={() => { setRetrying(true); void api.recheckAccount(true).finally(() => setRetrying(false)) }}>重新确认原账户</Button>{['changed', 'signed-out'].includes(boundary.status) ? <Button variant={dirty ? 'danger' : 'primary'} disabled={confirming || retrying} onClick={() => { setConfirming(true); void api.acceptAccountChange().finally(() => setConfirming(false)) }}>{dirty ? '丢弃本页编辑并继续' : '使用当前登录继续'}</Button> : null}</div></section></main> : null}
-  </>
-}
-
-function SessionCatalogLoader({
-  enabled,
-  machineId,
-  harnessId,
-  cwd,
-  projectId,
-  sessionId,
-  sessionStatus,
-  sessionModelId,
-  machineSignal,
-  onEnsure,
-}: {
-  enabled: boolean
-  machineId: string
-  harnessId: string
-  cwd: string
-  projectId?: string
-  sessionId: string
-  sessionStatus: Session['status']
-  sessionModelId?: string
-  machineSignal: string
-  onEnsure: EnsureCatalogFn
-}) {
-  const sessionPhase = sessionStatus === 'opening' ? 'opening' : 'settled'
-  useEffect(() => {
-    if (!enabled) return
-    onEnsure({ machineId, harnessId, cwd, projectId, sessionId })
-  }, [enabled, machineId, harnessId, cwd, projectId, sessionId, sessionPhase, sessionModelId, machineSignal, onEnsure])
-  return null
 }
