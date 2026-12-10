@@ -313,7 +313,7 @@ function AuthEntryPageInner({
       ) : null}
 
       <FormField label="密码" htmlFor={passwordId} required={effectiveMode !== 'login'}>
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+        <div className="auth-password-field">
           <input
             id={passwordId}
             type={showPassword ? 'text' : 'password'}
@@ -325,23 +325,22 @@ function AuthEntryPageInner({
             minLength={effectiveMode === 'login' ? undefined : 15}
             maxLength={effectiveMode === 'login' ? undefined : 128}
             placeholder={effectiveMode === 'login' ? '输入登录密码' : '15 至 128 位字符'}
-            style={{ flex: '1 1 0%', minWidth: 0, width: 'auto' }}
           />
-          <Button
-            variant="quiet"
-            size="sm"
+          <button
+            type="button"
+            className="auth-password-toggle"
             aria-label={showPassword ? '隐藏密码' : '显示密码'}
             aria-pressed={showPassword}
             onClick={() => setShowPassword((current) => !current)}
           >
             {showPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-          </Button>
+          </button>
         </div>
       </FormField>
 
       {effectiveMode !== 'login' ? (
         <FormField label="确认密码" htmlFor={confirmPasswordId} required>
-          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+          <div className="auth-password-field">
             <input
               id={confirmPasswordId}
               type={showConfirmPassword ? 'text' : 'password'}
@@ -353,17 +352,16 @@ function AuthEntryPageInner({
               minLength={15}
               maxLength={128}
               placeholder="再次输入密码"
-              style={{ flex: '1 1 0%', minWidth: 0, width: 'auto' }}
             />
-            <Button
-              variant="quiet"
-              size="sm"
+            <button
+              type="button"
+              className="auth-password-toggle"
               aria-label={showConfirmPassword ? '隐藏确认密码' : '显示确认密码'}
               aria-pressed={showConfirmPassword}
               onClick={() => setShowConfirmPassword((current) => !current)}
             >
               {showConfirmPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-            </Button>
+            </button>
           </div>
         </FormField>
       ) : null}

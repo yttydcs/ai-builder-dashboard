@@ -190,12 +190,15 @@
   border-color: color-mix(in oklab, var(--destructive) 65%, var(--border));
 }
 
+.form-field input:not([type='checkbox']):not([type='radio']):focus,
 .form-field input:not([type='checkbox']):not([type='radio']):focus-visible,
+.form-field textarea:focus,
 .form-field textarea:focus-visible,
+.form-field select:focus,
 .form-field select:focus-visible {
   border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 14%, transparent);
 }
 
 .form-field input:disabled,
