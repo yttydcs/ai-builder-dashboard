@@ -1,7 +1,7 @@
 import { Component, Suspense, createContext, lazy, useContext } from 'react'
 import type { ComponentProps, ComponentType, ErrorInfo, LazyExoticComponent, ReactNode } from 'react'
 import { AlertTriangle, RotateCw } from 'lucide-react'
-import { Button } from './ui'
+import { UIButton as Button } from '@/components/ui'
 
 const LazyRetryContext = createContext(0)
 
@@ -97,11 +97,11 @@ export class LazyErrorBoundary extends Component<LazyErrorBoundaryProps, LazyErr
             </div>
             <p className="lazy-error-detail">{detail}</p>
             <div className="lazy-error-actions">
-              <Button variant="primary" size="sm" onClick={this.handleRetry}>
+              <Button variant="default" size="sm" onClick={this.handleRetry}>
                 <RotateCw size={13} aria-hidden="true" />
                 重新加载模块
               </Button>
-              <Button variant="default" size="sm" onClick={this.handleReload}>
+              <Button variant="outline" size="sm" onClick={this.handleReload}>
                 刷新页面
               </Button>
             </div>

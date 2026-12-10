@@ -349,7 +349,7 @@ describe('SessionShareModal', () => {
       permission: 'write',
       contentMode: 'live',
       permanent: false,
-      expiresAt: '2026-12-10T10:10:00Z',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       unlimitedViews: true,
       viewCount: 0,
       createdAt: '2026-12-03T10:09:00Z',

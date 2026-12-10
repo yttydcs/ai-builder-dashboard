@@ -66,7 +66,7 @@ import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { EnsureToastProvider, useToast } from './toast'
 import type { Machine, Project } from './types'
-import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, PresenceDot, Tooltip, time } from './ui'
+import { ConfirmDialog, DiscardConfirmDialog, Modal, Notice, PresenceDot, Tooltip, time } from './ui'
 import {
   Badge,
   Checkbox,
@@ -1034,18 +1034,20 @@ function ScriptsWorkspaceInner({
             selected={selection.kind === 'personal' && !selection.scriptId}
             actions={
               api ? (
-                <Button
-                  variant="quiet"
-                  className="icon-button"
-                  aria-label="新建个人脚本"
-                  title="新建个人脚本"
-                  onClick={() => {
-                    setDrawer(false)
-                    setCreateTarget({ scope: 'personal', label: '个人脚本' })
-                  }}
-                >
-                  <Plus size={13} />
-                </Button>
+                <Tooltip content="新建个人脚本">
+                  <UIButton
+                    variant="ghost"
+                    size="icon-sm"
+                    className="icon-button"
+                    aria-label="新建个人脚本"
+                    onClick={() => {
+                      setDrawer(false)
+                      setCreateTarget({ scope: 'personal', label: '个人脚本' })
+                    }}
+                  >
+                    <Plus size={13} />
+                  </UIButton>
+                </Tooltip>
               ) : undefined
             }
             onSelect={() => requestSelection({ kind: 'personal' })}
@@ -1102,18 +1104,20 @@ function ScriptsWorkspaceInner({
                   selected={selection.kind === 'project' && selection.projectId === project.id && !selection.scriptId}
                   actions={
                     canCreateProj ? (
-                      <Button
-                        variant="quiet"
-                        className="icon-button"
-                        aria-label={`在项目 ${project.name} 新建脚本`}
-                        title={`在「${project.name}」新建脚本`}
-                        onClick={() => {
-                          setDrawer(false)
-                          setCreateTarget({ scope: 'project', projectId: project.id, label: project.name })
-                        }}
-                      >
-                        <Plus size={13} />
-                      </Button>
+                      <Tooltip content={`在「${project.name}」新建脚本`}>
+                        <UIButton
+                          variant="ghost"
+                          size="icon-sm"
+                          className="icon-button"
+                          aria-label={`在项目 ${project.name} 新建脚本`}
+                          onClick={() => {
+                            setDrawer(false)
+                            setCreateTarget({ scope: 'project', projectId: project.id, label: project.name })
+                          }}
+                        >
+                          <Plus size={13} />
+                        </UIButton>
+                      </Tooltip>
                     ) : undefined
                   }
                   onSelect={() => requestSelection({ kind: 'project', projectId: project.id })}

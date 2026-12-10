@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button } from './ui'
+import { UIButton as Button } from '@/components/ui'
 import './configuration-content-editor.css'
 
 export type ContentEditorProps = {
@@ -25,7 +25,7 @@ class EditorBoundary extends Component<{ children: ReactNode; retry: () => void 
   state: { error: Error | null } = { error: null }
   static getDerivedStateFromError(error: unknown) { return { error: error instanceof Error ? error : new Error('无法加载正文编辑器。') } }
   render() {
-    return this.state.error ? <div className="configuration-editor-load-error" role="alert"><strong>正文编辑器加载失败，当前草稿仍保留。</strong><span>{this.state.error.message}</span><Button size="sm" onClick={this.props.retry}>重新加载编辑器</Button></div> : this.props.children
+    return this.state.error ? <div className="configuration-editor-load-error" role="alert"><strong>正文编辑器加载失败，当前草稿仍保留。</strong><span>{this.state.error.message}</span><Button variant="outline" size="sm" onClick={this.props.retry}>重新加载编辑器</Button></div> : this.props.children
   }
 }
 

@@ -478,3 +478,63 @@ export function closeOtherTabs(state: WorkspaceState, keepTabId: string): Worksp
   const keep = state.tabs.find((tab) => tab.id === keepTabId)
   return keep ? { tabs: [keep], activeTabId: keep.id } : state
 }
+
+export type PendingLayoutClose =
+  | { kind: 'tab'; tabId: string }
+  | { kind: 'pane'; paneId: string }
+  | { kind: 'other-tabs'; keepTabId: string }
+
+export function replacePaneResourceInNode(node: LayoutNode, paneId: string, resource: Resource): LayoutNode {
+  if (node.type === 'pane') return node.id === paneId ? { ...node, resource } : node
+  const first = replacePaneResourceInNode(node.first, paneId, resource)
+  const second = replacePaneResourceInNode(node.second, paneId, resource)
+  return first === node.first && second === node.second ? node : { ...node, first, second }
+}
+
+export function replacePaneResourceIfMatch(
+  state: WorkspaceState,
+  paneId: string,
+  expectedResource: Resource,
+  nextResource: Resource,
+): WorkspaceState {
+  let changed = false
+  const tabs = state.tabs.map((tab) => {
+    if (!tab.root) return tab
+    const visit = (node: LayoutNode): LayoutNode => {
+      if (node.type === 'pane') {
+        if (node.id === paneId && node.resource === expectedResource) {
+          changed = true
+          return { ...node, resource: nextResource }
+        }
+        return node
+      }
+      const first = visit(node.first)
+      const second = visit(node.second)
+      return first === node.first && second === node.second ? node : { ...node, first, second }
+    }
+    const nextRoot = visit(tab.root)
+    return nextRoot === tab.root ? tab : { ...tab, root: nextRoot }
+  })
+  return changed ? { ...state, tabs } : state
+}
+
+export function replacePaneResource(state: WorkspaceState, paneId: string, resource: Resource): WorkspaceState {
+  let changed = false
+  const tabs = state.tabs.map((tab) => {
+    if (!tab.root) return tab
+    const nextRoot = replacePaneResourceInNode(tab.root, paneId, resource)
+    if (nextRoot === tab.root) return tab
+    changed = true
+    return { ...tab, root: nextRoot }
+  })
+  return changed ? { ...state, tabs } : state
+}
+
+export function computeClosedWorkspace(state: WorkspaceState, action: PendingLayoutClose): WorkspaceState {
+  if (action.kind === 'tab') return closeTab(state, action.tabId)
+  if (action.kind === 'other-tabs') return closeOtherTabs(state, action.keepTabId)
+  const ownerTab = state.tabs.find((tab) => panesOf(tab.root).some((pane) => pane.id === action.paneId))
+  if (!ownerTab) return state
+  if (panesOf(ownerTab.root).length <= 1) return closeTab(state, ownerTab.id)
+  return closePane(state, action.paneId)
+}

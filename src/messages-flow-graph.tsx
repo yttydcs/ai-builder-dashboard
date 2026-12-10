@@ -13,7 +13,7 @@ import {
   routeTargetKindLabels,
 } from './message-contract'
 import { DeliveryClassIcon, SourceKindIcon, TargetIcon } from './messages-icons'
-import { Button } from './ui'
+import { UIButton as Button } from '@/components/ui'
 
 type FlowNodeKind = 'source' | 'route' | 'target'
 
@@ -357,7 +357,7 @@ export function MessagesFlowGraph({
           </span>
         </div>
         {mode === 'global' && (graph.hiddenCount > 0 || expanded) ? (
-          <Button variant="quiet" size="sm" onClick={() => setExpanded((v) => !v)}>
+          <Button variant="ghost" size="sm" onClick={() => setExpanded((v) => !v)}>
             {expanded ? (
               <>
                 <ChevronUp size={13} />收起（仅显示前 {maxItemsPerColumn} 项）

@@ -4,7 +4,8 @@ import type { AccountBoundary, PlatformApi } from './api'
 import type { EnsureCatalogFn } from './catalog-status'
 import { useSessionPresence, useShareReadingPosition } from './session-presence'
 import type { PresenceViewer, ResidentAgent, Session } from './types'
-import { Button, ConfirmDialog } from './ui'
+import { UIButton } from '@/components/ui'
+import { ConfirmDialog } from './ui'
 
 export function AppDangerConfirmDialogs({
   deleteAgentTarget,
@@ -190,13 +191,13 @@ export function AccountBoundaryGate({
             <p role="alert">{boundary.message || '正在确认账户…'}</p>
             {dirty ? <p>本页未保存的编辑仍保留在原账户内存中。恢复原账户后，可以继续编辑。</p> : null}
             <div className="account-verification-actions">
-              <Button disabled={retrying || confirming} onClick={() => { setRetrying(true); void api.recheckAccount(true).finally(() => setRetrying(false)) }}>
+              <UIButton variant="outline" disabled={retrying || confirming} onClick={() => { setRetrying(true); void api.recheckAccount(true).finally(() => setRetrying(false)) }}>
                 重新确认原账户
-              </Button>
+              </UIButton>
               {['changed', 'signed-out'].includes(boundary.status) ? (
-                <Button variant={dirty ? 'danger' : 'primary'} disabled={confirming || retrying} onClick={() => { setConfirming(true); void api.acceptAccountChange().finally(() => setConfirming(false)) }}>
+                <UIButton variant={dirty ? 'destructive' : 'default'} disabled={confirming || retrying} onClick={() => { setConfirming(true); void api.acceptAccountChange().finally(() => setConfirming(false)) }}>
                   {dirty ? '丢弃本页编辑并继续' : '使用当前登录继续'}
-                </Button>
+                </UIButton>
               ) : null}
             </div>
           </section>

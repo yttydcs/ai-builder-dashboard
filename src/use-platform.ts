@@ -1,13 +1,35 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ApiError } from './api'
 import type { PlatformApi } from './api'
+import {
+  buildPlatformStreamWsUrl,
+  canUsePlatformStreamWebSocket,
+  PlatformStreamClient,
+} from './platform-stream'
 import { sessionStatuses } from './types'
 import type { Machine, Session, SessionEvent, SessionStatus } from './types'
+
+const OVERVIEW_POLL_HTTP_MS = 3000
+const OVERVIEW_POLL_WS_MS = 60_000
+const OVERVIEW_WS_DEBOUNCE_MS = 150
+const WS_INITIAL_HYDRATION_GRACE_MS = 300
 
 export function errorMessage(error: unknown): string { return error instanceof Error ? error.message : '操作失败，请重试。' }
 
 export function mergeEvents(current: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
   if (!incoming.length) return current
+  let strictlyAppending = current.length === 0 || incoming[0].sequence > current[current.length - 1].sequence
+  if (strictlyAppending) {
+    for (let i = 1; i < incoming.length; i++) {
+      if (incoming[i].sequence <= incoming[i - 1].sequence) {
+        strictlyAppending = false
+        break
+      }
+    }
+  }
+  if (strictlyAppending) {
+    return current.length === 0 ? incoming.slice() : current.concat(incoming)
+  }
   const events = new Map(current.map((event) => [event.sequence, event]))
   for (const event of incoming) events.set(event.sequence, event)
   return [...events.values()].sort((a, b) => a.sequence - b.sequence)
@@ -55,12 +77,19 @@ export function usePlatform(
   },
 ) {
   const epoch = useSyncExternalStore(api?.subscribeIdentity ?? noSubscription, () => api?.identityVersion ?? 0, () => 0)
+  const accountVerified = useSyncExternalStore(api?.subscribeAccountBoundary ?? noSubscription, () => api?.accountVerified ?? true, () => true)
   const [overview, setOverview] = useState<OverviewState>({ api: null, epoch: 0, machines: [], sessions: [], error: null, loaded: false })
   const [eventState, setEventState] = useState<EventState>({ api: null, epoch: 0, events: {}, errors: {}, ready: {} })
   const [actionState, setActionState] = useState<ActionState>({ api: null, epoch: 0, busy: {}, errors: {} })
+  const [wsConnected, setWsConnected] = useState(false)
   const connection = useRef<OverviewConnection | null>(null)
   const eventRuntime = useRef<EventRuntime>({ api: null, epoch: 0, workers: new Map(), cursors: new Map() })
   const actionRuntime = useRef<Scope & { locks: Set<string> }>({ api: null, epoch: 0, locks: new Set() })
+  const streamClientRef = useRef<PlatformStreamClient | null>(null)
+  const wsConnectedRef = useRef(false)
+  const wsGraceDeadlineRef = useRef(0)
+  const overviewRescheduleRef = useRef<(() => void) | null>(null)
+  const overviewDebounceRef = useRef<{ timer?: number; lastAt: number; pending: boolean }>({ lastAt: 0, pending: false })
   const onShareExpiredRef = useRef(options?.onShareExpired)
   onShareExpiredRef.current = options?.onShareExpired
   const readySharedSet = new Set(options?.readySharedSessionIds ?? [])
@@ -74,19 +103,29 @@ export function usePlatform(
           .map((session) => session.id)
       : [],
   )
-  const subscribedIds = JSON.stringify(
-    needsShareGate
-      ? rawSubscribed.filter((id) => {
-          if (!overviewReady) return readySharedSet.has(id)
-          return !collaboratorSessionIds.has(id) || readySharedSet.has(id)
-        })
-      : rawSubscribed,
-  )
-  const foregroundIds = JSON.stringify([...new Set(foregroundSessionIds ?? JSON.parse(subscribedIds) as string[])].sort())
+  const sharedSessionIdsRef = useRef<Set<string>>(new Set())
+  sharedSessionIdsRef.current = new Set([...collaboratorSessionIds, ...readySharedSet])
+  const subscribedList = needsShareGate
+    ? rawSubscribed.filter((id) => {
+        if (!overviewReady) return readySharedSet.has(id)
+        return !collaboratorSessionIds.has(id) || readySharedSet.has(id)
+      })
+    : rawSubscribed
+  const subscribedIds = JSON.stringify(subscribedList)
+  const subscribedListRef = useRef<string[]>(subscribedList)
+  subscribedListRef.current = subscribedList
+  const foregroundIds = JSON.stringify([...new Set(foregroundSessionIds ?? subscribedList)].sort())
   const liveIds = JSON.stringify(overview.api === api && overview.epoch === epoch ? overview.sessions.filter(session => ['running', 'opening'].includes(session.status)).map(session => session.id).sort() : [])
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden')
   const polling = useRef({ foreground: new Set<string>(), visible: pageVisible, selectedId, ready: eventState.ready })
   polling.current = { foreground: new Set<string>(JSON.parse(foregroundIds)), visible: pageVisible, selectedId, ready: eventState.api === api && eventState.epoch === epoch ? eventState.ready : {} }
+  const wsEligible = Boolean(
+    api &&
+    !paused &&
+    !api.hasLegacyCredential &&
+    accountVerified &&
+    canUsePlatformStreamWebSocket(api.origin),
+  )
 
   useEffect(() => {
     const change = () => setPageVisible(document.visibilityState !== 'hidden')
@@ -107,6 +146,36 @@ export function usePlatform(
     setOverview(current => ({ api, epoch, machines: retainMachineMetadata(current.api === api && current.epoch === epoch ? current.machines : [], machines), sessions: sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), error: null, loaded: true }))
     return machines
   }, [api, epoch, paused])
+
+  const triggerOverviewRefresh = useCallback(() => {
+    const activeConnection = connection.current
+    if (!api || paused || activeConnection?.api !== api || activeConnection.epoch !== epoch) return
+    const state = overviewDebounceRef.current
+    const run = () => {
+      state.timer = undefined
+      state.pending = false
+      state.lastAt = Date.now()
+      const currentConnection = connection.current
+      if (!currentConnection || currentConnection.api !== api || currentConnection.epoch !== epoch || currentConnection.controller.signal.aborted) return
+      void refresh(currentConnection.controller.signal).catch(error => {
+        if (!currentConnection.controller.signal.aborted) {
+          setOverview(current => current.api === api && current.epoch === epoch ? { ...current, error: errorMessage(error) } : current)
+        }
+      })
+    }
+    const elapsed = Date.now() - state.lastAt
+    if (state.timer === undefined && elapsed >= OVERVIEW_WS_DEBOUNCE_MS) {
+      run()
+    } else {
+      state.pending = true
+      if (state.timer === undefined) {
+        state.timer = window.setTimeout(() => {
+          if (state.pending) run()
+          else state.timer = undefined
+        }, Math.max(0, OVERVIEW_WS_DEBOUNCE_MS - elapsed))
+      }
+    }
+  }, [api, epoch, paused, refresh])
 
   const updateMachineMetadata = useCallback((machine: Machine) => {
     if (!api?.accountVerified || api.identityVersion !== epoch) return
@@ -132,22 +201,168 @@ export function usePlatform(
     const controller = new AbortController()
     const activeConnection: OverviewConnection = { api, epoch, controller, issued: 0, confirmed: 0, sessions: [] }
     connection.current = activeConnection
-    if (paused) return () => controller.abort()
+    const debounce = overviewDebounceRef.current
+    clearTimeout(debounce.timer)
+    debounce.timer = undefined
+    debounce.pending = false
+    debounce.lastAt = 0
+    if (paused) {
+      overviewRescheduleRef.current = null
+      return () => controller.abort()
+    }
     actionRuntime.current = { api, epoch, locks: new Set() }
     setOverview(current => current.api === api && current.epoch === epoch ? current : { api, epoch, machines: [], sessions: [], error: null, loaded: false })
     setEventState(current => current.api === api && current.epoch === epoch ? current : { api, epoch, events: {}, errors: {}, ready: {} })
     setActionState(current => current.api === api && current.epoch === epoch ? current : { api, epoch, busy: {}, errors: {} })
-    if (!api) return () => controller.abort()
+    if (!api) {
+      overviewRescheduleRef.current = null
+      return () => controller.abort()
+    }
     let timer: number | undefined
+    const scheduleNext = () => {
+      clearTimeout(timer)
+      if (!controller.signal.aborted) {
+        timer = window.setTimeout(poll, wsConnectedRef.current ? OVERVIEW_POLL_WS_MS : OVERVIEW_POLL_HTTP_MS)
+      }
+    }
     const poll = async () => {
       try { await refresh(controller.signal) } catch (error) {
         if (!controller.signal.aborted) setOverview((current) => current.api === api && current.epoch === epoch ? { ...current, error: errorMessage(error) } : current)
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(poll, 3000)
+      scheduleNext()
     }
+    overviewRescheduleRef.current = scheduleNext
     void poll()
-    return () => { controller.abort(); clearTimeout(timer) }
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+      if (overviewRescheduleRef.current === scheduleNext) overviewRescheduleRef.current = null
+      clearTimeout(overviewDebounceRef.current.timer)
+      overviewDebounceRef.current.timer = undefined
+      overviewDebounceRef.current.pending = false
+    }
   }, [api, epoch, refresh, paused])
+
+  useEffect(() => {
+    if (!wsEligible || !api) {
+      wsGraceDeadlineRef.current = 0
+      if (wsConnectedRef.current) {
+        wsConnectedRef.current = false
+        setWsConnected(false)
+        overviewRescheduleRef.current?.()
+      }
+      return
+    }
+    if (eventRuntime.current.api !== api || eventRuntime.current.epoch !== epoch) {
+      for (const worker of eventRuntime.current.workers.values()) { worker.controller.abort(); clearTimeout(worker.timer) }
+      eventRuntime.current = { api, epoch, workers: new Map(), cursors: new Map() }
+    }
+
+    wsGraceDeadlineRef.current = Date.now() + WS_INITIAL_HYDRATION_GRACE_MS
+    const wsUrl = typeof api.websocketUrl === 'function'
+      ? api.websocketUrl('/api/v1/stream')
+      : buildPlatformStreamWsUrl(api.origin)
+
+    const client = new PlatformStreamClient(wsUrl, {
+      onConnectionChange(connected) {
+        if (streamClientRef.current !== client) return
+        wsConnectedRef.current = connected
+        if (connected) {
+          wsGraceDeadlineRef.current = 0
+        }
+        setWsConnected(connected)
+        overviewRescheduleRef.current?.()
+      },
+      onAttemptFailed() {
+        if (streamClientRef.current !== client) return
+        if (wsGraceDeadlineRef.current > 0) {
+          wsGraceDeadlineRef.current = 0
+          for (const worker of eventRuntime.current.workers.values()) {
+            worker.wake?.(false)
+          }
+        }
+      },
+      onSessionEvents({ sessionId, events, hasMore }) {
+        if (streamClientRef.current !== client) return
+        const runtime = eventRuntime.current
+        if (runtime.api !== api || runtime.epoch !== epoch) return
+        const hadCursor = runtime.cursors.has(sessionId)
+        let maxSequence = runtime.cursors.get(sessionId) ?? 0
+        for (const event of events) {
+          if (event.sequence > maxSequence) maxSequence = event.sequence
+        }
+        runtime.cursors.set(sessionId, maxSequence)
+        setEventState((current) => {
+          if (current.api !== api || current.epoch !== epoch) return current
+          const ready = Boolean(current.ready[sessionId]) || !hasMore
+          if (!events.length && current.ready[sessionId] === ready && current.errors[sessionId] === null) return current
+          return {
+            api,
+            epoch,
+            events: { ...current.events, [sessionId]: mergeEvents(current.events[sessionId] ?? [], events) },
+            errors: { ...current.errors, [sessionId]: null },
+            ready: { ...current.ready, [sessionId]: ready },
+          }
+        })
+        if (!hasMore && hadCursor && events.some(event => event.type === 'status' && ['idle', 'error', 'interrupted', 'closed', 'disconnected'].includes(String(event.data?.status)))) {
+          triggerOverviewRefresh()
+        }
+      },
+      onOverviewChanged() {
+        if (streamClientRef.current !== client) return
+        triggerOverviewRefresh()
+      },
+      onSessionError({ sessionId, code, status, message }) {
+        if (streamClientRef.current !== client) return
+        const runtime = eventRuntime.current
+        if (runtime.api !== api || runtime.epoch !== epoch) return
+        const isShared = sharedSessionIdsRef.current.has(sessionId)
+        const shareExpired = status === 410 || code === 'SHARE_EXPIRED' || (isShared && [403, 404].includes(status))
+        const accessLost = shareExpired || [403, 404].includes(status)
+        if (accessLost) runtime.cursors.delete(sessionId)
+        setEventState((current) => {
+          if (current.api !== api || current.epoch !== epoch) return current
+          if (!accessLost) return { ...current, errors: { ...current.errors, [sessionId]: message } }
+          const events = { ...current.events }
+          const ready = { ...current.ready }
+          delete events[sessionId]
+          delete ready[sessionId]
+          return { ...current, events, ready, errors: { ...current.errors, [sessionId]: message } }
+        })
+        if (shareExpired) {
+          onShareExpiredRef.current?.(sessionId)
+        }
+      },
+    })
+
+    const initialSubscriptions: Record<string, number> = {}
+    for (const id of subscribedListRef.current) {
+      initialSubscriptions[id] = eventRuntime.current.cursors.get(id) ?? 0
+    }
+    client.setSubscriptions(initialSubscriptions, true)
+    streamClientRef.current = client
+
+    return () => {
+      if (streamClientRef.current === client) streamClientRef.current = null
+      client.close()
+      wsGraceDeadlineRef.current = 0
+      if (wsConnectedRef.current) {
+        wsConnectedRef.current = false
+        setWsConnected(false)
+        overviewRescheduleRef.current?.()
+      }
+    }
+  }, [api, epoch, wsEligible, triggerOverviewRefresh])
+
+  useEffect(() => {
+    const client = streamClientRef.current
+    if (!client) return
+    const nextSessions: Record<string, number> = {}
+    for (const id of JSON.parse(subscribedIds) as string[]) {
+      nextSessions[id] = eventRuntime.current.cursors.get(id) ?? 0
+    }
+    client.setSubscriptions(nextSessions, true)
+  }, [subscribedIds, wsEligible])
 
   useEffect(() => {
     let runtime = eventRuntime.current
@@ -156,7 +371,7 @@ export function usePlatform(
       runtime = { api, epoch, workers: new Map(), cursors: new Map() }
       eventRuntime.current = runtime
     }
-    if (paused) {
+    if (paused || wsConnected) {
       for (const worker of runtime.workers.values()) { worker.controller.abort(); clearTimeout(worker.timer) }
       runtime.workers.clear()
       return
@@ -183,6 +398,7 @@ export function usePlatform(
           const page = await api.events(id, runtime.cursors.get(id) ?? 0, worker.controller.signal)
           if (!active()) return
           runtime.cursors.set(id, page.nextSequence)
+          streamClientRef.current?.updateCursor(id, page.nextSequence)
           failures = 0
           if (page.events.some(event => event.type !== 'status' || event.data?.status !== worker.status)) lastActivity = Date.now()
           if (caughtUp) for (const event of page.events) {
@@ -249,19 +465,25 @@ export function usePlatform(
         clearTimeout(worker.timer)
         void poll()
       }
-      void poll()
+      const graceRemaining = wsEligible && !runtime.cursors.has(id) ? wsGraceDeadlineRef.current - Date.now() : 0
+      if (graceRemaining > 0) {
+        worker.timer = window.setTimeout(poll, graceRemaining)
+      } else {
+        void poll()
+      }
     }
-  }, [api, epoch, subscribedIds, paused, refresh])
+  }, [api, epoch, subscribedIds, paused, wsConnected, wsEligible, refresh])
 
   useEffect(() => {
-    if (!pageVisible || paused) return
+    if (!pageVisible || paused || wsConnected) return
+    if (wsEligible && wsGraceDeadlineRef.current > Date.now()) return
     const live = new Set<string>(JSON.parse(liveIds))
     for (const id of JSON.parse(foregroundIds) as string[]) {
       if (!live.has(id)) continue
       const worker = eventRuntime.current.workers.get(id)
       worker?.wake?.()
     }
-  }, [foregroundIds, liveIds, pageVisible, paused])
+  }, [foregroundIds, liveIds, pageVisible, paused, wsConnected, wsEligible])
 
   useEffect(() => () => {
     for (const worker of eventRuntime.current.workers.values()) { worker.controller.abort(); clearTimeout(worker.timer) }
@@ -304,6 +526,7 @@ export function usePlatform(
     busyBySession: actionState.api === api && actionState.epoch === epoch ? actionState.busy : {},
     sessionErrors: actionState.api === api && actionState.epoch === epoch ? actionState.errors : {},
     identityVersion: epoch,
+    streamConnected: wsConnected,
     runSession,
     refresh,
   }

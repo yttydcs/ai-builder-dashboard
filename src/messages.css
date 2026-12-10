@@ -235,32 +235,6 @@
   background: color-mix(in oklch, var(--surface-subtle) 75%, var(--surface));
 }
 
-.messages-empty-card {
-  width: 100%;
-  max-width: 560px;
-  margin: 28px auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 12px;
-  padding: 28px 24px;
-}
-
-.messages-empty-card h2 {
-  margin: 4px 0 0;
-  font-size: 18px;
-  font-weight: 500;
-  color: var(--foreground);
-}
-
-.messages-empty-card p {
-  margin: 0;
-  font-size: var(--text-base, 13px);
-  line-height: 1.75;
-  color: var(--muted-foreground);
-}
-
 /* Section cards */
 .messages-card {
   display: grid;
@@ -380,27 +354,6 @@
   background: color-mix(in oklch, var(--muted-foreground) 50%, transparent);
 }
 
-/* Count pills & pending badge */
-.msg-count-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: var(--text-xs, 11px);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  background: var(--secondary);
-  color: var(--muted-foreground);
-}
-
-.msg-count-pill.is-accent {
-  background: color-mix(in oklch, var(--accent) 14%, var(--surface));
-  color: var(--accent);
-}
-
 .msg-tree-badge {
   display: inline-flex;
   align-items: center;
@@ -513,102 +466,6 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
-}
-
-.msg-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.msg-kpi-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--foreground);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
-}
-
-.msg-kpi-card:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-subtle);
-}
-
-.msg-kpi-card strong {
-  display: block;
-  font-size: 16px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.msg-kpi-card span {
-  display: block;
-  font-size: var(--text-sm, 12px);
-  color: var(--muted-foreground);
-}
-
-/* Overview / Parent Cards Grid */
-.msg-overview-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-}
-
-.msg-overview-card {
-  display: grid;
-  gap: 6px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
-  color: var(--foreground);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
-}
-
-.msg-overview-card:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-subtle);
-}
-
-.msg-overview-card-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.msg-overview-card-head strong {
-  font-size: 13px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-
-.msg-overview-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--muted-foreground);
-}
-
-.msg-overview-card-err {
-  font-size: 11.5px;
-  color: #b91c1c;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -1652,7 +1509,6 @@
 
 @media (max-width: 960px) {
   .msg-policy-fields,
-  .msg-kpi-grid,
   .msg-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

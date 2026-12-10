@@ -769,7 +769,7 @@ function parsePresenceViewer(value: unknown): PresenceViewer {
     ...(data.focusSequence === undefined || data.focusSequence === 0 ? {} : { focusSequence: number(data.focusSequence, '查看位置序号') }),
   }
 }
-function parseEvent(value: unknown): SessionEvent {
+export function parseEvent(value: unknown): SessionEvent {
   const data = object(value, '事件')
   return { eventId: string(data.eventId, '事件 ID'), sessionId: string(data.sessionId, '事件会话'), sequence: number(data.sequence, '事件序号'), type: string(data.type, '事件类型'), text: optionalString(data.text, '事件文本'), data: data.data === undefined ? undefined : object(data.data, '事件详情'), createdAt: string(data.createdAt, '事件时间') }
 }
@@ -1345,6 +1345,13 @@ export class PlatformApi {
   get hasLegacyCredential(): boolean { return Boolean(this.token) }
   get accountBoundary(): AccountBoundary { return this.boundary }
   get accountVerified(): boolean { return this.legacy || this.boundary.status === 'ready' }
+  websocketUrl(path: string): string {
+    const normalized = path.startsWith('/') ? path : `/${path}`
+    const url = new URL(normalized, this.origin)
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    url.hash = ''
+    return url.href
+  }
   getShareViewToken(sessionId: string): string | undefined {
     let current: string | undefined = sessionId
     const visited = new Set<string>()
