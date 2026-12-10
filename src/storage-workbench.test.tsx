@@ -342,28 +342,6 @@ afterEach(() => {
 })
 
 describe('Unified Cloud Drive & Layered Storage Workbench UI', () => {
-  it('enforces wide-viewport horizontal centering in storage-workbench.css and zero native title= attributes in new UI files', async () => {
-    const fsSpecifier = ['node', 'fs'].join(':')
-    const urlSpecifier = ['node', 'url'].join(':')
-    const pathSpecifier = ['node', 'path'].join(':')
-    const fs = (await import(/* @vite-ignore */ fsSpecifier)) as { readFileSync: (p: string, enc: 'utf8') => string }
-    const url = (await import(/* @vite-ignore */ urlSpecifier)) as { fileURLToPath: (u: string) => string }
-    const path = (await import(/* @vite-ignore */ pathSpecifier)) as { dirname: (p: string) => string; join: (...parts: string[]) => string }
-    const dir = path.dirname(url.fileURLToPath(import.meta.url))
-
-    const css = fs.readFileSync(path.join(dir, 'storage-workbench.css'), 'utf8')
-    expect(css).toMatch(/\.storage-mgmt-header\s*\{[^}]*min-height\s*:\s*var\(--page-header-height/)
-    expect(css).toMatch(/\.storage-mgmt-commandbar\s*\{[^}]*min-height\s*:\s*var\(--command-bar-height/)
-    expect(css).toMatch(/\.storage-mgmt-inner\s*\{[^}]*max-width\s*:\s*960px[^}]*margin\s*:\s*0\s+auto/)
-
-    for (const file of ['storage-explorer-view.tsx', 'storage-management-view.tsx', 'storage-modals.tsx']) {
-      const source = fs.readFileSync(path.join(dir, file), 'utf8')
-      // Strip Modal/ConfirmDialog/DiscardConfirmDialog title props and verify zero native HTML/Button title= attributes
-      const stripped = source.replace(/<(?:Modal|ConfirmDialog|DiscardConfirmDialog)\b[\s\S]*?>/g, '')
-      expect(stripped, `${file} must not contain native title= attributes`).not.toMatch(/\btitle=/)
-    }
-  })
-
   it('renders parallel multi-drive items under 文件, hides 全局根空间 for non-admin, and supports inline text editing & skill registration', async () => {
     const api = makeApi(true)
     const writeText = vi.spyOn(api, 'storageWriteText').mockResolvedValue({

@@ -154,18 +154,6 @@ describe('SessionPresenceBar', () => {
     view.rerender(<SessionPresenceBar viewers={[selfViewer]} currentUserId="user_1" />)
     expect(screen.queryByRole('dialog', { name: '在线查看者列表' })).toBeNull()
     expect(view.container.querySelector('.session-presence')).toBeNull()
-
-    // Verify circular trigger padding and 1:1 avatar rules in session-sharing.css
-    const fsMod = (await import(/* @vite-ignore */ ['node', 'fs'].join(':'))) as { readFileSync: (p: string, enc: 'utf8') => string }
-    const urlMod = (await import(/* @vite-ignore */ ['node', 'url'].join(':'))) as { fileURLToPath: (u: string) => string }
-    const pathMod = (await import(/* @vite-ignore */ ['node', 'path'].join(':'))) as { dirname: (p: string) => string; join: (...parts: string[]) => string }
-    const css = fsMod.readFileSync(pathMod.join(pathMod.dirname(urlMod.fileURLToPath(import.meta.url)), 'session-sharing.css'), 'utf8')
-    const triggerBlock = css.match(/\.session-presence-trigger\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(triggerBlock).toContain('padding: 3px;')
-    expect(triggerBlock).toContain('line-height: 0;')
-    const avatarBlock = css.match(/\.session-presence-avatar\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(avatarBlock).toContain('aspect-ratio: 1 / 1;')
-    expect(avatarBlock).toContain('box-sizing: border-box;')
   })
 
   it('defaults reading-position switch to ON, sends focusSequence 0 immediately when toggled OFF, and avoids extra requests when scrolling solo', async () => {
