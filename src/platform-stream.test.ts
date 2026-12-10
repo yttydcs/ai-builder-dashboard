@@ -396,24 +396,28 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(mock.events).not.toHaveBeenCalled()
     expect(mock.machines).toHaveBeenCalledTimes(1)
 
-    // Burst of overview_changed frames triggers an immediate debounced refresh
+    // Burst of overview_changed frames: leading sessions-only hits sessions without machines,
+    // then trailing machines-only fires after the 150ms debounce without refetching sessions.
     await act(async () => {
       socket.receive({ type: 'overview_changed', sessions: true })
       socket.receive({ type: 'overview_changed', machines: true })
     })
-    expect(mock.machines).toHaveBeenCalledTimes(2)
+    expect(mock.sessions).toHaveBeenCalledTimes(2)
+    expect(mock.machines).toHaveBeenCalledTimes(1)
 
-    // Coalesced trailing refresh fires after 150ms debounce
+    // Coalesced trailing refresh fires after 150ms debounce for machines only
     await act(async () => {
       await vi.advanceTimersByTimeAsync(150)
     })
-    expect(mock.machines).toHaveBeenCalledTimes(3)
+    expect(mock.machines).toHaveBeenCalledTimes(2)
+    expect(mock.sessions).toHaveBeenCalledTimes(2)
 
     // Safety-net overview poll still fires after 60s
     await act(async () => {
       await vi.advanceTimersByTimeAsync(59_850)
     })
-    expect(mock.machines).toHaveBeenCalledTimes(4)
+    expect(mock.machines).toHaveBeenCalledTimes(3)
+    expect(mock.sessions).toHaveBeenCalledTimes(3)
   })
 
   it('falls back to HTTP polling from the latest WS cursor on disconnect and hydrates if WS is slow (>300ms)', async () => {
@@ -508,5 +512,43 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     await act(async () => {})
     expect(MockSocket.instances).toHaveLength(0)
     expect(legacy.events).toHaveBeenCalledWith('a', 0, expect.any(AbortSignal))
+  })
+
+  it('fetches only the changed endpoint(s) for overview_changed masks and coalesces within debounce window', async () => {
+    const mock = mockApi()
+    renderHook(() => usePlatform(mock.api, 'a', ['a']))
+    await act(async () => {})
+    const socket = MockSocket.instances[0]
+    await act(async () => {
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+    })
+    const initialMachinesCalls = mock.machines.mock.calls.length
+    const initialSessionsCalls = mock.sessions.mock.calls.length
+
+    // Advance past leading-edge debounce window, then send sessions-only change
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+      socket.receive({ type: 'overview_changed', machines: false, sessions: true })
+    })
+    expect(mock.sessions).toHaveBeenCalledTimes(initialSessionsCalls + 1)
+    expect(mock.machines).toHaveBeenCalledTimes(initialMachinesCalls)
+
+    // Advance past debounce window, then send machines-only change
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+      socket.receive({ type: 'overview_changed', machines: true, sessions: false })
+    })
+    expect(mock.machines).toHaveBeenCalledTimes(initialMachinesCalls + 1)
+    expect(mock.sessions).toHaveBeenCalledTimes(initialSessionsCalls + 1)
+
+    // Within 150ms debounce window, merge separate sessions + machines frames into one combined refresh
+    await act(async () => {
+      socket.receive({ type: 'overview_changed', machines: false, sessions: true })
+      socket.receive({ type: 'overview_changed', machines: true, sessions: false })
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(mock.machines).toHaveBeenCalledTimes(initialMachinesCalls + 2)
+    expect(mock.sessions).toHaveBeenCalledTimes(initialSessionsCalls + 2)
   })
 })

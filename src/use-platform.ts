@@ -41,7 +41,15 @@ type EventState = Scope & { events: Record<string, SessionEvent[]>; errors: Reco
 type ActionState = Scope & { busy: Record<string, boolean>; errors: Record<string, string | null> }
 type EventWorker = { controller: AbortController; timer?: number; wake?: (submitted?: boolean) => void; status?: SessionStatus; statusOverviewRequest?: number }
 type EventRuntime = Scope & { workers: Map<string, EventWorker>; cursors: Map<string, number> }
-type OverviewConnection = Scope & { controller: AbortController; issued: number; confirmed: number; sessions: Session[] }
+type OverviewConnection = Scope & {
+  controller: AbortController
+  issuedMachines: number
+  confirmedMachines: number
+  issuedSessions: number
+  confirmedSessions: number
+  sessions: Session[]
+}
+type OverviewRefreshScope = { machines: boolean; sessions: boolean }
 const noSubscription = () => () => {}
 
 export function retainMachineMetadata(current: readonly Machine[], incoming: Machine[]): Machine[] {
@@ -89,7 +97,7 @@ export function usePlatform(
   const wsConnectedRef = useRef(false)
   const wsGraceDeadlineRef = useRef(0)
   const overviewRescheduleRef = useRef<(() => void) | null>(null)
-  const overviewDebounceRef = useRef<{ timer?: number; lastAt: number; pending: boolean }>({ lastAt: 0, pending: false })
+  const overviewDebounceRef = useRef<{ timer?: number; lastAt: number; pending: boolean; machines: boolean; sessions: boolean }>({ lastAt: 0, pending: false, machines: false, sessions: false })
   const onShareExpiredRef = useRef(options?.onShareExpired)
   onShareExpiredRef.current = options?.onShareExpired
   const readySharedSet = new Set(options?.readySharedSessionIds ?? [])
@@ -133,31 +141,68 @@ export function usePlatform(
     return () => document.removeEventListener('visibilitychange', change)
   }, [])
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const refreshScope = useCallback(async (scope: OverviewRefreshScope, signal?: AbortSignal) => {
     const activeConnection = connection.current
     if (!api || paused || activeConnection?.api !== api || activeConnection.epoch !== epoch) return
+    if (!scope.machines && !scope.sessions) return
     const requestSignal = signal ?? activeConnection.controller.signal
-    const request = ++activeConnection.issued
-    const [machines, sessions] = await Promise.all([api.machines(requestSignal), api.sessions(requestSignal)])
+    const machinesReq = scope.machines ? ++activeConnection.issuedMachines : 0
+    const sessionsReq = scope.sessions ? ++activeConnection.issuedSessions : 0
+    const [machines, sessions] = await Promise.all([
+      scope.machines ? api.machines(requestSignal) : Promise.resolve<Machine[] | null>(null),
+      scope.sessions ? api.sessions(requestSignal) : Promise.resolve<Session[] | null>(null),
+    ])
     if (requestSignal.aborted || connection.current !== activeConnection) return
-    if (request < activeConnection.confirmed) return machines
-    activeConnection.confirmed = request
-    activeConnection.sessions = sessions
-    setOverview(current => ({ api, epoch, machines: retainMachineMetadata(current.api === api && current.epoch === epoch ? current.machines : [], machines), sessions: sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), error: null, loaded: true }))
-    return machines
+    const applyMachines = Boolean(machines && machinesReq >= activeConnection.confirmedMachines)
+    const applySessions = Boolean(sessions && sessionsReq >= activeConnection.confirmedSessions)
+    if (!applyMachines && !applySessions) return machines ?? undefined
+    if (applyMachines) activeConnection.confirmedMachines = machinesReq
+    if (applySessions && sessions) {
+      activeConnection.confirmedSessions = sessionsReq
+      activeConnection.sessions = sessions
+    }
+    setOverview((current) => {
+      const sameScope = current.api === api && current.epoch === epoch
+      const nextMachines = applyMachines && machines
+        ? retainMachineMetadata(sameScope ? current.machines : [], machines)
+        : (sameScope ? current.machines : [])
+      const nextSessions = applySessions && sessions
+        ? sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        : (sameScope ? current.sessions : [])
+      return {
+        api,
+        epoch,
+        machines: nextMachines,
+        sessions: nextSessions,
+        error: null,
+        loaded: sameScope ? current.loaded || (applyMachines && applySessions) : (applyMachines && applySessions),
+      }
+    })
+    return machines ?? undefined
   }, [api, epoch, paused])
 
-  const triggerOverviewRefresh = useCallback(() => {
+  const refresh = useCallback(
+    (signal?: AbortSignal) => refreshScope({ machines: true, sessions: true }, signal),
+    [refreshScope],
+  )
+
+  const triggerOverviewRefresh = useCallback((scope: OverviewRefreshScope = { machines: true, sessions: true }) => {
     const activeConnection = connection.current
     if (!api || paused || activeConnection?.api !== api || activeConnection.epoch !== epoch) return
+    if (!scope.machines && !scope.sessions) return
     const state = overviewDebounceRef.current
+    state.machines = state.machines || scope.machines
+    state.sessions = state.sessions || scope.sessions
     const run = () => {
       state.timer = undefined
       state.pending = false
+      const runScope: OverviewRefreshScope = { machines: state.machines, sessions: state.sessions }
+      state.machines = false
+      state.sessions = false
       state.lastAt = Date.now()
       const currentConnection = connection.current
       if (!currentConnection || currentConnection.api !== api || currentConnection.epoch !== epoch || currentConnection.controller.signal.aborted) return
-      void refresh(currentConnection.controller.signal).catch(error => {
+      void refreshScope(runScope, currentConnection.controller.signal).catch(error => {
         if (!currentConnection.controller.signal.aborted) {
           setOverview(current => current.api === api && current.epoch === epoch ? { ...current, error: errorMessage(error) } : current)
         }
@@ -175,7 +220,7 @@ export function usePlatform(
         }, Math.max(0, OVERVIEW_WS_DEBOUNCE_MS - elapsed))
       }
     }
-  }, [api, epoch, paused, refresh])
+  }, [api, epoch, paused, refreshScope])
 
   const updateMachineMetadata = useCallback((machine: Machine) => {
     if (!api?.accountVerified || api.identityVersion !== epoch) return
@@ -199,12 +244,23 @@ export function usePlatform(
 
   useEffect(() => {
     const controller = new AbortController()
-    const activeConnection: OverviewConnection = { api, epoch, controller, issued: 0, confirmed: 0, sessions: [] }
+    const activeConnection: OverviewConnection = {
+      api,
+      epoch,
+      controller,
+      issuedMachines: 0,
+      confirmedMachines: 0,
+      issuedSessions: 0,
+      confirmedSessions: 0,
+      sessions: [],
+    }
     connection.current = activeConnection
     const debounce = overviewDebounceRef.current
     clearTimeout(debounce.timer)
     debounce.timer = undefined
     debounce.pending = false
+    debounce.machines = false
+    debounce.sessions = false
     debounce.lastAt = 0
     if (paused) {
       overviewRescheduleRef.current = null
@@ -240,6 +296,8 @@ export function usePlatform(
       clearTimeout(overviewDebounceRef.current.timer)
       overviewDebounceRef.current.timer = undefined
       overviewDebounceRef.current.pending = false
+      overviewDebounceRef.current.machines = false
+      overviewDebounceRef.current.sessions = false
     }
   }, [api, epoch, refresh, paused])
 
@@ -305,12 +363,17 @@ export function usePlatform(
           }
         })
         if (!hasMore && hadCursor && events.some(event => event.type === 'status' && ['idle', 'error', 'interrupted', 'closed', 'disconnected'].includes(String(event.data?.status)))) {
-          triggerOverviewRefresh()
+          triggerOverviewRefresh({ machines: false, sessions: true })
         }
       },
-      onOverviewChanged() {
+      onOverviewChanged(payload) {
         if (streamClientRef.current !== client) return
-        triggerOverviewRefresh()
+        const hasExplicitFlags = typeof payload.machines === 'boolean' || typeof payload.sessions === 'boolean'
+        triggerOverviewRefresh(
+          hasExplicitFlags
+            ? { machines: payload.machines === true, sessions: payload.sessions === true }
+            : { machines: true, sessions: true },
+        )
       },
       onSessionError({ sessionId, code, status, message }) {
         if (streamClientRef.current !== client) return
@@ -404,7 +467,7 @@ export function usePlatform(
           if (caughtUp) for (const event of page.events) {
             if (event.type === 'status' && sessionStatuses.includes(event.data?.status as SessionStatus)) {
               worker.status = event.data!.status as SessionStatus
-              worker.statusOverviewRequest = connection.current?.issued ?? 0
+              worker.statusOverviewRequest = connection.current?.issuedSessions ?? 0
             }
           }
           caughtUp ||= page.events.length < 100
@@ -426,7 +489,7 @@ export function usePlatform(
           const confirmed = connection.current
           // Only a GET started after observing this event can supersede it.
           // Local request order avoids comparing clocks on different machines.
-          const freshOverview = confirmed && (worker.status === undefined || confirmed.confirmed > (worker.statusOverviewRequest ?? 0))
+          const freshOverview = confirmed && (worker.status === undefined || confirmed.confirmedSessions > (worker.statusOverviewRequest ?? 0))
           const status = freshOverview ? confirmed.sessions.find(session => session.id === id)?.status : worker.status
           delay = sessionEventPollDelay(page.events.length, polling.current.visible && polling.current.foreground.has(id), status === 'running' || status === 'opening', Date.now() - lastActivity, polling.current.selectedId === id)
         } catch (error) {
