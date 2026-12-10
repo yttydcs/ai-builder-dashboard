@@ -1,5 +1,5 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { LazyBoundary } from './lazy-boundary'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { LazyBoundary, lazyRetryable } from './lazy-boundary'
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react'
 import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard, LogOut, Menu, Plus, Settings2, SquarePen, Ticket, X } from 'lucide-react'
 import { ApiError, ConversationStartError, PlatformApi, sessionAttachmentUrl } from './api'
@@ -87,19 +87,19 @@ import { RemoteDialogs } from './remote-settings'
 import { KubernetesPane } from './kubernetes-workspace'
 import { buildRemoteWindowUrl, parseRemoteWindow } from './remote-navigation'
 
-const AccountTokensPanel = lazy(() => import('./account-tokens-panel').then((m) => ({ default: m.AccountTokensPanel })))
-const ConfigurationWorkspace = lazy(() => import('./configuration-workspace').then((m) => ({ default: m.ConfigurationWorkspace })))
-const DeviceWorkspace = lazy(() => import('./device-workspace').then((m) => ({ default: m.DeviceWorkspace })))
-const ScriptsWorkspace = lazy(() => import('./scripts-workspace').then((m) => ({ default: m.ScriptsWorkspace })))
-const ScriptRunPane = lazy(() => import('./script-run-console').then((m) => ({ default: m.ScriptRunPane })))
-const MemorySplitPane = lazy(() => import('./workspace-resource-panes').then((m) => ({ default: m.MemorySplitPane })))
-const TableSplitPane = lazy(() => import('./workspace-resource-panes').then((m) => ({ default: m.TableSplitPane })))
-const MachineView = lazy(() => import('./machine-view').then((m) => ({ default: m.MachineView })))
-const MemoryWorkspace = lazy(() => import('./memory-workspace').then((m) => ({ default: m.MemoryWorkspace })))
-const ProjectView = lazy(() => import('./project-view').then((m) => ({ default: m.ProjectView })))
-const CreateProjectModal = lazy(() => import('./project-view').then((m) => ({ default: m.CreateProjectModal })))
-const AcceptInviteModal = lazy(() => import('./project-view').then((m) => ({ default: m.AcceptInviteModal })))
-const RemoteSessionPane = lazy(() => import('./remote-session-pane').then((m) => ({ default: m.RemoteSessionPane })))
+const AccountTokensPanel = lazyRetryable(() => import('./account-tokens-panel').then((m) => ({ default: m.AccountTokensPanel })))
+const ConfigurationWorkspace = lazyRetryable(() => import('./configuration-workspace').then((m) => ({ default: m.ConfigurationWorkspace })))
+const DeviceWorkspace = lazyRetryable(() => import('./device-workspace').then((m) => ({ default: m.DeviceWorkspace })))
+const ScriptsWorkspace = lazyRetryable(() => import('./scripts-workspace').then((m) => ({ default: m.ScriptsWorkspace })))
+const ScriptRunPane = lazyRetryable(() => import('./script-run-console').then((m) => ({ default: m.ScriptRunPane })))
+const MemorySplitPane = lazyRetryable(() => import('./workspace-resource-panes').then((m) => ({ default: m.MemorySplitPane })))
+const TableSplitPane = lazyRetryable(() => import('./workspace-resource-panes').then((m) => ({ default: m.TableSplitPane })))
+const MachineView = lazyRetryable(() => import('./machine-view').then((m) => ({ default: m.MachineView })))
+const MemoryWorkspace = lazyRetryable(() => import('./memory-workspace').then((m) => ({ default: m.MemoryWorkspace })))
+const ProjectView = lazyRetryable(() => import('./project-view').then((m) => ({ default: m.ProjectView })))
+const CreateProjectModal = lazyRetryable(() => import('./project-view').then((m) => ({ default: m.CreateProjectModal })))
+const AcceptInviteModal = lazyRetryable(() => import('./project-view').then((m) => ({ default: m.AcceptInviteModal })))
+const RemoteSessionPane = lazyRetryable(() => import('./remote-session-pane').then((m) => ({ default: m.RemoteSessionPane })))
 import type { RemoteResource } from './workspace-state'
 import type { RemoteSession as ExternalSession } from './remote-contract'
 import {

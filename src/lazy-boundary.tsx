@@ -1,7 +1,34 @@
-import { Component, Suspense } from 'react'
-import type { ErrorInfo, ReactNode } from 'react'
+import { Component, Suspense, createContext, lazy, useContext } from 'react'
+import type { ComponentProps, ComponentType, ErrorInfo, LazyExoticComponent, ReactNode } from 'react'
 import { AlertTriangle, RotateCw } from 'lucide-react'
 import { Button } from './ui'
+
+const LazyRetryContext = createContext(0)
+
+/**
+ * Wraps React.lazy so a failed dynamic import does not permanently lock the
+ * module singleton into a rejected state. When an enclosing LazyBoundary
+ * triggers a retry, the retry counter advances and a fresh React.lazy instance
+ * re-invokes factory() without requiring a full page reload.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function lazyRetryable<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+): ComponentType<ComponentProps<T>> {
+  const cache = new Map<number, LazyExoticComponent<T>>()
+
+  function RetryableLazy(props: ComponentProps<T>) {
+    const attempt = useContext(LazyRetryContext)
+    let Target = cache.get(attempt)
+    if (!Target) {
+      Target = lazy(factory)
+      cache.set(attempt, Target)
+    }
+    return <Target {...props} />
+  }
+
+  return RetryableLazy
+}
 
 type LazyErrorBoundaryProps = {
   children: ReactNode
@@ -83,7 +110,13 @@ export class LazyErrorBoundary extends Component<LazyErrorBoundaryProps, LazyErr
       )
     }
 
-    return <div key={retryKey} style={{ display: 'contents' }}>{this.props.children}</div>
+    return (
+      <LazyRetryContext.Provider value={retryKey}>
+        <div key={retryKey} style={{ display: 'contents' }}>
+          {this.props.children}
+        </div>
+      </LazyRetryContext.Provider>
+    )
   }
 }
 

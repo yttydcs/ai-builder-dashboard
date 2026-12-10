@@ -1,11 +1,10 @@
-import { lazy } from 'react'
 import type { PlatformApi } from './api'
-import { LazyBoundary } from './lazy-boundary'
+import { LazyBoundary, lazyRetryable } from './lazy-boundary'
 import type { User } from './types'
 
-const PublicShareView = lazy(() => import('./public-share-view').then((m) => ({ default: m.PublicShareView })))
-const PublicTableShareView = lazy(() => import('./public-table-share-view').then((m) => ({ default: m.PublicTableShareView })))
-const EmailActionConfirmView = lazy(() => import('./email-action-confirm-view').then((m) => ({ default: m.EmailActionConfirmView })))
+const PublicShareView = lazyRetryable(() => import('./public-share-view').then((m) => ({ default: m.PublicShareView })))
+const PublicTableShareView = lazyRetryable(() => import('./public-table-share-view').then((m) => ({ default: m.PublicTableShareView })))
+const EmailActionConfirmView = lazyRetryable(() => import('./email-action-confirm-view').then((m) => ({ default: m.EmailActionConfirmView })))
 
 export function ModuleLoadingFallback() {
   return (

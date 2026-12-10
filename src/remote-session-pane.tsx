@@ -1,5 +1,5 @@
-import { lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { LazyBoundary } from './lazy-boundary'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { LazyBoundary, lazyRetryable } from './lazy-boundary'
 import type { ReactNode } from 'react'
 import { ExternalLink, Plus, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { RemoteSession } from './remote-contract'
@@ -11,7 +11,7 @@ import { RemoteSessionActions } from './remote-session-actions'
 import { errorMessage } from './use-platform'
 import './remote-workspace.css'
 
-const Terminal = lazy(() => import('./remote-terminal'))
+const Terminal = lazyRetryable(() => import('./remote-terminal'))
 export const remoteStatusNames: Record<RemoteSession['status'], string> = { connecting: '连接中', active: '已连接', closed: '已结束', failed: '连接失败', lost: '连接丢失' }
 
 type RemoteSessionPaneProps = {
