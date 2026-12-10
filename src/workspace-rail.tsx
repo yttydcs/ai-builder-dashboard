@@ -49,6 +49,8 @@ type Props = {
   canControlSession?: (session: Session) => boolean
   onArchiveSession?: (session: Session) => void
   onUnarchiveSession?: (session: Session) => void
+  onDeleteSession?: (session: Session) => void
+  onPurgeArchivedSessions?: (sessions: Session[]) => void
   onHandoffSession?: (session: Session) => void
   onSessionDragStart?: (event: DragEvent<HTMLElement>, session: Session) => void
   onSessionDragEnd?: () => void
@@ -119,6 +121,8 @@ export function WorkspaceRail({
   canControlSession,
   onArchiveSession,
   onUnarchiveSession,
+  onDeleteSession,
+  onPurgeArchivedSessions,
   onHandoffSession,
   onSessionDragStart,
   onSessionDragEnd,
@@ -735,12 +739,23 @@ export function WorkspaceRail({
     requestAnimationFrame(() => searchInput.current?.focus({ preventScroll: true }))
   }
 
-  function sessionMenuItems(session: Session) {
+  function sessionMenuItems(session: Session): ActionMenuItem[] {
     const canControl = canControlSession ? canControlSession(session) : true
-    const archiveItems = !canControl
+    const archiveItems: ActionMenuItem[] = !canControl
       ? []
       : session.archivedAt
-        ? (onUnarchiveSession ? [{ id: 'unarchive', label: '取消归档', icon: <ArchiveRestore size={13} />, dividerBefore: true, onSelect: () => onUnarchiveSession(session) }] : [])
+        ? [
+            ...(onUnarchiveSession ? [{ id: 'unarchive', label: '取消归档', icon: <ArchiveRestore size={13} />, dividerBefore: true, onSelect: () => onUnarchiveSession(session) }] : []),
+            ...(onDeleteSession ? [{
+              id: 'delete',
+              label: isBusySession(session) ? '永久删除（进行中）' : '永久删除',
+              icon: <Trash2 size={13} />,
+              danger: true,
+              dividerBefore: !onUnarchiveSession,
+              disabled: isBusySession(session),
+              onSelect: () => onDeleteSession(session),
+            }] : []),
+          ]
         : (onArchiveSession ? [{
             id: 'archive',
             label: isBusySession(session) ? '归档对话（进行中）' : '归档对话',
@@ -1075,7 +1090,11 @@ export function WorkspaceRail({
                 <RemoteResourceTree remote={remote} selected={selected} open={onOpen} drag={onRemoteDragStart} search={search} collapsed={false} expand={onCollapse} />
               ) : null}
 
-              {showArchivedSection ? (
+              {showArchivedSection ? (() => {
+                const deletableArchived = archivedSessions.filter((session) =>
+                  (canControlSession ? canControlSession(session) : true) && !isBusySession(session),
+                )
+                return (
                 <NavTreeItem
                   nodeKey="archived"
                   emphasis="root"
@@ -1087,6 +1106,23 @@ export function WorkspaceRail({
                   expandToggleDisabled={hasQuery}
                   onToggle={() => setArchivedExpanded((current) => !current)}
                   meta={<span className="nav-tree-count">{visibleArchivedSessions.length}</span>}
+                  actions={
+                    onPurgeArchivedSessions && deletableArchived.length > 0 ? (
+                      <ActionMenu
+                        label="已归档操作"
+                        title="已归档操作"
+                        items={[
+                          {
+                            id: 'purge-archived',
+                            label: '清空已归档',
+                            icon: <Trash2 size={13} />,
+                            danger: true,
+                            onSelect: () => onPurgeArchivedSessions(deletableArchived),
+                          },
+                        ]}
+                      />
+                    ) : undefined
+                  }
                 >
                   {visibleArchivedSessions.map((session) => {
                     const machine = machineMap.get(session.machineId)
@@ -1118,7 +1154,8 @@ export function WorkspaceRail({
                     )
                   })}
                 </NavTreeItem>
-              ) : null}
+                )
+              })() : null}
             </NavTree>
 
             {!showProjects && !showMachines && !showArchived ? (

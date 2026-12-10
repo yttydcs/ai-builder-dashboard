@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, X, Zap } from 'lucide-react'
+import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
 import type { ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
 import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
@@ -1535,6 +1535,7 @@ type ConversationProps = {
   onReopen?: () => void
   onArchive?: () => void
   onUnarchive?: () => void
+  onDelete?: () => void
   onReadThrough?: (sequence: number) => void
   draft?: string
   onDraftChange?: Dispatch<SetStateAction<string>>
@@ -1639,6 +1640,7 @@ function ConversationInner({
   onReopen,
   onArchive,
   onUnarchive,
+  onDelete,
   onReadThrough,
   draft,
   onDraftChange,
@@ -2692,6 +2694,11 @@ function ConversationInner({
             {!readOnly && onUnarchive ? (
               <Button variant="quiet" size="sm" disabled={effectiveBusy} onClick={onUnarchive}>
                 <ArchiveRestore size={13} />取消归档
+              </Button>
+            ) : null}
+            {!readOnly && onDelete ? (
+              <Button variant="quiet" size="sm" disabled={effectiveBusy || isBusySession(session)} onClick={onDelete}>
+                <Trash2 size={13} />永久删除
               </Button>
             ) : null}
           </Notice>

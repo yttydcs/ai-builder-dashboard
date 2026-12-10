@@ -2613,6 +2613,33 @@ export class PlatformApi {
     if (result.id !== id) throw new ApiError('返回的会话与请求不一致。', 0, 'INVALID_RESPONSE')
     return result
   }
+  async deleteSession(id: string, signal?: AbortSignal): Promise<{ deleted: boolean; id: string }> {
+    const result = await this.request(
+      `/sessions/${encodeURIComponent(id)}`,
+      undefined,
+      signal,
+      (value) => {
+        const data = object(value, '删除会话结果')
+        return { deleted: boolean(data.deleted, '删除状态'), id: string(data.id, '会话 ID') }
+      },
+      { method: 'DELETE' },
+    )
+    if (!result.deleted || result.id !== id) throw new ApiError('服务未确认删除该会话。', 0, 'INVALID_RESPONSE')
+    return result
+  }
+  async purgeArchivedSessions(
+    input: { projectId?: string } = {},
+    signal?: AbortSignal,
+  ): Promise<{ deletedIds: string[]; deletedCount: number; skippedCount: number }> {
+    return this.request('/sessions/archived/purge', input, signal, (value) => {
+      const data = object(value, '清空已归档会话结果')
+      return {
+        deletedIds: array(data.deletedIds, '已删除会话列表').map((item) => string(item, '会话 ID')),
+        deletedCount: number(data.deletedCount, '已删除数量'),
+        skippedCount: number(data.skippedCount, '已跳过数量'),
+      }
+    })
+  }
   async setSessionAutoApprove(id: string, autoApprove: boolean, signal?: AbortSignal): Promise<Session> {
     const result = await this.request(
       `/sessions/${encodeURIComponent(id)}/auto-approve`,

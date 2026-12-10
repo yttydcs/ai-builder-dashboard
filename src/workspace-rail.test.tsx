@@ -416,6 +416,35 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.getByRole('button', { name: archivedSession.title })).toBeTruthy()
   })
 
+  it('exposes permanent delete on archived sessions and clear-all action on the 已归档 group', () => {
+    const onDeleteSession = vi.fn()
+    const onPurgeArchivedSessions = vi.fn()
+    const archivedSession: Session = { ...firstSession, id: 'session-archived', title: '可删归档会话', archivedAt: '2026-11-30T08:00:00Z' }
+    render(
+      <WorkspaceRail
+        {...props()}
+        sessions={[firstSession, archivedSession]}
+        onDeleteSession={onDeleteSession}
+        onPurgeArchivedSessions={onPurgeArchivedSessions}
+      />,
+    )
+
+    // Active session menu does not expose 永久删除
+    fireEvent.click(screen.getByRole('button', { name: `${firstSession.title} 打开方式` }))
+    expect(screen.queryByRole('menuitem', { name: '永久删除' })).toBeNull()
+
+    // 已归档 group exposes 清空已归档
+    fireEvent.click(screen.getByRole('button', { name: '已归档操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '清空已归档' }))
+    expect(onPurgeArchivedSessions).toHaveBeenCalledExactlyOnceWith([archivedSession])
+
+    // Expanding 已归档 reveals 永久删除 on the archived item
+    fireEvent.click(screen.getByRole('button', { name: /^已归档\s*1$/ }))
+    fireEvent.click(screen.getByRole('button', { name: `${archivedSession.title} 打开方式` }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '永久删除' }))
+    expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith(archivedSession)
+  })
+
   it('uses default-all-selected icon filters (项目 / 机器 / 归档) over a unified headerless tree and groups split actions into a submenu', async () => {
     const current = props()
     const projectSession: Session = { ...firstSession, id: 'session-proj', projectId: project.id, title: '项目内实现任务' }

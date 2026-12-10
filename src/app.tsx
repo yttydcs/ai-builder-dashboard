@@ -523,6 +523,10 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [rolloverAgentTarget, setRolloverAgentTarget] = useState<ResidentAgent | null>(null)
   const [deleteAgentTarget, setDeleteAgentTarget] = useState<ResidentAgent | null>(null)
   const [deletingAgent, setDeletingAgent] = useState(false)
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<Session | null>(null)
+  const [deletingSession, setDeletingSession] = useState(false)
+  const [purgeArchivedTargets, setPurgeArchivedTargets] = useState<Session[] | null>(null)
+  const [purgingArchived, setPurgingArchived] = useState(false)
   const [projectDetails, setProjectDetails] = useState<Record<string, ProjectDetail>>({})
   const [projectDetailLoading, setProjectDetailLoading] = useState<Record<string, boolean>>({})
   const [projectDetailErrors, setProjectDetailErrors] = useState<Record<string, string | null>>({})
@@ -771,6 +775,10 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setRolloverAgentTarget(null)
     setDeleteAgentTarget(null)
     setDeletingAgent(false)
+    setDeleteSessionTarget(null)
+    setDeletingSession(false)
+    setPurgeArchivedTargets(null)
+    setPurgingArchived(false)
     setProjectDetails({})
     setProjectDetailLoading({})
     setProjectDetailErrors({})
@@ -3228,6 +3236,77 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     }
   }
 
+  function closeDeletedSessionViews(ids: readonly string[]) {
+    if (ids.length === 0) return
+    const idSet = new Set(ids)
+    setOptimisticSessions((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const id of idSet) {
+        if (id in next) {
+          delete next[id]
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
+    setWorkspace((current) => {
+      let next = current
+      for (const id of idSet) {
+        let hit = findSessionView(next, id)
+        while (hit) {
+          const ownerTab = next.tabs.find((tab) => tab.id === hit!.tabId)
+          next = !ownerTab || panesOf(ownerTab.root).length <= 1
+            ? closeTab(next, hit.tabId)
+            : closePane(next, hit.paneId)
+          hit = findSessionView(next, id)
+        }
+      }
+      return next
+    })
+  }
+
+  async function handleConfirmDeleteSession() {
+    if (!deleteSessionTarget || deletingSession) return
+    const target = deleteSessionTarget
+    setDeletingSession(true)
+    try {
+      await api.deleteSession(target.id)
+      setDeleteSessionTarget(null)
+      closeDeletedSessionViews([target.id])
+      await platform.refresh().catch(() => {})
+      toast.success(`已永久删除「${target.title}」`)
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setDeletingSession(false)
+    }
+  }
+
+  async function handleConfirmPurgeArchivedSessions() {
+    if (!purgeArchivedTargets || purgingArchived) return
+    setPurgingArchived(true)
+    try {
+      const result = await api.purgeArchivedSessions()
+      setPurgeArchivedTargets(null)
+      closeDeletedSessionViews(result.deletedIds)
+      await platform.refresh().catch(() => {})
+      if (result.deletedCount > 0 && result.skippedCount > 0) {
+        toast.success(`已清空 ${result.deletedCount} 条已归档会话（另有 ${result.skippedCount} 条因存在未归档子会话或常驻绑定而保留）。`)
+      } else if (result.deletedCount > 0) {
+        toast.success(`已清空 ${result.deletedCount} 条已归档会话。`)
+      } else if (result.skippedCount > 0) {
+        toast.info(`当前 ${result.skippedCount} 条已归档会话因存在未归档子会话或常驻绑定暂不可删除。`)
+      } else {
+        toast.info('当前没有可清空的已归档会话。')
+      }
+    } catch (caught) {
+      toast.error(errorMessage(caught))
+    } finally {
+      setPurgingArchived(false)
+    }
+  }
+
   async function toggleSessionAutoApprove(session: Session, next: boolean) {
     const expectedIdentity = api.identityKey
     setOptimisticAutoApprove((current) => ({ ...current, [session.id]: next }))
@@ -3696,6 +3775,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               }}
               onArchive={canControlSession(session) ? () => void archiveSession(session) : undefined}
               onUnarchive={canControlSession(session) ? () => void unarchiveSession(session) : undefined}
+              onDelete={canControlSession(session) && session.archivedAt ? () => setDeleteSessionTarget(session) : undefined}
               onPopout={options.allowPopout ? () => popoutSession(session.id) : undefined}
               leadingAction={options.dragHandle}
               workspaceActions={options.actions}
@@ -4410,6 +4490,8 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     canControlSession,
     onArchiveSession: (session: Session) => void archiveSession(session),
     onUnarchiveSession: (session: Session) => void unarchiveSession(session),
+    onDeleteSession: (session: Session) => setDeleteSessionTarget(session),
+    onPurgeArchivedSessions: (targets: Session[]) => setPurgeArchivedTargets(targets),
     onHandoffSession: (session: Session) => setHandoffTarget({ sessionId: session.id }),
     onSessionDragStart: (event: ReactDragEvent<HTMLElement>, session: Session) => startWorkspaceDrag(event, { kind: 'rail-session', sessionId: session.id }),
     onSessionDragEnd: endWorkspaceDrag,
@@ -5091,6 +5173,34 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         busy={deletingAgent}
         onCancel={() => { if (!deletingAgent) setDeleteAgentTarget(null) }}
         onConfirm={() => void handleConfirmDeleteResidentAgent()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteSessionTarget)}
+        title={deleteSessionTarget ? `永久删除「${deleteSessionTarget.title}」？` : '永久删除会话？'}
+        description="永久删除后将清除该会话的对话记录、分享链接与平台归档，且无法恢复。"
+        confirmLabel="永久删除"
+        busyLabel="删除中…"
+        variant="danger"
+        busy={deletingSession}
+        onCancel={() => { if (!deletingSession) setDeleteSessionTarget(null) }}
+        onConfirm={() => void handleConfirmDeleteSession()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(purgeArchivedTargets)}
+        title="清空已归档会话？"
+        description={
+          purgeArchivedTargets && purgeArchivedTargets.length > 0
+            ? `将永久删除当前账号下 ${purgeArchivedTargets.length} 条可清理的已归档会话及其记录与分享链接，且无法恢复（绑定活跃常驻节点或仍有未归档子会话的条目会自动跳过）。`
+            : '将永久删除当前账号下所有可清理的已归档会话，且无法恢复。'
+        }
+        confirmLabel="确认清空"
+        busyLabel="清空中…"
+        variant="danger"
+        busy={purgingArchived}
+        onCancel={() => { if (!purgingArchived) setPurgeArchivedTargets(null) }}
+        onConfirm={() => void handleConfirmPurgeArchivedSessions()}
       />
     </div><RemoteDialogs remote={remote} />{renderMemorySaveDialog()}{renderShareDialog()}{renderHandoffDialog()}</ModelPreferencesProvider></AccountBoundaryGate>
   )
