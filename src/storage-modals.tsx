@@ -506,7 +506,7 @@ export function StorageDeviceModal({
               onChange={(e) => { setSecretValues((prev) => ({ ...prev, [field.key]: e.target.value })); setError(null) }}
             />
           ) : (
-            <div className="storage-secret-input-wrap">
+            <div className="secret-input-field">
               <input
                 id={id}
                 type={revealed ? 'text' : 'password'}
@@ -517,14 +517,15 @@ export function StorageDeviceModal({
                 onChange={(e) => { setSecretValues((prev) => ({ ...prev, [field.key]: e.target.value })); setError(null) }}
               />
               <Tooltip content={revealed ? '隐藏密文' : '显示明文'}>
-                <Button
-                  variant="quiet"
-                  className="icon-button"
+                <button
+                  type="button"
+                  className="secret-input-toggle"
                   aria-label={revealed ? `隐藏${field.label}` : `显示${field.label}`}
+                  aria-pressed={revealed}
                   onClick={() => setRevealedSecrets((prev) => ({ ...prev, [field.key]: !prev[field.key] }))}
                 >
                   {revealed ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                </Button>
+                </button>
               </Tooltip>
             </div>
           )}

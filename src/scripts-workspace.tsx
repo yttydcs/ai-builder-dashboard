@@ -1600,7 +1600,7 @@ function ScriptsWorkspaceInner({
                                   <Input
                                     aria-label={`环境变量值 ${idx + 1}`}
                                     type={row.isSecret && !row.revealed ? 'password' : 'text'}
-                                    className="text-xs"
+                                    className={row.isSecret ? 'text-xs pr-8' : 'text-xs'}
                                     placeholder={row.hadSavedSecret && !row.valueEdited ? '已加密保存，留空则不修改' : '变量值'}
                                     value={row.value}
                                     disabled={!permissions.canEdit || saving}
@@ -1616,10 +1616,11 @@ function ScriptsWorkspaceInner({
                                   />
                                   {row.isSecret ? (
                                     <Tooltip content={row.revealed ? '隐藏明文' : '显示明文'}>
-                                      <UIButton
-                                        variant="ghost"
-                                        size="icon-sm"
+                                      <button
+                                        type="button"
+                                        className="secret-input-toggle"
                                         aria-label={row.revealed ? `隐藏变量 ${idx + 1} 明文` : `显示变量 ${idx + 1} 明文`}
+                                        aria-pressed={row.revealed}
                                         onClick={() =>
                                           setDraft({
                                             ...draft,
@@ -1629,8 +1630,8 @@ function ScriptsWorkspaceInner({
                                           })
                                         }
                                       >
-                                        {row.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-                                      </UIButton>
+                                        {row.revealed ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
+                                      </button>
                                     </Tooltip>
                                   ) : null}
                                 </div>

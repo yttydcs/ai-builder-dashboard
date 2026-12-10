@@ -209,6 +209,102 @@
   color: var(--muted-foreground);
 }
 
+.secret-input-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+
+.secret-input-field > input {
+  width: 100%;
+  min-width: 0;
+  padding-right: 38px;
+}
+
+.secret-input-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--muted-foreground);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.secret-input-toggle:hover:not(:disabled) {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+.secret-input-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 30%, transparent);
+  color: var(--foreground);
+}
+
+.lazy-error-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  width: 100%;
+  padding: 24px 16px;
+}
+
+.lazy-error-fallback.is-compact {
+  min-height: 120px;
+  padding: 16px 12px;
+}
+
+.lazy-error-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  display: grid;
+  gap: 10px;
+}
+
+.lazy-error-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--foreground);
+}
+
+.lazy-error-head svg {
+  color: var(--destructive);
+  flex-shrink: 0;
+}
+
+.lazy-error-detail {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
+
+.lazy-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
 .form-toggle,
 .form label.form-toggle {
   display: inline-flex;

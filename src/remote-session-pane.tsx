@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { LazyBoundary } from './lazy-boundary'
 import type { ReactNode } from 'react'
 import { ExternalLink, Plus, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { RemoteSession } from './remote-contract'
@@ -207,7 +208,7 @@ function RemoteSessionPaneContent({ remote, sessionId, active, leadingAction, ac
           onConnection={(connected, connecting) => { setConnected(connected); setConnecting(connecting) }}
         />
       ) : (
-        <Suspense fallback={<p className="remote-feedback">正在载入终端…</p>}>
+        <LazyBoundary fallback={<p className="remote-feedback">正在载入终端…</p>} label="远程终端" compact>
           <Terminal
             api={remote.api}
             session={session}
@@ -216,7 +217,7 @@ function RemoteSessionPaneContent({ remote, sessionId, active, leadingAction, ac
             onNotice={pushNotice}
             onConnection={(connected, connecting) => { setConnected(connected); setConnecting(connecting) }}
           />
-        </Suspense>
+        </LazyBoundary>
       )}
     </section>
   )

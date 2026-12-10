@@ -1,5 +1,6 @@
-import { Suspense, lazy } from 'react'
+import { lazy } from 'react'
 import type { PlatformApi } from './api'
+import { LazyBoundary } from './lazy-boundary'
 import type { User } from './types'
 
 const PublicShareView = lazy(() => import('./public-share-view').then((m) => ({ default: m.PublicShareView })))
@@ -30,7 +31,7 @@ export function EmailActionRouteView({
   onEnterWorkspace: () => void
 }) {
   return (
-    <Suspense fallback={<ModuleLoadingFallback />}>
+    <LazyBoundary fallback={<ModuleLoadingFallback />}>
       <EmailActionConfirmView
         key={`${token}:${activeUser?.id ?? 'anon'}`}
         api={api}
@@ -40,7 +41,7 @@ export function EmailActionRouteView({
         onRequireLogin={onRequireLogin}
         onEnterWorkspace={onEnterWorkspace}
       />
-    </Suspense>
+    </LazyBoundary>
   )
 }
 
@@ -56,14 +57,14 @@ export function PublicTableShareRouteView({
   onEnterWorkspace: (targetTableId?: string) => void
 }) {
   return (
-    <Suspense fallback={<ModuleLoadingFallback />}>
+    <LazyBoundary fallback={<ModuleLoadingFallback />}>
       <PublicTableShareView
         api={api}
         shareToken={shareToken}
         currentUser={activeUser}
         onEnterWorkspace={onEnterWorkspace}
       />
-    </Suspense>
+    </LazyBoundary>
   )
 }
 
@@ -79,13 +80,13 @@ export function PublicSessionShareRouteView({
   onEnterWorkspace: (targetSessionId?: string) => void
 }) {
   return (
-    <Suspense fallback={<ModuleLoadingFallback />}>
+    <LazyBoundary fallback={<ModuleLoadingFallback />}>
       <PublicShareView
         api={api}
         shareToken={shareToken}
         currentUser={activeUser}
         onEnterWorkspace={onEnterWorkspace}
       />
-    </Suspense>
+    </LazyBoundary>
   )
 }

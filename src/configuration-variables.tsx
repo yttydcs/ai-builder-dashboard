@@ -508,7 +508,7 @@ function ConfigurationVariablesContent({
                 : '所有未单独覆盖的设备都将使用此值。'}
             >
               {draft.secret ? (
-                <div className="configuration-secret-input-row">
+                <div className="secret-input-field">
                   <input
                     id={`${formId}-value`}
                     type={showSecret ? 'text' : 'password'}
@@ -518,9 +518,16 @@ function ConfigurationVariablesContent({
                     value={draft.value}
                     onChange={event => { setDraft(current => ({ ...current, value: event.target.value })); setModalError(null) }}
                   />
-                  <Button variant="quiet" className="icon-button" aria-label={showSecret ? '隐藏密钥' : '显示密钥'} disabled={busy} onClick={() => setShowSecret(current => !current)}>
-                    {showSecret ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </Button>
+                  <button
+                    type="button"
+                    className="secret-input-toggle"
+                    aria-label={showSecret ? '隐藏密钥' : '显示密钥'}
+                    aria-pressed={showSecret}
+                    disabled={busy}
+                    onClick={() => setShowSecret(current => !current)}
+                  >
+                    {showSecret ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                  </button>
                 </div>
               ) : (
                 <input

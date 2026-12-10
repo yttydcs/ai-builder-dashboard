@@ -1,4 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { LazyBoundary } from './lazy-boundary'
 import type { DragEvent as ReactDragEvent, ReactNode } from 'react'
 import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard, LogOut, Menu, Plus, Settings2, SquarePen, Ticket, X } from 'lucide-react'
 import { ApiError, ConversationStartError, PlatformApi, sessionAttachmentUrl } from './api'
@@ -4139,11 +4140,11 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
 
   function renderPane(pane: Pane, actions?: ReactNode, isSplit = false, dragHandle?: ReactNode) {
     const resource = pane.resource
-    if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') return <Suspense fallback={<ModuleLoadingFallback />}><RemoteSessionPane key={`${identityKey}:${resource.sessionId}`} remote={remote} sessionId={resource.sessionId} active={section === 'workspace' && pane.id === active.focusedPaneId && !view && !mobileRail && !accountLocked} leadingAction={dragHandle} actions={actions} onPopout={() => popoutRemote(resource)} onNew={newRemoteTerminal} onReconnect={(targetSession) => reconnectRemoteTerminal(pane.id, targetSession)} /></Suspense>
+    if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') return <LazyBoundary fallback={<ModuleLoadingFallback />}><RemoteSessionPane key={`${identityKey}:${resource.sessionId}`} remote={remote} sessionId={resource.sessionId} active={section === 'workspace' && pane.id === active.focusedPaneId && !view && !mobileRail && !accountLocked} leadingAction={dragHandle} actions={actions} onPopout={() => popoutRemote(resource)} onNew={newRemoteTerminal} onReconnect={(targetSession) => reconnectRemoteTerminal(pane.id, targetSession)} /></LazyBoundary>
     if (resource.kind === 'kubernetes') return <KubernetesPane key={`${identityKey}:${resource.deviceId}:${resource.namespace ?? ''}:${resource.target?.uid ?? ''}`} remote={remote} resource={resource} leadingAction={dragHandle} actions={actions} open={open} />
     if (resource.kind === 'script-run') {
       return (
-        <Suspense fallback={<ModuleLoadingFallback />}>
+        <LazyBoundary fallback={<ModuleLoadingFallback />}>
         <ScriptRunPane
           key={`${identityKey}:script-run:${resource.runId}`}
           api={api}
@@ -4157,12 +4158,12 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             }
           }}
         />
-        </Suspense>
+        </LazyBoundary>
       )
     }
     if (resource.kind === 'table') {
       return (
-        <Suspense fallback={<ModuleLoadingFallback />}>
+        <LazyBoundary fallback={<ModuleLoadingFallback />}>
         <TableSplitPane
           key={`${identityKey}:table:${resource.tableId}`}
           api={api}
@@ -4181,12 +4182,12 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           }}
           onNavigateToTable={(targetTableId) => openOrFocusSplitTable(targetTableId)}
         />
-        </Suspense>
+        </LazyBoundary>
       )
     }
     if (resource.kind === 'memory') {
       return (
-        <Suspense fallback={<ModuleLoadingFallback />}>
+        <LazyBoundary fallback={<ModuleLoadingFallback />}>
         <MemorySplitPane
           key={`${identityKey}:memory:${resource.memoryId}`}
           api={api}
@@ -4207,7 +4208,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             selectSection('information')
           }}
         />
-        </Suspense>
+        </LazyBoundary>
       )
     }
     if (resource.kind === 'new') {
@@ -4323,7 +4324,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           onLoadMemories={loadMemoryCatalog}
           onLoadScripts={!api.hasLegacyCredential ? loadProjectScripts : undefined}
         >
-          <Suspense fallback={<ModuleLoadingFallback />}>
+          <LazyBoundary fallback={<ModuleLoadingFallback />}>
           <ProjectView
             key={project.id}
             project={project}
@@ -4438,7 +4439,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             onDeleteResidentAgent={!api.hasLegacyCredential ? (agent) => setDeleteAgentTarget(agent) : undefined}
             onBootstrapResidentTeam={!api.hasLegacyCredential ? () => handleBootstrapProjectResidentTeam(project.id) : undefined}
           />
-          </Suspense>
+          </LazyBoundary>
         </ProjectLoader>
       )
     }
@@ -4851,7 +4852,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       </div>
 
       <div className="primary-section" id="section-devices" tabIndex={-1} hidden={section !== 'devices'}>
-        {visitedSections.has('devices') ? <Suspense fallback={<ModuleLoadingFallback />}><DeviceWorkspace key={`${identityKey}:devices`} api={api} active={section === 'devices'} machines={platform.machines} nodeTargetVersion={nodeTargetVersion} resource={deviceResource} onNodeSelect={next => open(next)} onEnroll={(initialMode) => { setEnrollInitialMode(initialMode ?? 'node'); setView('enroll') }} onMachineUpdated={platform.updateMachineMetadata} onRefreshMachines={platform.refresh} onConnectionSettings={remote.configure} onConnectionsChanged={() => { remote.refresh(); ensureOwnerDevices(true) }} onOpenConnection={device => { if (device.type === 'kubernetes') open({ kind: 'kubernetes', deviceId: device.id }); else void remote.start(device, 'ssh').then(session => open({ kind: 'terminal', sessionId: session.id }, 'tab')).catch(caught => toast.error(errorMessage(caught))) }} onDirtyChange={markDeviceDirty}>{(mobileDeviceNavButton, nodeActive, deviceContext) => (
+        {visitedSections.has('devices') ? <LazyBoundary fallback={<ModuleLoadingFallback />}><DeviceWorkspace key={`${identityKey}:devices`} api={api} active={section === 'devices'} machines={platform.machines} nodeTargetVersion={nodeTargetVersion} resource={deviceResource} onNodeSelect={next => open(next)} onEnroll={(initialMode) => { setEnrollInitialMode(initialMode ?? 'node'); setView('enroll') }} onMachineUpdated={platform.updateMachineMetadata} onRefreshMachines={platform.refresh} onConnectionSettings={remote.configure} onConnectionsChanged={() => { remote.refresh(); ensureOwnerDevices(true) }} onOpenConnection={device => { if (device.type === 'kubernetes') open({ kind: 'kubernetes', deviceId: device.id }); else void remote.start(device, 'ssh').then(session => open({ kind: 'terminal', sessionId: session.id }, 'tab')).catch(caught => toast.error(errorMessage(caught))) }} onDirtyChange={markDeviceDirty}>{(mobileDeviceNavButton, nodeActive, deviceContext) => (
         <main className="module-main" aria-label="设备">
           {platform.error ? <div className="page-error"><Notice tone="error">{platform.error}<Button variant="quiet" size="sm" onClick={() => void perform(async () => { await platform.refresh() })}>重试连接</Button></Notice></div> : null}
           {deviceResource.kind === 'machines' ? (
@@ -4879,7 +4880,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               onBatchUpdateMachines={handleBatchUpdateMachines}
             />
           ) : (
-            <Suspense fallback={<ModuleLoadingFallback />}>
+            <LazyBoundary fallback={<ModuleLoadingFallback />}>
             <MachineView
               api={api}
               machine={platform.machines.find((item) => item.id === deviceResource.machineId)}
@@ -4908,14 +4909,14 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               onClusterUpdated={() => { void platform.refresh().catch(() => {}) }}
               onUpdateMachine={handleUpdateMachine}
             />
-            </Suspense>
+            </LazyBoundary>
           )}
         </main>
-        )}</DeviceWorkspace></Suspense> : null}
+        )}</DeviceWorkspace></LazyBoundary> : null}
       </div>
       {visitedSections.has('scripts') ? (
         <div className="primary-section" id="section-scripts" tabIndex={-1} hidden={section !== 'scripts'} key={`${identityKey}:scripts`}>
-          <Suspense fallback={<ModuleLoadingFallback />}>
+          <LazyBoundary fallback={<ModuleLoadingFallback />}>
           <ScriptsWorkspace
             api={api}
             active={section === 'scripts'}
@@ -4938,11 +4939,11 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               setMobileRail(false)
             }}
           />
-          </Suspense>
+          </LazyBoundary>
         </div>
       ) : null}
-      {visitedSections.has('configuration') ? <div className="primary-section" id="section-configuration" tabIndex={-1} hidden={section !== 'configuration'} key={`${identityKey}:configuration`}><Suspense fallback={<ModuleLoadingFallback />}><ConfigurationWorkspace api={api} enableCloudSkills={cloudSkillsEnabled} isAdmin={isSiteAdmin} onSystemSettingsChanged={handleSystemSettingsChanged} projects={projects} onCloudSkillsChanged={setCloudSkills} onDirtyChange={markConfigurationDirty} active={section === 'configuration'} machines={platform.machines} sessions={allSessions} events={platform.eventsBySession} /></Suspense></div> : null}
-      {visitedSections.has('information') ? <div className="primary-section" id="section-information" tabIndex={-1} hidden={section !== 'information'} key={`${identityKey}:information`}><Suspense fallback={<ModuleLoadingFallback />}><MemoryWorkspace api={api} active={section === 'information'} enableUnifiedDrive={true} machines={platform.machines} residentAgents={residentAgents} devices={ownerDevices} onDirtyChange={markMemoryDirty} sessions={allSessions} projects={projects} projectDetails={projectDetails} currentUserId={activeUser?.id} events={platform.eventsBySession} focusTarget={memoryFocusTarget} tableFocusTarget={tableFocusTarget} driveFocusTarget={driveFocusTarget} onOpenSession={(sessionId) => open({ kind: 'session', sessionId })} onOpenResource={handleOpenResource} onCloudSkillsChanged={refreshCloudSkills} onTablesChanged={() => {
+      {visitedSections.has('configuration') ? <div className="primary-section" id="section-configuration" tabIndex={-1} hidden={section !== 'configuration'} key={`${identityKey}:configuration`}><LazyBoundary fallback={<ModuleLoadingFallback />}><ConfigurationWorkspace api={api} enableCloudSkills={cloudSkillsEnabled} isAdmin={isSiteAdmin} onSystemSettingsChanged={handleSystemSettingsChanged} projects={projects} onCloudSkillsChanged={setCloudSkills} onDirtyChange={markConfigurationDirty} active={section === 'configuration'} machines={platform.machines} sessions={allSessions} events={platform.eventsBySession} /></LazyBoundary></div> : null}
+      {visitedSections.has('information') ? <div className="primary-section" id="section-information" tabIndex={-1} hidden={section !== 'information'} key={`${identityKey}:information`}><LazyBoundary fallback={<ModuleLoadingFallback />}><MemoryWorkspace api={api} active={section === 'information'} enableUnifiedDrive={true} machines={platform.machines} residentAgents={residentAgents} devices={ownerDevices} onDirtyChange={markMemoryDirty} sessions={allSessions} projects={projects} projectDetails={projectDetails} currentUserId={activeUser?.id} events={platform.eventsBySession} focusTarget={memoryFocusTarget} tableFocusTarget={tableFocusTarget} driveFocusTarget={driveFocusTarget} onOpenSession={(sessionId) => open({ kind: 'session', sessionId })} onOpenResource={handleOpenResource} onCloudSkillsChanged={refreshCloudSkills} onTablesChanged={() => {
         for (const key of [...referenceFetchedRef.current]) {
           if (key.startsWith('__tables__:')) referenceFetchedRef.current.delete(key)
         }
@@ -4952,7 +4953,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         for (const pid of projectLoadedRef.current) {
           void loadProject(pid, true)
         }
-      }} /></Suspense></div> : null}
+      }} /></LazyBoundary></div> : null}
       <div className="primary-section" id="section-account" tabIndex={-1} hidden={section !== 'account'}>
         <main className="module-main account-canvas" aria-label="账户">
           <div className="module-body">
@@ -4987,14 +4988,14 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             </section>
 
             {!api.hasLegacyCredential && Boolean(activeUser) ? (
-              <Suspense fallback={null}>
+              <LazyBoundary fallback={null}>
               <AccountTokensPanel
                 key={`${identityKey}:account-tokens`}
                 api={api}
                 active={section === 'account'}
                 projects={projects}
               />
-              </Suspense>
+              </LazyBoundary>
             ) : null}
 
             <section className="account-group" aria-label="退出登录">
@@ -5121,7 +5122,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       ) : null}
 
       {view === 'create-project' ? (
-        <Suspense fallback={null}>
+        <LazyBoundary fallback={null}>
         <CreateProjectModal
           close={() => setView(null)}
           machines={platform.machines}
@@ -5134,11 +5135,11 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             open({ kind: 'project', projectId: project.id })
           }}
         />
-        </Suspense>
+        </LazyBoundary>
       ) : null}
 
       {(view === 'accept-invite' || (pendingInviteToken && !api.hasLegacyCredential)) ? (
-        <Suspense fallback={null}>
+        <LazyBoundary fallback={null}>
         <AcceptInviteModal
           initialToken={pendingInviteToken}
           currentUserEmail={api.currentUser?.email}
@@ -5155,7 +5156,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             setView(null)
           }}
         />
-        </Suspense>
+        </LazyBoundary>
       ) : null}
       {residentAgentModal ? (() => {
         const scope = residentAgentModal.mode === 'edit' ? residentAgentModal.agent.scope : residentAgentModal.scope
