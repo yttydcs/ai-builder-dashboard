@@ -175,58 +175,57 @@ function OverviewContent({
 
   return (
     <div className="overview">
-      <div className="overview-inner">
-        <div className="overview-header">
-          <div className="overview-heading">
-            <div className="overview-title-row">
-              {leadingAction}
-              <h2 className={showTitle ? undefined : 'sr-only'}>{activeFilter ? visible[0]?.name ?? '机器概览' : '机器概览'}</h2>
-            </div>
-          </div>
-          <div className="overview-header-actions">
-            {connected && machines.length > 1 && !machineId ? (
-              <SelectControl compact label="筛选机器" value={filterId || allMachines} options={filterOptions} onChange={(next) => setFilterId(next === allMachines ? '' : next)} />
-            ) : null}
-            {connected && (machines.length > 0 || addDeviceAction) ? (
-              <>
-                {canManageNodeUpdate && onBatchUpdateMachines && machines.length > 0 ? (
-                  <Tooltip
-                    content={
-                      upgradableMachines.length > 0
-                        ? `将向 ${upgradableMachines.length} 台在线且支持 OTA 的落后节点下发更新${nodeTargetVersion ? `（${nodeTargetVersion}）` : ''}`
-                        : nodeTargetVersion
-                          ? '当前没有可 OTA 升级的在线落后节点'
-                          : '请先在「配置 → 系统设置」中设置目标版本'
-                    }
-                  >
-                    <Button
-                      variant={upgradableMachines.length > 0 ? 'primary' : 'quiet'}
-                      size="sm"
-                      disabled={upgradableMachines.length === 0 || batchUpdating}
-                      onClick={() => void triggerBatchUpdate()}
-                    >
-                      {batchUpdating
-                        ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
-                        : <ArrowUpCircle size={14} aria-hidden="true" />}
-                      {batchUpdating
-                        ? '正在下发批量更新…'
-                        : upgradableMachines.length > 0
-                          ? `批量更新落后节点 (${upgradableMachines.length})`
-                          : '批量更新落后节点'}
-                    </Button>
-                  </Tooltip>
-                ) : null}
-                {addDeviceAction ?? <Button variant="default" size="sm" onClick={onEnroll}><Link2 size={14} aria-hidden="true" />接入机器</Button>}
-                {machines.length ? (
-                  <Button variant="primary" size="sm" aria-label="在工作台新建会话" disabled={!hasReadyMachine} onClick={() => onCreate(activeFilter || undefined)}>
-                    <Plus size={14} aria-hidden="true" />新建会话
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
-            {actions ? <div className="overview-inline-actions">{actions}</div> : null}
-          </div>
+      <header className="overview-topbar">
+        <div className="overview-title-row">
+          {leadingAction}
+          <h2 className={showTitle ? undefined : 'sr-only'}>{activeFilter ? visible[0]?.name ?? '机器概览' : '机器概览'}</h2>
         </div>
+        <div className="overview-header-actions">
+          {connected && machines.length > 1 && !machineId ? (
+            <SelectControl compact label="筛选机器" value={filterId || allMachines} options={filterOptions} onChange={(next) => setFilterId(next === allMachines ? '' : next)} />
+          ) : null}
+          {connected && (machines.length > 0 || addDeviceAction) ? (
+            <>
+              {canManageNodeUpdate && onBatchUpdateMachines && machines.length > 0 ? (
+                <Tooltip
+                  content={
+                    upgradableMachines.length > 0
+                      ? `将向 ${upgradableMachines.length} 台在线且支持 OTA 的落后节点下发更新${nodeTargetVersion ? `（${nodeTargetVersion}）` : ''}`
+                      : nodeTargetVersion
+                        ? '当前没有可 OTA 升级的在线落后节点'
+                        : '请先在「配置 → 系统设置」中设置目标版本'
+                  }
+                >
+                  <Button
+                    variant={upgradableMachines.length > 0 ? 'primary' : 'quiet'}
+                    size="sm"
+                    disabled={upgradableMachines.length === 0 || batchUpdating}
+                    onClick={() => void triggerBatchUpdate()}
+                  >
+                    {batchUpdating
+                      ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
+                      : <ArrowUpCircle size={14} aria-hidden="true" />}
+                    {batchUpdating
+                      ? '正在下发批量更新…'
+                      : upgradableMachines.length > 0
+                        ? `批量更新落后节点 (${upgradableMachines.length})`
+                        : '批量更新落后节点'}
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {addDeviceAction ?? <Button variant="default" size="sm" onClick={onEnroll}><Link2 size={14} aria-hidden="true" />接入机器</Button>}
+              {machines.length ? (
+                <Button variant="primary" size="sm" aria-label="在工作台新建会话" disabled={!hasReadyMachine} onClick={() => onCreate(activeFilter || undefined)}>
+                  <Plus size={14} aria-hidden="true" />新建会话
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+          {actions ? <div className="overview-inline-actions">{actions}</div> : null}
+        </div>
+      </header>
+      <div className="overview-scroll">
+        <div className="overview-inner">
 
         {!connected ? (
           <div className="welcome-state">
@@ -358,28 +357,30 @@ function OverviewContent({
                   </div>
 
                   <div className="machine-card-footer">
-                    {!isShared ? (
-                      <Button variant="default" size="sm" aria-label={`在 ${machine.name} 新建会话`} disabled={!canStart} onClick={() => onCreate(machine.id)}>
-                        <Plus size={14} aria-hidden="true" />新建对话
-                      </Button>
-                    ) : null}
-                    {canManageNodeUpdate && onUpdateMachine && binaryOtaCapable ? (
-                      <Tooltip content={updateDisabledReason ?? `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
-                        <Button
-                          variant={canTriggerUpdate ? 'default' : 'quiet'}
-                          size="sm"
-                          aria-label={`更新节点 ${machine.name}`}
-                          disabled={!canTriggerUpdate}
-                          onClick={() => void triggerMachineUpdate(machine)}
-                        >
-                          {updating
-                            ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
-                            : <ArrowUpCircle size={14} aria-hidden="true" />}
-                          {updating ? (updateStateText ?? '更新中…') : '更新节点'}
+                    <div className="machine-card-footer-start">
+                      {!isShared ? (
+                        <Button variant="default" size="sm" aria-label={`在 ${machine.name} 新建会话`} disabled={!canStart} onClick={() => onCreate(machine.id)}>
+                          <Plus size={14} aria-hidden="true" />新建对话
                         </Button>
-                      </Tooltip>
-                    ) : null}
-                    <Button variant="primary" size="sm" aria-label={`查看 ${machine.name} 详情`} onClick={() => openMachineDetail(machine.id)}>
+                      ) : null}
+                      {canManageNodeUpdate && onUpdateMachine && binaryOtaCapable ? (
+                        <Tooltip content={updateDisabledReason ?? `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
+                          <Button
+                            variant={canTriggerUpdate ? 'default' : 'quiet'}
+                            size="sm"
+                            aria-label={`更新节点 ${machine.name}`}
+                            disabled={!canTriggerUpdate}
+                            onClick={() => void triggerMachineUpdate(machine)}
+                          >
+                            {updating
+                              ? <RefreshCw size={14} className="account-spin" aria-hidden="true" />
+                              : <ArrowUpCircle size={14} aria-hidden="true" />}
+                            {updating ? (updateStateText ?? '更新中…') : '更新节点'}
+                          </Button>
+                        </Tooltip>
+                      ) : null}
+                    </div>
+                    <Button variant="quiet" size="sm" className="machine-card-detail-link" aria-label={`查看 ${machine.name} 详情`} onClick={() => openMachineDetail(machine.id)}>
                       查看详情
                       <ArrowUpRight size={14} aria-hidden="true" />
                     </Button>
@@ -408,7 +409,7 @@ function OverviewContent({
         )}
 
         {running.length ? (
-          <>
+          <section className="overview-section">
             <div className="overview-section-heading">
               <h3>正在进行</h3>
             </div>
@@ -427,8 +428,9 @@ function OverviewContent({
                 )
               })}
             </div>
-          </>
+          </section>
         ) : null}
+        </div>
       </div>
     </div>
   )

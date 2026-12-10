@@ -14,6 +14,7 @@ import {
   CircleDot,
   ClipboardPaste,
   Clock,
+  Columns2,
   Columns3,
   Copy,
   Download,
@@ -32,13 +33,13 @@ import {
   Mail,
   Maximize2,
   Menu,
+  Minimize2,
   MoreHorizontal,
   MoveVertical,
   Paperclip,
   Plus,
   RefreshCw,
   RotateCcw,
-  Search,
   Share2,
   Sparkles,
   Table2,
@@ -81,8 +82,26 @@ import type {
   TableSummary,
 } from './table-contract'
 import type { Member } from './types'
-import { ActionMenu, Button, ConfirmDialog, Modal, Notice, Tooltip } from './ui'
+import { ActionMenu, Button, ConfirmDialog, Modal, Notice, SegmentedControl, Tooltip } from './ui'
 import type { ActionMenuItem } from './ui'
+import {
+  Badge,
+  Checkbox,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
+  SearchInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Separator,
+  UIButton,
+} from '@/components/ui'
 import { FormField } from './form-controls'
 import { useToast } from './toast'
 import { errorMessage } from './use-platform'
@@ -378,6 +397,7 @@ export function DataTableView({
   currentUserId,
   active = true,
   publicShare,
+  hideHeader = false,
   hidePresenceBar = false,
   onTableChanged,
   onTableDeleted,
@@ -393,6 +413,7 @@ export function DataTableView({
   currentUserId?: string
   active?: boolean
   publicShare?: PublicTableShareAdapter
+  hideHeader?: boolean
   hidePresenceBar?: boolean
   onTableChanged?: (table: TableSummary) => void
   onTableDeleted?: (tableId: string) => void
@@ -764,6 +785,12 @@ export function DataTableView({
       const target = event.target as Node | null
       if (!target) return
       if (toolbarPopoverRef.current?.contains(target)) return
+      if (
+        target instanceof Element &&
+        target.closest('[data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"]')
+      ) {
+        return
+      }
       if (
         filterBtnRef.current?.contains(target) ||
         sortBtnRef.current?.contains(target) ||
@@ -3619,79 +3646,297 @@ export function DataTableView({
 
   const customRowCount = Object.keys(customRowHeights).length
 
+  // Schema-driven gallery image column slots (100% generic across any table)
+  const galleryImageColumns = useMemo(
+    () => orderedColumns.filter((col) => col.type === 'image'),
+    [orderedColumns],
+  )
+  const activeGalleryCoverCol = useMemo(
+    () => galleryImageColumns.find((col) => col.id === galleryCoverColumnId) ?? galleryImageColumns[0],
+    [galleryImageColumns, galleryCoverColumnId],
+  )
+  const galleryCompareCandidates = useMemo(
+    () => galleryImageColumns.filter((col) => col.id !== activeGalleryCoverCol?.id),
+    [galleryImageColumns, activeGalleryCoverCol?.id],
+  )
+  const activeGalleryCompareCol = useMemo(
+    () => galleryCompareCandidates.find((col) => col.id === galleryCompareColumnId) ?? galleryCompareCandidates[0],
+    [galleryCompareCandidates, galleryCompareColumnId],
+  )
+  const showGalleryCompare = Boolean(galleryCompare && activeGalleryCoverCol && activeGalleryCompareCol)
+
+  const navToggleNode = onOpenDrawer ? (
+    <Tooltip content="打开信息导航">
+      <UIButton
+        variant="ghost"
+        size="icon-sm"
+        className="module-context-toggle data-table-nav-toggle"
+        aria-label="打开信息导航"
+        onClick={onOpenDrawer}
+      >
+        <Menu size={16} />
+      </UIButton>
+    </Tooltip>
+  ) : null
+
+  const viewModeSwitchNode = (
+    <SegmentedControl
+      ariaLabel="数据视图切换"
+      size="sm"
+      className="data-table-view-switch"
+      value={viewMode}
+      onChange={handleSwitchViewMode}
+      options={[
+        {
+          value: 'table',
+          label: (
+            <>
+              <Table2 size={13} aria-hidden="true" />
+              <span>表格</span>
+            </>
+          ),
+        },
+        {
+          value: 'gallery',
+          label: (
+            <>
+              <LayoutGrid size={13} aria-hidden="true" />
+              <span>画册</span>
+            </>
+          ),
+        },
+      ]}
+    />
+  )
+
+  const presenceNode = !hidePresenceBar ? (
+    <TablePresenceBar
+      viewers={viewers}
+      selfViewerId={selfViewerId}
+      shareFocus={shareFocus}
+      onShareFocusChange={setShareFocus}
+      rowLabelForId={rowLabelForId}
+      colLabelForId={colLabelForId}
+      onJumpToRow={handleJumpToRow}
+      onJumpToRowIndex={handleJumpToRowIndex}
+    />
+  ) : null
+
+  const readonlyBadgeNode = !canWriteRows && !isSnapshot && !isPublic ? (
+    <Badge variant="secondary" className="gap-1 rounded-full px-2">
+      <Lock size={11} aria-hidden="true" />
+      只读
+    </Badge>
+  ) : null
+
+  const tableActionControlsNode = (
+    <>
+      <Tooltip content="刷新表格数据">
+        <UIButton
+          variant="ghost"
+          size="icon-sm"
+          aria-label="刷新表格数据"
+          disabled={loading}
+          onClick={() => void reloadRows()}
+        >
+          <RefreshCw size={14} className={loading && cachedRows.length > 0 ? 'is-spinning' : undefined} />
+        </UIButton>
+      </Tooltip>
+      {canShare ? (
+        <UIButton variant="ghost" size="sm" onClick={() => setShareModalOpen(true)}>
+          <Share2 size={13} />分享
+        </UIButton>
+      ) : null}
+      {canWriteRows ? (
+        <UIButton variant="ghost" size="sm" disabled={mutating} onClick={() => setCsvImportOpen(true)}>
+          <Upload size={13} />导入 CSV
+        </UIButton>
+      ) : null}
+      <UIButton variant="ghost" size="sm" disabled={cachedRows.length === 0} onClick={handleExportCsv}>
+        <Download size={13} />导出 CSV
+      </UIButton>
+      {onBatchRun && !isPublic && !isSnapshot ? (
+        <UIButton variant="ghost" size="sm" onClick={() => onBatchRun(table)}>
+          <Zap size={13} />批量运行
+        </UIButton>
+      ) : null}
+      {tableActionItems.length > 0 ? (
+        <DropdownMenu>
+          <Tooltip content="表格操作">
+            <DropdownMenuTrigger asChild>
+              <UIButton variant="ghost" size="icon-sm" aria-label="表格操作">
+                <MoreHorizontal size={15} />
+              </UIButton>
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent align="end">
+            {tableActionItems.map((item, idx) => (
+              <div key={item.id}>
+                {item.danger && idx > 0 ? <DropdownMenuSeparator /> : null}
+                <DropdownMenuItem
+                  variant={item.danger ? 'destructive' : 'default'}
+                  disabled={item.disabled}
+                  onSelect={() => item.onSelect?.()}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </DropdownMenuItem>
+              </div>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+      {canWriteRows ? (
+        <UIButton variant="default" size="sm" disabled={mutating} onClick={() => void handleAppendRow()}>
+          <Plus size={14} />新增行
+        </UIButton>
+      ) : null}
+    </>
+  )
+
+  const galleryControlsNode = viewMode === 'gallery' ? (
+    <div className="data-table-gallery-controls" role="region" aria-label="画册视图选项">
+      {galleryImageColumns.length > 0 && activeGalleryCoverCol ? (
+        <>
+          <div className="inline-flex items-center gap-1.5">
+            <span className="text-xs text-muted-foreground whitespace-nowrap">封面</span>
+            <Select
+              value={activeGalleryCoverCol.id}
+              onValueChange={(colId) => {
+                setGalleryCoverColumnId(colId)
+                if (galleryCompareColumnId === colId) {
+                  setGalleryCompareColumnId(undefined)
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="画册封面图片列" className="min-w-[104px] max-w-[164px]">
+                <SelectValue placeholder="选择图片列" />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {galleryImageColumns.map((col) => (
+                  <SelectItem key={col.id} value={col.id}>
+                    {col.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {galleryCompareCandidates.length > 0 ? (
+            <>
+              <UIButton
+                variant={showGalleryCompare ? 'outline' : 'ghost'}
+                size="sm"
+                aria-pressed={showGalleryCompare}
+                className={showGalleryCompare ? 'bg-surface-subtle text-foreground font-medium' : undefined}
+                onClick={() => setGalleryCompare(!showGalleryCompare)}
+              >
+                <Columns2 size={13} />
+                双图对比
+              </UIButton>
+              {showGalleryCompare && activeGalleryCompareCol && galleryCompareCandidates.length > 1 ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">对比列</span>
+                  <Select
+                    value={activeGalleryCompareCol.id}
+                    onValueChange={(colId) => setGalleryCompareColumnId(colId)}
+                  >
+                    <SelectTrigger size="sm" aria-label="画册对比图片列" className="min-w-[104px] max-w-[164px]">
+                      <SelectValue placeholder="选择对比列" />
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      {galleryCompareCandidates.map((col) => (
+                        <SelectItem key={col.id} value={col.id}>
+                          {col.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          <Tooltip content={galleryImageFit === 'cover' ? '切换为完整适应（不裁切边缘）' : '切换为裁切铺满卡片'}>
+            <UIButton
+              variant="ghost"
+              size="sm"
+              aria-label={galleryImageFit === 'cover' ? '图片显示方式：铺满' : '图片显示方式：适应'}
+              onClick={() => setGalleryImageFit(galleryImageFit === 'cover' ? 'contain' : 'cover')}
+            >
+              {galleryImageFit === 'cover' ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+              {galleryImageFit === 'cover' ? '铺满' : '适应'}
+            </UIButton>
+          </Tooltip>
+          <Separator orientation="vertical" className="h-4 mx-0.5" />
+        </>
+      ) : null}
+
+      <SegmentedControl
+        ariaLabel="画册卡片尺寸"
+        size="sm"
+        className="data-table-gallery-size-switch"
+        value={galleryCardSize}
+        onChange={setGalleryCardSize}
+        options={[
+          { value: 'sm', label: '小' },
+          { value: 'md', label: '中' },
+          { value: 'lg', label: '大' },
+        ]}
+      />
+    </div>
+  ) : null
+
   return (
     <section
       className="data-table-shell"
       aria-label={`数据表格 · ${table.name}`}
       data-saving-count={savingCellCount > 0 ? savingCellCount : undefined}
     >
+      {!hideHeader ? (
+        <header className="data-table-header">
+          <div className="data-table-header-left">
+            {navToggleNode}
+            <div className="data-table-title-group">
+              <h1 title={table.name}>{table.name}</h1>
+              {readonlyBadgeNode}
+            </div>
+            {presenceNode}
+          </div>
+          <div className="data-table-header-actions">
+            {viewModeSwitchNode}
+            <Separator orientation="vertical" className="h-4 mx-0.5" />
+            {tableActionControlsNode}
+          </div>
+        </header>
+      ) : null}
+
       <div className="data-table-toolbar" role="toolbar" aria-label="表格工具栏">
         <div className="data-table-toolbar-group">
-          {onOpenDrawer ? (
-            <Tooltip content="打开信息导航">
-              <Button
-                variant="quiet"
-                size="sm"
-                className="icon-button module-context-toggle data-table-nav-toggle"
-                aria-label="打开信息导航"
-                onClick={onOpenDrawer}
-              >
-                <Menu size={17} />
-              </Button>
-            </Tooltip>
+          {hideHeader ? (
+            <>
+              {navToggleNode}
+              {viewModeSwitchNode}
+            </>
           ) : null}
-
-          <div className="segment-control data-table-view-switch" role="group" aria-label="数据视图切换">
-            <button
-              type="button"
-              className={viewMode === 'table' ? 'is-active' : undefined}
-              aria-pressed={viewMode === 'table'}
-              onClick={() => handleSwitchViewMode('table')}
-            >
-              <Table2 size={13} aria-hidden="true" />
-              <span>表格</span>
-            </button>
-            <button
-              type="button"
-              className={viewMode === 'gallery' ? 'is-active' : undefined}
-              aria-pressed={viewMode === 'gallery'}
-              onClick={() => handleSwitchViewMode('gallery')}
-            >
-              <LayoutGrid size={13} aria-hidden="true" />
-              <span>画册</span>
-            </button>
-          </div>
 
           {!isSnapshot ? (
             <>
-              <label className="data-table-search">
-                <Search size={13} aria-hidden="true" />
-                <input
-                  aria-label="快速搜索主列"
-                  placeholder="搜索主列…"
-                  value={quickSearch}
-                  onChange={(event) => setQuickSearch(event.target.value)}
-                />
-                {quickSearch ? (
-                  <Tooltip content="清空搜索">
-                    <button
-                      type="button"
-                      className="data-table-search-clear"
-                      aria-label="清空搜索"
-                      onClick={() => {
-                        setQuickSearch('')
-                        setDebouncedSearch('')
-                      }}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </Tooltip>
-                ) : null}
-              </label>
+              <SearchInput
+                ariaLabel="快速搜索主列"
+                placeholder="搜索主列…"
+                value={quickSearch}
+                onChange={setQuickSearch}
+                onClear={() => {
+                  setQuickSearch('')
+                  setDebouncedSearch('')
+                }}
+                className="w-[clamp(160px,18vw,224px)]"
+              />
 
               <span ref={filterBtnRef}>
-                <Button
-                  variant={appliedFilter.conditions.length > 0 ? 'default' : 'quiet'}
+                <UIButton
+                  variant={appliedFilter.conditions.length > 0 ? 'outline' : 'ghost'}
                   size="sm"
                   aria-expanded={filterOpen}
                   onClick={() => {
@@ -3704,14 +3949,16 @@ export function DataTableView({
                   <Filter size={13} />
                   筛选
                   {appliedFilter.conditions.length > 0 ? (
-                    <span className="data-table-filter-pill">{appliedFilter.conditions.length}</span>
+                    <Badge variant="pill" className="ml-0.5 px-1.5 py-0 text-[10.5px]">
+                      {appliedFilter.conditions.length}
+                    </Badge>
                   ) : null}
-                </Button>
+                </UIButton>
               </span>
 
               <span ref={sortBtnRef}>
-                <Button
-                  variant={appliedSort.length > 0 ? 'default' : 'quiet'}
+                <UIButton
+                  variant={appliedSort.length > 0 ? 'outline' : 'ghost'}
                   size="sm"
                   aria-expanded={sortOpen}
                   onClick={() => {
@@ -3724,16 +3971,18 @@ export function DataTableView({
                   <ArrowUpDown size={13} />
                   排序
                   {appliedSort.length > 0 ? (
-                    <span className="data-table-filter-pill">{appliedSort.length}</span>
+                    <Badge variant="pill" className="ml-0.5 px-1.5 py-0 text-[10.5px]">
+                      {appliedSort.length}
+                    </Badge>
                   ) : null}
-                </Button>
+                </UIButton>
               </span>
             </>
           ) : null}
 
           <span ref={columnsBtnRef}>
-            <Button
-              variant={effectiveHiddenIds.size > 0 ? 'default' : 'quiet'}
+            <UIButton
+              variant={effectiveHiddenIds.size > 0 ? 'outline' : 'ghost'}
               size="sm"
               aria-expanded={columnsPopoverOpen}
               onClick={() => {
@@ -3746,17 +3995,17 @@ export function DataTableView({
               <Columns3 size={13} />
               字段
               {effectiveHiddenIds.size > 0 ? (
-                <span className="data-table-filter-pill">
+                <Badge variant="pill" className="ml-0.5 px-1.5 py-0 text-[10.5px]">
                   {visibleColumns.length}/{columns.length}
-                </span>
+                </Badge>
               ) : null}
-            </Button>
+            </UIButton>
           </span>
 
           {viewMode === 'table' ? (
             <span ref={rowHeightBtnRef}>
-              <Button
-                variant={baseRowHeight !== DEFAULT_ROW_HEIGHT || customRowCount > 0 ? 'default' : 'quiet'}
+              <UIButton
+                variant={baseRowHeight !== DEFAULT_ROW_HEIGHT || customRowCount > 0 ? 'outline' : 'ghost'}
                 size="sm"
                 aria-expanded={rowHeightPopoverOpen}
                 onClick={() => {
@@ -3769,77 +4018,33 @@ export function DataTableView({
                 <MoveVertical size={13} />
                 行高
                 {baseRowHeight !== DEFAULT_ROW_HEIGHT || customRowCount > 0 ? (
-                  <span className="data-table-filter-pill">{baseRowHeight}px</span>
+                  <Badge variant="pill" className="ml-0.5 px-1.5 py-0 text-[10.5px]">
+                    {baseRowHeight}px
+                  </Badge>
                 ) : null}
-              </Button>
+              </UIButton>
             </span>
           ) : null}
 
           {selectedRowIds.size > 0 && canWriteRows && !isPublic ? (
-            <Button variant="danger" size="sm" disabled={mutating} onClick={() => setDeleteRowsOpen(true)}>
+            <UIButton variant="destructive" size="sm" disabled={mutating} onClick={() => setDeleteRowsOpen(true)}>
               <Trash2 size={13} />删除已选（{selectedRowIds.size}）
-            </Button>
+            </UIButton>
           ) : null}
         </div>
 
-        <div className="data-table-toolbar-group">
-          {!hidePresenceBar ? (
-            <TablePresenceBar
-              viewers={viewers}
-              selfViewerId={selfViewerId}
-              shareFocus={shareFocus}
-              onShareFocusChange={setShareFocus}
-              rowLabelForId={rowLabelForId}
-              colLabelForId={colLabelForId}
-              onJumpToRow={handleJumpToRow}
-              onJumpToRowIndex={handleJumpToRowIndex}
-            />
-          ) : null}
-          {!canWriteRows && !isSnapshot && !isPublic ? (
-            <span className="info-readonly-badge">
-              <Lock size={11} aria-hidden="true" />
-              只读
-            </span>
-          ) : null}
-          <Tooltip content="刷新表格数据">
-            <Button
-              variant="quiet"
-              size="sm"
-              className="icon-button"
-              aria-label="刷新表格数据"
-              disabled={loading}
-              onClick={() => void reloadRows()}
-            >
-              <RefreshCw size={15} className={loading && cachedRows.length > 0 ? 'is-spinning' : undefined} />
-            </Button>
-          </Tooltip>
-          {canShare ? (
-            <Button variant="quiet" size="sm" onClick={() => setShareModalOpen(true)}>
-              <Share2 size={14} />分享
-            </Button>
-          ) : null}
-          {canWriteRows ? (
-            <Button variant="quiet" size="sm" disabled={mutating} onClick={() => setCsvImportOpen(true)}>
-              <Upload size={13} />导入 CSV
-            </Button>
-          ) : null}
-          <Button variant="quiet" size="sm" disabled={cachedRows.length === 0} onClick={handleExportCsv}>
-            <Download size={13} />导出 CSV
-          </Button>
-          {onBatchRun && !isPublic && !isSnapshot ? (
-            <Button variant="quiet" size="sm" onClick={() => onBatchRun(table)}>
-              <Zap size={13} />批量运行
-            </Button>
-          ) : null}
-          {tableActionItems.length > 0 ? (
-            <ActionMenu label="表格操作" title="表格操作" icon={<MoreHorizontal size={15} />} items={tableActionItems} />
-          ) : null}
-          {canWriteRows ? (
-            <Button variant="primary" size="sm" disabled={mutating} onClick={() => void handleAppendRow()}>
-              <Plus size={14} />新增行
-            </Button>
-          ) : null}
-        </div>
+        {galleryControlsNode || hideHeader ? (
+          <div className="data-table-toolbar-group data-table-toolbar-end">
+            {galleryControlsNode}
+            {hideHeader ? (
+              <>
+                {presenceNode}
+                {readonlyBadgeNode}
+                {tableActionControlsNode}
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {error ? (
@@ -3872,21 +4077,11 @@ export function DataTableView({
               : undefined
           }
           selectedRowIds={selectedRowIds}
-          coverColumnId={galleryCoverColumnId}
-          compareEnabled={galleryCompare}
-          compareColumnId={galleryCompareColumnId}
+          coverCol={activeGalleryCoverCol}
+          compareCol={activeGalleryCompareCol}
+          showCompare={showGalleryCompare}
           cardSize={galleryCardSize}
           imageFit={galleryImageFit}
-          onCoverColumnChange={(colId) => {
-            setGalleryCoverColumnId(colId)
-            if (galleryCompareColumnId === colId) {
-              setGalleryCompareColumnId(undefined)
-            }
-          }}
-          onCompareToggle={setGalleryCompare}
-          onCompareColumnChange={setGalleryCompareColumnId}
-          onCardSizeChange={setGalleryCardSize}
-          onImageFitChange={setGalleryImageFit}
           onToggleRowSelect={(rowId, checked) => {
             setSelectedRowIds((prev) => {
               const next = new Set(prev)
@@ -3937,13 +4132,12 @@ export function DataTableView({
         >
           <div className="data-table-thead" role="row" style={{ width: totalGridWidth + scrollbarSpacerWidth }}>
             <div className="data-table-th data-table-th-gutter" role="columnheader">
-              <input
-                type="checkbox"
+              <Checkbox
                 aria-label="全选已缓存行"
                 checked={allLoadedSelected}
                 disabled={cachedRows.length === 0 || !canWriteRows || isPublic}
-                onChange={(event) => {
-                  if (event.target.checked) setSelectedRowIds(new Set(cachedRows.map((r) => r.id)))
+                onCheckedChange={(checked) => {
+                  if (checked === true) setSelectedRowIds(new Set(cachedRows.map((r) => r.id)))
                   else setSelectedRowIds(new Set())
                 }}
               />
@@ -4403,63 +4597,76 @@ export function DataTableView({
               const noValue = item.op === 'is_empty' || item.op === 'is_not_empty'
               return (
                 <div className="data-table-filter-row" key={item.id}>
-                  <select
-                    aria-label={`条件 ${idx + 1} 列`}
+                  <Select
                     value={item.columnId}
-                    onChange={(event) => {
-                      const nextCol = columns.find((c) => c.id === event.target.value)
+                    onValueChange={(nextColId) => {
+                      const nextCol = columns.find((c) => c.id === nextColId)
                       const nextOps = nextCol ? operatorsForColumnType(nextCol.type) : []
                       setFilterDrafts((prev) =>
                         prev.map((entry) =>
                           entry.id === item.id
-                            ? { ...entry, columnId: event.target.value, op: nextOps[0] ?? 'eq', value: '', valueTo: '' }
+                            ? { ...entry, columnId: nextColId, op: nextOps[0] ?? 'eq', value: '', valueTo: '' }
                             : entry,
                         ),
                       )
                     }}
                   >
-                    {filterableColumns.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}{effectiveHiddenIds.has(c.id) ? '（已隐藏）' : ''}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger size="sm" aria-label={`条件 ${idx + 1} 列`} className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {filterableColumns.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.name}{effectiveHiddenIds.has(c.id) ? '（已隐藏）' : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
 
-                  <select
-                    aria-label={`条件 ${idx + 1} 操作符`}
+                  <Select
                     value={item.op}
-                    onChange={(event) => {
-                      const nextOp = event.target.value as TableFilterOperator
+                    onValueChange={(val) => {
+                      const nextOp = val as TableFilterOperator
                       setFilterDrafts((prev) =>
                         prev.map((entry) => (entry.id === item.id ? { ...entry, op: nextOp } : entry)),
                       )
                     }}
                   >
-                    {ops.map((op) => (
-                      <option key={op} value={op}>{tableFilterOperatorLabels[op]}</option>
-                    ))}
-                  </select>
+                    <SelectTrigger size="sm" aria-label={`条件 ${idx + 1} 操作符`} className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ops.map((op) => (
+                        <SelectItem key={op} value={op}>{tableFilterOperatorLabels[op]}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
 
                   {noValue ? (
                     <span className="muted-note">无需输入值</span>
                   ) : col?.type === 'boolean' ? (
-                    <select
-                      aria-label={`条件 ${idx + 1} 值`}
+                    <Select
                       value={item.value || 'true'}
-                      onChange={(event) =>
+                      onValueChange={(val) =>
                         setFilterDrafts((prev) =>
-                          prev.map((entry) => (entry.id === item.id ? { ...entry, value: event.target.value } : entry)),
+                          prev.map((entry) => (entry.id === item.id ? { ...entry, value: val } : entry)),
                         )
                       }
                     >
-                      <option value="true">是 (true)</option>
-                      <option value="false">否 (false)</option>
-                    </select>
+                      <SelectTrigger size="sm" aria-label={`条件 ${idx + 1} 值`} className="w-full min-w-0">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="true">是 (true)</SelectItem>
+                        <SelectItem value="false">否 (false)</SelectItem>
+                      </SelectContent>
+                    </Select>
                   ) : item.op === 'between' ? (
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <input
+                    <div className="flex gap-1">
+                      <Input
                         aria-label={`条件 ${idx + 1} 起始值`}
                         placeholder="起始"
+                        className="h-7 text-xs"
                         value={item.value}
                         onChange={(event) =>
                           setFilterDrafts((prev) =>
@@ -4467,9 +4674,10 @@ export function DataTableView({
                           )
                         }
                       />
-                      <input
+                      <Input
                         aria-label={`条件 ${idx + 1} 结束值`}
                         placeholder="结束"
+                        className="h-7 text-xs"
                         value={item.valueTo}
                         onChange={(event) =>
                           setFilterDrafts((prev) =>
@@ -4479,8 +4687,9 @@ export function DataTableView({
                       />
                     </div>
                   ) : (
-                    <input
+                    <Input
                       aria-label={`条件 ${idx + 1} 值`}
+                      className="h-7 text-xs"
                       placeholder={
                         item.op === 'in' || item.op === 'has_any' || item.op === 'has_all' || item.op === 'links_to'
                           ? '多个值用逗号分隔'
@@ -4495,23 +4704,22 @@ export function DataTableView({
                     />
                   )}
 
-                  <Button
-                    variant="quiet"
-                    size="sm"
-                    className="icon-button"
+                  <UIButton
+                    variant="ghost"
+                    size="icon-sm"
                     aria-label={`移除条件 ${idx + 1}`}
                     onClick={() => setFilterDrafts((prev) => prev.filter((entry) => entry.id !== item.id))}
                   >
                     <Trash2 size={13} />
-                  </Button>
+                  </UIButton>
                 </div>
               )
             })
           )}
 
           <div className="data-table-popover-foot">
-            <Button
-              variant="quiet"
+            <UIButton
+              variant="ghost"
               size="sm"
               disabled={filterableColumns.length === 0}
               onClick={() => {
@@ -4531,11 +4739,11 @@ export function DataTableView({
               }}
             >
               <Plus size={13} />添加条件
-            </Button>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <Button variant="quiet" size="sm" onClick={clearAllFilters}>清空</Button>
-              <Button variant="quiet" size="sm" onClick={() => setFilterOpen(false)}>关闭</Button>
-              <Button variant="primary" size="sm" onClick={applyFilterDrafts}>应用筛选</Button>
+            </UIButton>
+            <div className="flex gap-1.5">
+              <UIButton variant="ghost" size="sm" onClick={clearAllFilters}>清空</UIButton>
+              <UIButton variant="ghost" size="sm" onClick={() => setFilterOpen(false)}>关闭</UIButton>
+              <UIButton variant="default" size="sm" onClick={applyFilterDrafts}>应用筛选</UIButton>
             </div>
           </div>
         </div>
@@ -4560,44 +4768,51 @@ export function DataTableView({
           ) : (
             sortDrafts.map((item, idx) => (
               <div className="data-table-sort-row" key={item.id}>
-                <select
-                  aria-label={`排序 ${idx + 1} 列`}
+                <Select
                   value={item.columnId}
-                  onChange={(event) =>
+                  onValueChange={(colId) =>
                     setSortDrafts((prev) =>
-                      prev.map((entry) => (entry.id === item.id ? { ...entry, columnId: event.target.value } : entry)),
+                      prev.map((entry) => (entry.id === item.id ? { ...entry, columnId: colId } : entry)),
                     )
                   }
                 >
-                  {sortableColumns.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}{effectiveHiddenIds.has(c.id) ? '（已隐藏）' : ''}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label={`排序 ${idx + 1} 方向`}
+                  <SelectTrigger size="sm" aria-label={`排序 ${idx + 1} 列`} className="w-full min-w-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sortableColumns.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}{effectiveHiddenIds.has(c.id) ? '（已隐藏）' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select
                   value={item.direction}
-                  onChange={(event) =>
+                  onValueChange={(dir) =>
                     setSortDrafts((prev) =>
                       prev.map((entry) =>
-                        entry.id === item.id ? { ...entry, direction: event.target.value as 'asc' | 'desc' } : entry,
+                        entry.id === item.id ? { ...entry, direction: dir as 'asc' | 'desc' } : entry,
                       ),
                     )
                   }
                 >
-                  <option value="asc">升序 (A → Z / 0 → 9)</option>
-                  <option value="desc">降序 (Z → A / 9 → 0)</option>
-                </select>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  className="icon-button"
+                  <SelectTrigger size="sm" aria-label={`排序 ${idx + 1} 方向`} className="w-full min-w-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="asc">升序 (A → Z / 0 → 9)</SelectItem>
+                    <SelectItem value="desc">降序 (Z → A / 9 → 0)</SelectItem>
+                  </SelectContent>
+                </Select>
+                <UIButton
+                  variant="ghost"
+                  size="icon-sm"
                   aria-label={`移除排序 ${idx + 1}`}
                   onClick={() => setSortDrafts((prev) => prev.filter((entry) => entry.id !== item.id))}
                 >
                   <Trash2 size={13} />
-                </Button>
+                </UIButton>
               </div>
             ))
           )}

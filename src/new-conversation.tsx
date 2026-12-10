@@ -864,9 +864,7 @@ export function NewConversationPage({
                 </Button>
               ) : null}
             </div>
-          ) : (
-            <p className="new-chat-subtitle">选择环境或直接输入需求，首条消息会自动建立对话。</p>
-          )}
+          ) : null}
         </header>
 
         {statusWarning ? <div className="new-chat-notice">{statusWarning}</div> : null}

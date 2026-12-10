@@ -147,7 +147,7 @@ describe('live conversation-first workspace', () => {
     fireEvent.change(draft, { target: { value: '切回窗口仍保留的草稿' } })
     const primary = within(document.querySelector('.primary-navigation') as HTMLElement)
     fireEvent.click(primary.getByRole('button', { name: '账户' }))
-    await screen.findByText('暂无个人访问令牌。')
+    await screen.findByText('还没有创建访问令牌。')
     fireEvent.click(within(document.querySelector('#section-account .module-main') as HTMLElement).getByRole('button', { name: '高级连接设置' }))
     const dialog = screen.getByRole('dialog', { name: '放弃未保存的修改？' }) as HTMLDialogElement
     const scope = document.querySelector('.account-scope-content') as HTMLElement
@@ -372,9 +372,9 @@ describe('live conversation-first workspace', () => {
     expect(primary.queryByRole('button', { name: '资产' })).toBeNull()
     for (const name of ['脚本', '信息', '设备', '账户']) fireEvent.click(primary.getByRole('button', { name }))
     expect(screen.queryByRole('button', { name: '机器概览' })).toBeNull()
-    expect(within(document.querySelector('#section-account') as HTMLElement).getByRole('heading', { name: '个人访问令牌', level: 2 })).toBeTruthy()
+    expect(within(document.querySelector('#section-account') as HTMLElement).getByRole('heading', { name: '访问令牌', level: 2 })).toBeTruthy()
     fireEvent.click(primary.getByRole('button', { name: '脚本' }))
-    expect(screen.getByText('选择或新建托管脚本，用于确定性自动化、定时任务与 CI/CD 执行')).toBeTruthy()
+    expect(screen.getByText('把常用的巡检、构建或定时任务写成脚本，随时一键运行或按计划自动执行。')).toBeTruthy()
     fireEvent.click(primary.getByRole('button', { name: '信息' }))
     await screen.findByRole('button', { name: /全局记忆/ })
     expect(screen.getByRole('heading', { name: '信息', level: 2 })).toBeTruthy()

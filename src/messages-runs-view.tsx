@@ -7,7 +7,6 @@ import {
   Menu,
   Pause,
   Play,
-  Plus,
   RefreshCw,
   RotateCcw,
   Square,
@@ -16,6 +15,19 @@ import {
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { FormField, SwitchControl } from './form-controls'
+import {
+  Badge,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  UIButton,
+} from '@/components/ui'
 import type {
   CreateMessageRunInput,
   MessageBatchRun,
@@ -667,82 +679,126 @@ export function MessagesRunsView({
 
   return (
     <>
-      <header className="module-toolbar messages-toolbar">
+      <header className="messages-toolbar">
         <div className="messages-toolbar-left">
           {onOpenDrawer ? (
-            <Button variant="quiet" className="icon-button module-context-toggle" aria-label="打开信息导航" onClick={onOpenDrawer}>
-              <Menu size={18} />
-            </Button>
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="module-context-toggle"
+              aria-label="打开信息导航"
+              onClick={onOpenDrawer}
+            >
+              <Menu size={16} />
+            </UIButton>
           ) : null}
           <h1>批量运行</h1>
         </div>
         <div className="messages-toolbar-actions">
-          <Button variant="quiet" size="sm" className="icon-button" aria-label="刷新批量运行" title="刷新批量运行" disabled={loading} onClick={onRefresh}>
-            <RefreshCw size={15} className={loading ? 'is-spinning' : undefined} />
-          </Button>
+          <UIButton
+            variant="ghost"
+            size="icon-sm"
+            aria-label="刷新批量运行"
+            title="刷新批量运行"
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+          </UIButton>
         </div>
       </header>
 
       <div className="messages-scroll">
         <div className="messages-detail-inner">
-          {loadError ? (
-            <Notice tone="error">
-              <span>批量运行列表加载失败：{loadError}</span>
-              <Button variant="quiet" size="sm" onClick={onRefresh}>重试</Button>
-            </Notice>
-          ) : null}
 
-          <form className="messages-card" aria-label="新建批量运行" onSubmit={(event) => void handleCreateRun(event)}>
-            <div className="messages-card-head">
-              <h2 className="messages-card-title">
-                <Plus size={15} aria-hidden="true" />
-                <span>新建批量运行（Bulk Lane 隔离调度）</span>
-              </h2>
+        {loadError ? (
+          <Notice tone="error">
+            <span>批量运行列表加载失败：{loadError}</span>
+            <UIButton variant="ghost" size="sm" onClick={onRefresh}>重试</UIButton>
+          </Notice>
+        ) : null}
+
+        {runs.length > 0 ? (
+          <section className="messages-section" aria-label="最近批量运行">
+            <div className="messages-section-head">
+              <h2>最近批次</h2>
             </div>
-
-            {createError ? <Notice tone="error">{createError}</Notice> : null}
-
-            <div className="messages-form-grid">
-              <FormField label="归属空间" required>
-                <SelectControl label="归属空间" value={scopeKey} options={scopeOptions} disabled={creating} onChange={setScopeKey} />
-              </FormField>
-              <FormField label="批次名称" htmlFor={`${formId}-name`} required>
-                <input
-                  id={`${formId}-name`}
-                  required
-                  maxLength={120}
-                  placeholder="例如：回归用例批量测试"
-                  value={name}
-                  disabled={creating}
-                  onChange={(event) => { setName(event.target.value); setCreateError(null) }}
-                />
-              </FormField>
-            </div>
-
-            <FormField label="批次来源" required>
-              <div className="segment-control" role="group" aria-label="批次来源类型">
-                <button
-                  type="button"
-                  className={sourceKind === 'table_view' ? 'is-active' : undefined}
-                  aria-pressed={sourceKind === 'table_view'}
-                  disabled={creating}
-                  onClick={() => setSourceKind('table_view')}
-                >
-                  <Table2 size={13} aria-hidden="true" />
-                  <span>数据表格视图 (table_view)</span>
-                </button>
-                <button
-                  type="button"
-                  className={sourceKind === 'manual_items' ? 'is-active' : undefined}
-                  aria-pressed={sourceKind === 'manual_items'}
-                  disabled={creating}
-                  onClick={() => setSourceKind('manual_items')}
-                >
-                  <Zap size={13} aria-hidden="true" />
-                  <span>手动条目列表 (manual_items)</span>
-                </button>
+            <div className="messages-panel">
+              <div className="messages-divided-list">
+                {runs.map((run) => {
+                  const done = run.succeededItems + run.failedItems + run.conflictItems + run.canceledItems
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      className="messages-list-row is-clickable"
+                      onClick={() => onSelectRun(run.id)}
+                    >
+                      <div className="flat-row-main">
+                        <div className="flat-row-title">
+                          <StatusDot tone={runStatusTone(run.status)} label={batchRunStatusLabels[run.status]} />
+                          <strong>{run.name}</strong>
+                          <Badge variant="secondary">{batchRunStatusLabels[run.status]}</Badge>
+                        </div>
+                        <span className="flat-row-sub">
+                          {run.sourceName || batchRunSourceKindLabels[run.sourceKind]} · {done}/{run.totalItems} 项（成功 {run.succeededItems} / 失败 {run.failedItems}
+                          {run.conflictItems > 0 ? ` / 冲突 ${run.conflictItems}` : ''}）
+                          {run.createdAt ? ` · ${time(run.createdAt)}` : ''}
+                        </span>
+                      </div>
+                      <span className="text-xs text-muted-foreground">详情</span>
+                    </button>
+                  )
+                })}
               </div>
+            </div>
+          </section>
+        ) : null}
+
+        <form className="messages-section" aria-label="新建批量运行" onSubmit={(event) => void handleCreateRun(event)}>
+          <div className="messages-section-head">
+            <h2>新建批量运行</h2>
+          </div>
+
+          <div className="messages-card">
+
+          {createError ? <Notice tone="error">{createError}</Notice> : null}
+
+          <div className="messages-form-grid">
+            <FormField label="归属空间" required>
+              <SelectControl label="归属空间" value={scopeKey} options={scopeOptions} disabled={creating} onChange={setScopeKey} />
             </FormField>
+            <FormField label="批次名称" htmlFor={`${formId}-name`} required>
+              <Input
+                id={`${formId}-name`}
+                required
+                maxLength={120}
+                placeholder="例如：回归用例批量测试"
+                value={name}
+                disabled={creating}
+                onChange={(event) => { setName(event.target.value); setCreateError(null) }}
+              />
+            </FormField>
+          </div>
+
+          <FormField label="批次来源" required>
+            <Tabs
+              className="w-fit"
+              value={sourceKind}
+              onValueChange={(v) => setSourceKind(v as 'table_view' | 'manual_items')}
+            >
+              <TabsList className="w-fit" size="sm" aria-label="批次来源类型">
+                <TabsTrigger value="table_view" disabled={creating}>
+                  <Table2 size={13} aria-hidden="true" />
+                  <span>数据表格</span>
+                </TabsTrigger>
+                <TabsTrigger value="manual_items" disabled={creating}>
+                  <Zap size={13} aria-hidden="true" />
+                  <span>手动输入条目</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </FormField>
 
             {sourceKind === 'table_view' ? (
               <>
@@ -763,13 +819,14 @@ export function MessagesRunsView({
                         }}
                       />
                     ) : (
-                      <Notice tone="info">当前空间暂无可用数据表格，可切换空间或改用「手动条目列表」。</Notice>
+                      <div className="messages-inline-empty">当前空间暂无可用数据表格</div>
                     )}
                   </FormField>
                   <FormField label="最大展开行数" htmlFor={`${formId}-limit`}>
-                    <input
+                    <Input
                       id={`${formId}-limit`}
                       type="number"
+                      className="font-mono"
                       min={1}
                       max={5000}
                       value={rowLimit}
@@ -787,7 +844,7 @@ export function MessagesRunsView({
                     setCreateError(null)
                   }}
                 >
-                  将执行结果幂等写回原数据表格（含冲突保护）
+                  把执行结果写回原数据表格
                 </SwitchControl>
 
                 {writebackEnabled && tableId ? (
@@ -810,7 +867,7 @@ export function MessagesRunsView({
                 ) : null}
               </>
             ) : (
-              <FormField label="手动条目（每行一个 itemKey 或 JSON 对象）" htmlFor={`${formId}-manual`} required>
+              <FormField label="手动条目（每行一个条目键或 JSON 对象）" htmlFor={`${formId}-manual`} required>
                 <textarea
                   id={`${formId}-manual`}
                   className="table-drawer-textarea mono"
@@ -825,15 +882,16 @@ export function MessagesRunsView({
             <div className="msg-writeback-grid">
               <FormField label="执行脚本" required>
                 {scriptOptions.length > 0 ? (
-                  <SelectControl label="执行脚本" placeholder="选择当前空间的托管脚本…" value={scriptId} options={scriptOptions} disabled={creating} onChange={setScriptId} />
+                  <SelectControl label="执行脚本" placeholder="选择当前空间的脚本…" value={scriptId} options={scriptOptions} disabled={creating} onChange={setScriptId} />
                 ) : (
-                  <Notice tone="info">当前空间暂无可用托管脚本。</Notice>
+                  <div className="messages-inline-empty">当前空间暂无可用脚本</div>
                 )}
               </FormField>
               <FormField label="并发上限" htmlFor={`${formId}-conc`}>
-                <input
+                <Input
                   id={`${formId}-conc`}
                   type="number"
+                  className="font-mono"
                   min={1}
                   max={50}
                   value={maxConcurrency}
@@ -841,57 +899,33 @@ export function MessagesRunsView({
                   onChange={(event) => setMaxConcurrency(Math.min(50, Math.max(1, Number(event.target.value) || 5)))}
                 />
               </FormField>
-              <FormField label="完成后汇总通知路由（可选）">
-                <SelectControl label="汇总通知路由" value={summaryRouteId} options={routeOptions} disabled={creating} onChange={setSummaryRouteId} />
+              <FormField label="完成后汇总通知（选填）">
+                <Select
+                  value={summaryRouteId || '__none__'}
+                  disabled={creating}
+                  onValueChange={(next) => setSummaryRouteId(next === '__none__' ? '' : next)}
+                >
+                  <SelectTrigger className="w-full" aria-label="汇总通知路由">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {routeOptions.map((opt) => (
+                      <SelectItem key={opt.value || '__none__'} value={opt.value || '__none__'}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </FormField>
             </div>
 
             <div className="messages-card-actions-end">
-              <Button type="submit" variant="primary" size="sm" disabled={submitDisabled}>
+              <UIButton type="submit" variant="default" size="sm" disabled={submitDisabled}>
                 <Play size={13} />{creating ? '启动中…' : '启动批量运行'}
-              </Button>
+              </UIButton>
             </div>
+          </div>
           </form>
-
-          <section className="messages-card" aria-label="最近批量运行">
-            <div className="messages-card-head">
-              <h2 className="messages-card-title">
-                <Zap size={15} aria-hidden="true" />
-                <span>最近批次（{runs.length}）</span>
-              </h2>
-            </div>
-            {runs.length === 0 ? (
-              <p className="muted-note">尚无批量运行记录。可从上方表单启动，或在任意数据表格工具栏点击「批量运行」快速创建。</p>
-            ) : (
-              <div className="msg-overview-cards">
-                {runs.map((run) => {
-                  const done = run.succeededItems + run.failedItems + run.conflictItems + run.canceledItems
-                  return (
-                    <button
-                      key={run.id}
-                      type="button"
-                      className="msg-overview-card"
-                      onClick={() => onSelectRun(run.id)}
-                    >
-                      <div className="msg-overview-card-head">
-                        <StatusDot tone={runStatusTone(run.status)} label={batchRunStatusLabels[run.status]} />
-                        <strong>{run.name}</strong>
-                        <span className="muted-tag">{batchRunStatusLabels[run.status]}</span>
-                      </div>
-                      <div className="msg-overview-card-meta">
-                        <span>{run.sourceName || batchRunSourceKindLabels[run.sourceKind]}</span>
-                        <span>
-                          {done}/{run.totalItems} 项（成功 {run.succeededItems} / 失败 {run.failedItems}
-                          {run.conflictItems > 0 ? ` / 版本冲突 ${run.conflictItems}` : ''}）
-                        </span>
-                        {run.createdAt ? <span>{time(run.createdAt)}</span> : null}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </section>
         </div>
       </div>
     </>

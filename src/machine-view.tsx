@@ -262,7 +262,7 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
         <span className={`status ${statusClass}`}><i aria-hidden="true" />{statusLabel}</span>
       </div>
       <div className="machine-page-actions">
-        <Button size="sm" variant={isCluster ? 'primary' : 'default'} disabled={!canCreate} onClick={() => start({ harnessId: resource.harnessId })}><Plus size={14} aria-hidden="true" />新建对话</Button>
+        <Button size="sm" variant="primary" disabled={!canCreate} onClick={() => start({ harnessId: resource.harnessId })}><Plus size={14} aria-hidden="true" />新建对话</Button>
         {isCluster && isOwner && api ? (
           <>
             <Button variant="quiet" size="sm" disabled={reconciling || machine.revoked} onClick={() => void handleReconcile()}>
@@ -292,7 +292,7 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
         {binaryOtaCapable && canManageNodeUpdate && onUpdateMachine ? (
           <Tooltip content={updateDisabledReason ?? `将 ${machine.name} 更新至 ${nodeTargetVersion}`}>
             <Button
-              variant={canTriggerNodeUpdate ? 'primary' : 'quiet'}
+              variant={canTriggerNodeUpdate ? 'default' : 'quiet'}
               size="sm"
               disabled={!canTriggerNodeUpdate}
               onClick={() => void handleOtaUpdate()}
@@ -316,45 +316,87 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
     <section className="machine-page-content" aria-label={`${machine.name} · 机器详情`}>
       <div className="machine-detail-inner" role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${section}`} tabIndex={0}>
         {section === 'details' ? <>
-          <div className="machine-detail-description"><div className="machine-detail-label">描述{isOwner && onEditDescription ? <Tooltip content="编辑机器描述"><Button variant="quiet" className="icon-button" aria-label="编辑机器描述" onClick={() => onEditDescription(machine)}><Pencil size={13} aria-hidden="true" /></Button></Tooltip> : null}</div><p>{machine.description || (isOwner ? '尚未添加描述' : '未提供')}</p></div>
           {isCluster ? (
-            <ClusterMachinePanel machine={machine} api={api} accountPools={accountPools} />
+            <>
+              <section className="machine-section" aria-label="描述">
+                <div className="machine-section-head">
+                  <h3>描述</h3>
+                  {isOwner && onEditDescription ? (
+                    <Tooltip content="编辑机器描述">
+                      <Button variant="quiet" size="sm" aria-label="编辑机器描述" onClick={() => onEditDescription(machine)}>
+                        <Pencil size={13} aria-hidden="true" />编辑描述
+                      </Button>
+                    </Tooltip>
+                  ) : null}
+                </div>
+                <div className="machine-card-panel machine-description-panel">
+                  <p className={machine.description ? undefined : 'muted-note'}>{machine.description || (isOwner ? '尚未添加描述' : '未提供')}</p>
+                </div>
+              </section>
+              <ClusterMachinePanel machine={machine} api={api} accountPools={accountPools} />
+            </>
           ) : (
             <>
               {isK8sNode && machine.k8sNodeConfig ? (
-                <section className="cluster-section k8s-node-summary-card" aria-label="K8s 常驻工作站托管信息">
-                  <div className="cluster-section-head">
+                <section className="machine-section" aria-label="K8s 常驻工作站托管信息">
+                  <div className="machine-section-head">
                     <h3>
-                      <Server size={15} aria-hidden="true" />
-                      <span>K8s 常用节点托管（常驻工作站）</span>
+                      <Server size={14} aria-hidden="true" />
+                      <span>K8s 常用节点托管</span>
                     </h3>
-                    <span className="cluster-section-meta mono">
-                      ns: {machine.k8sNodeConfig.namespace} · {machine.k8sNodeStatus?.workloadName ?? 'Deployment'} · PVC {machine.k8sNodeConfig.storageSizeGiB} GiB
+                    <span className="machine-section-meta mono">
+                      {machine.k8sNodeConfig.namespace} · {machine.k8sNodeStatus?.workloadName ?? 'Deployment'} · PVC {machine.k8sNodeConfig.storageSizeGiB} GiB
                     </span>
                   </div>
-                  <p className="cluster-reconcile-meta mono">
-                    镜像：{machine.k8sNodeConfig.image}（{machine.k8sNodeConfig.imagePullPolicy}）
-                    {machine.k8sNodeConfig.env && Object.keys(machine.k8sNodeConfig.env).length > 0
-                      ? ` · 已注入变量：${Object.keys(machine.k8sNodeConfig.env).join(', ')}`
-                      : ''}
-                  </p>
-                  {machine.k8sNodeStatus?.lastError ? <Notice tone="error">{machine.k8sNodeStatus.lastError}</Notice> : null}
+                  <div className="machine-card-panel">
+                    <dl className="machine-kv-list">
+                      <div className="machine-kv-row">
+                        <dt>容器镜像</dt>
+                        <dd className="mono">{machine.k8sNodeConfig.image}（{machine.k8sNodeConfig.imagePullPolicy}）</dd>
+                      </div>
+                      {machine.k8sNodeConfig.env && Object.keys(machine.k8sNodeConfig.env).length > 0 ? (
+                        <div className="machine-kv-row">
+                          <dt>已注入变量</dt>
+                          <dd className="mono">{Object.keys(machine.k8sNodeConfig.env).join(', ')}</dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    {machine.k8sNodeStatus?.lastError ? <div className="cluster-card-notice"><Notice tone="error">{machine.k8sNodeStatus.lastError}</Notice></div> : null}
+                  </div>
                 </section>
               ) : null}
-              <dl className="machine-info">
-                <div><dt>系统</dt><dd>{machine.os}</dd></div>
-                <div><dt>架构</dt><dd>{machine.arch}</dd></div>
-                <div>
-                  <dt>Node 版本</dt>
-                  <dd className="machine-info-version">
-                    <span className="mono">{machine.version || '未知版本'}</span>
-                    {shortCommit ? <code className="machine-commit-tag mono">{shortCommit}</code> : null}
-                    {machine.nodeChannel ? <span className="machine-channel-tag">{machine.nodeChannel}</span> : null}
-                    <span className={`node-version-badge node-version-badge-${versionBadge.tone}`}>{versionBadge.label}</span>
-                  </dd>
+              <section className="machine-section" aria-label="基本信息">
+                <div className="machine-section-head">
+                  <h3>基本信息</h3>
+                  {isOwner && onEditDescription ? (
+                    <Tooltip content="编辑机器描述">
+                      <Button variant="quiet" size="sm" aria-label="编辑机器描述" onClick={() => onEditDescription(machine)}>
+                        <Pencil size={13} aria-hidden="true" />编辑描述
+                      </Button>
+                    </Tooltip>
+                  ) : null}
                 </div>
-                <div><dt>最近连接</dt><dd>{time(machine.lastSeen)}</dd></div>
-              </dl>
+                <div className="machine-card-panel">
+                  <dl className="machine-kv-list">
+                    <div className="machine-kv-row">
+                      <dt>描述</dt>
+                      <dd className={machine.description ? 'machine-kv-prewrap' : 'muted-note'}>{machine.description || (isOwner ? '尚未添加描述' : '未提供')}</dd>
+                    </div>
+                    <div className="machine-kv-row"><dt>系统</dt><dd>{machine.os}</dd></div>
+                    <div className="machine-kv-row"><dt>架构</dt><dd>{machine.arch}</dd></div>
+                    <div className="machine-kv-row">
+                      <dt>Node 版本</dt>
+                      <dd className="machine-info-version">
+                        <span className="mono">{machine.version || '未知版本'}</span>
+                        {shortCommit ? <code className="machine-commit-tag mono">{shortCommit}</code> : null}
+                        {machine.nodeChannel ? <span className="machine-channel-tag">{machine.nodeChannel}</span> : null}
+                        <span className={`node-version-badge node-version-badge-${versionBadge.tone}`}>{versionBadge.label}</span>
+                      </dd>
+                    </div>
+                    <div className="machine-kv-row"><dt>最近连接</dt><dd>{time(machine.lastSeen)}</dd></div>
+                  </dl>
+                </div>
+              </section>
               {serverUpdating && updateStateText ? (
                 <Notice>
                   <RefreshCw size={14} className="account-spin" aria-hidden="true" />
@@ -372,20 +414,20 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
                 const disk = resolveQuotaSummary({ totalBytes: machine.storage.totalBytes, freeBytes: machine.storage.freeBytes })
                 const extraRoots = machine.storage.allowedRoots.filter((root) => root !== machine.storage!.dataRoot)
                 return (
-                  <section className="machine-resource-section" aria-label="节点存储与沙箱目录">
-                    <div className="machine-storage-card">
-                      <div className="machine-storage-head">
-                        <h3>
-                          <HardDrive size={15} aria-hidden="true" />
-                          <span>节点存储与沙箱目录</span>
-                        </h3>
-                        {machine.storageRelay ? (
-                          <span className={`storage-pill${machine.storageRelay.connected ? ' is-online' : ''}`}>
-                            <span className="storage-pill-dot" aria-hidden="true" />
-                            {machine.storageRelay.connected ? '存储通道已连接' : '存储通道未连接'}
-                          </span>
-                        ) : null}
-                      </div>
+                  <section className="machine-section" aria-label="节点存储与沙箱目录">
+                    <div className="machine-section-head">
+                      <h3>
+                        <HardDrive size={14} aria-hidden="true" />
+                        <span>节点存储与沙箱目录</span>
+                      </h3>
+                      {machine.storageRelay ? (
+                        <span className={`storage-pill${machine.storageRelay.connected ? ' is-online' : ''}`}>
+                          <span className="storage-pill-dot" aria-hidden="true" />
+                          {machine.storageRelay.connected ? '存储通道已连接' : '存储通道未连接'}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="machine-card-panel machine-storage-card">
                       {disk ? (
                         <div className="storage-capacity">
                           <div className="storage-capacity-meta">
@@ -435,10 +477,22 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
         {section !== 'details' && scopeNotice ? <div className="machine-scope-notice">{scopeNotice}</div> : null}
         <div hidden={section !== 'harnesses'}>{harnessVisited && !scopeNotice ? <HarnessesView key={`${machine.id}:${projectId}`} active={active && section === 'harnesses'} embedded lockProject hideContextControls machines={scopedMachines} projects={scopedProjects} projectDetails={projectDetails} sessions={sessions} currentUserId={currentUserId} initialMachineId={machine.id} initialProjectId={projectId} initialHarnessId={resource.harnessId} initialCwd={cwd} initialModelId={resource.modelId} onLoadProject={onLoadProject} onInspect={onInspect} onCancelInspect={onCancelInspect} onStartChat={start} onContextChange={context => onNavigate({ ...resource, ...context })} /> : null}</div>
         {section === 'directories' && !scopeNotice ? <DirectoriesView key={`${machine.id}:${projectId}`} embedded machines={scopedMachines} projects={scopedProjects} projectDetails={projectDetails} initialMachineId={machine.id} initialProjectId={projectId} onLoadProject={onLoadProject} onStartChat={start} onOpenProject={onOpenProject} onOpenMachines={onBack} /> : null}
-        {section === 'sessions' && !scopeNotice ? <div className="machine-session-list">{visibleSessions.length ? visibleSessions.map(session => {
-          const matchedHarness = machine.harnesses.find(item => item.id === session.harnessId)
-          return <button type="button" key={session.id} className="machine-session-row" onClick={() => onOpenSession(session)}><HarnessIcon harness={matchedHarness ?? { id: session.harnessId }} /><span>{session.title}<small>{matchedHarness ? harnessLabel(matchedHarness, machine.harnesses) : session.harnessId}</small></span><Status status={session.status} /><ArrowUpRight size={14} aria-hidden="true" /></button>
-        }) : <p className="muted-note">当前范围下还没有会话。</p>}</div> : null}
+        {section === 'sessions' && !scopeNotice ? (
+          visibleSessions.length ? (
+            <div className="machine-card-panel machine-session-card">
+              <div className="machine-session-list">
+                {visibleSessions.map(session => {
+                  const matchedHarness = machine.harnesses.find(item => item.id === session.harnessId)
+                  return <button type="button" key={session.id} className="machine-session-row" onClick={() => onOpenSession(session)}><HarnessIcon harness={matchedHarness ?? { id: session.harnessId }} /><span>{session.title}<small>{matchedHarness ? harnessLabel(matchedHarness, machine.harnesses) : session.harnessId}</small></span><Status status={session.status} /><ArrowUpRight size={14} aria-hidden="true" /></button>
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="machine-card-panel machine-empty-card">
+              <p className="muted-note">当前范围下还没有会话。</p>
+            </div>
+          )
+        ) : null}
       </div>
     </section>
     {clusterEditOpen && isCluster && api ? (

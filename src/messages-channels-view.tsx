@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { CheckboxControl, FieldHelpTooltip, FormField, SwitchControl } from './form-controls'
+import { Badge, Checkbox, Input, Switch, UIButton } from '@/components/ui'
 import type {
   ChannelCapabilityPreferences,
   ChannelConfig,
@@ -646,45 +647,50 @@ export function MessagesChannelsView({
                   </div>
 
                   <div className="messages-direction-toggles">
-                    <SwitchControl
-                      checked={draft.inboundEnabled}
-                      disabled={saving}
-                      onChange={(event) => setDraft({ ...draft, inboundEnabled: event.target.checked })}
-                    >
-                      接收消息 (Inbound)
-                    </SwitchControl>
-                    <SwitchControl
-                      checked={draft.outboundEnabled}
-                      disabled={saving}
-                      onChange={(event) => setDraft({ ...draft, outboundEnabled: event.target.checked })}
-                    >
-                      发送消息 (Outbound)
-                    </SwitchControl>
-                    <SwitchControl
-                      checked={draft.exclusiveInbound}
-                      disabled={saving || !draft.inboundEnabled}
-                      onChange={(event) => setDraft({ ...draft, exclusiveInbound: event.target.checked })}
-                    >
-                      独占入站长连接 (exclusiveInbound)
-                    </SwitchControl>
+                    <label className="msg-inline-switch">
+                      <Switch
+                        checked={draft.inboundEnabled}
+                        disabled={saving}
+                        onCheckedChange={(checked) => setDraft({ ...draft, inboundEnabled: checked })}
+                      />
+                      <span>接收消息</span>
+                    </label>
+                    <label className="msg-inline-switch">
+                      <Switch
+                        checked={draft.outboundEnabled}
+                        disabled={saving}
+                        onCheckedChange={(checked) => setDraft({ ...draft, outboundEnabled: checked })}
+                      />
+                      <span>发送消息</span>
+                    </label>
+                    <label className="msg-inline-switch">
+                      <Switch
+                        checked={draft.exclusiveInbound}
+                        disabled={saving || !draft.inboundEnabled}
+                        onCheckedChange={(checked) => setDraft({ ...draft, exclusiveInbound: checked })}
+                      />
+                      <span>独占入站</span>
+                    </label>
                   </div>
 
                   {selectedChannel.provider === 'feishu' ? (
                     <div className="messages-direction-toggles">
-                      <CheckboxControl
-                        checked={draft.capabilityPreferences.cardCallback ?? true}
-                        disabled={saving}
-                        onChange={(event) => updateCapabilityPreference('cardCallback', event.target.checked)}
-                      >
-                        允许卡片交互回调 (cardCallback 偏好)
-                      </CheckboxControl>
-                      <CheckboxControl
-                        checked={draft.capabilityPreferences.updateCard ?? true}
-                        disabled={saving}
-                        onChange={(event) => updateCapabilityPreference('updateCard', event.target.checked)}
-                      >
-                        允许多端卡片回写 (updateCard 偏好)
-                      </CheckboxControl>
+                      <label className="msg-inline-check">
+                        <Checkbox
+                          checked={draft.capabilityPreferences.cardCallback ?? true}
+                          disabled={saving}
+                          onCheckedChange={(checked) => updateCapabilityPreference('cardCallback', checked === true)}
+                        />
+                        <span>允许卡片交互回调</span>
+                      </label>
+                      <label className="msg-inline-check">
+                        <Checkbox
+                          checked={draft.capabilityPreferences.updateCard ?? true}
+                          disabled={saving}
+                          onCheckedChange={(checked) => updateCapabilityPreference('updateCard', checked === true)}
+                        />
+                        <span>允许多端卡片回写</span>
+                      </label>
                     </div>
                   ) : null}
                 </section>
@@ -1219,179 +1225,199 @@ export function MessagesChannelsView({
     )
   }
 
-  // Parent View: Create New Channel + Configured Channels Status Overview
+  // Parent View: Configured Channels First + Create New Channel
   return (
     <>
-      <header className="module-toolbar messages-toolbar">
+      <header className="messages-toolbar">
         <div className="messages-toolbar-left">
           {onOpenDrawer ? (
-            <Button variant="quiet" className="icon-button module-context-toggle" aria-label="打开信息导航" onClick={onOpenDrawer}>
-              <Menu size={18} />
-            </Button>
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="module-context-toggle"
+              aria-label="打开信息导航"
+              onClick={onOpenDrawer}
+            >
+              <Menu size={16} />
+            </UIButton>
           ) : null}
           <h1>收发渠道</h1>
         </div>
         <div className="messages-toolbar-actions">
-          <Button variant="quiet" size="sm" className="icon-button" aria-label="刷新渠道" title="刷新渠道" disabled={loading} onClick={onRefresh}>
-            <RefreshCw size={15} className={loading ? 'is-spinning' : undefined} />
-          </Button>
+          <UIButton
+            variant="ghost"
+            size="icon-sm"
+            aria-label="刷新渠道"
+            title="刷新渠道"
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+          </UIButton>
         </div>
       </header>
 
       <div className="messages-scroll">
         <div className="messages-detail-inner">
-          {loadError ? (
-            <Notice tone="error">
-              <span>收发渠道加载失败：{loadError}</span>
-              <Button variant="quiet" size="sm" onClick={onRefresh}>重试</Button>
-            </Notice>
-          ) : null}
 
-          <form className="messages-card" aria-label="新建收发渠道" onSubmit={(event) => void handleCreateChannel(event)}>
-            <div className="messages-card-head">
-              <h2 className="messages-card-title">
-                <Plus size={15} aria-hidden="true" />
-                <span>新建收发渠道</span>
-              </h2>
+        {loadError ? (
+          <Notice tone="error">
+            <span>收发渠道加载失败：{loadError}</span>
+            <UIButton variant="ghost" size="sm" onClick={onRefresh}>重试</UIButton>
+          </Notice>
+        ) : null}
+
+        {channels.length > 0 ? (
+          <section className="messages-section" aria-label="已建渠道状态总览">
+            <div className="messages-section-head">
+              <h2>已配置渠道</h2>
             </div>
-
-            {createError ? <Notice tone="error">{createError}</Notice> : null}
-
-            <FormField label="选择渠道类型" required>
-              <div className="channel-provider-grid" role="group" aria-label="选择渠道类型">
-                {channelProviders.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    className={`channel-provider-card${createProvider === item ? ' is-selected' : ''}`}
-                    aria-pressed={createProvider === item}
-                    disabled={creating}
-                    onClick={() => setCreateProvider(item)}
-                  >
-                    <div className="channel-provider-card-head">
-                      <ProviderIcon provider={item} size={16} />
-                      <span>{channelProviderLabels[item]}</span>
-                    </div>
-                    <p>{channelProviderDescriptions[item]}</p>
-                  </button>
-                ))}
-              </div>
-            </FormField>
-
-            <div className="messages-form-grid">
-              <FormField label="归属空间" required>
-                <SelectControl
-                  label="归属空间"
-                  value={createScopeKey}
-                  options={scopeOptions}
-                  disabled={creating}
-                  onChange={setCreateScopeKey}
-                />
-              </FormField>
-              <FormField label="渠道名称" htmlFor={`${createFormId}-name`} required>
-                <input
-                  id={`${createFormId}-name`}
-                  required
-                  maxLength={120}
-                  placeholder={`例如：研发告警 ${channelProviderLabels[createProvider]}`}
-                  value={createName}
-                  disabled={creating}
-                  onChange={(event) => {
-                    setCreateName(event.target.value)
-                    setCreateError(null)
-                  }}
-                />
-              </FormField>
-            </div>
-
-            <FormField label="说明" htmlFor={`${createFormId}-desc`}>
-              <input
-                id={`${createFormId}-desc`}
-                maxLength={240}
-                placeholder="可选，简述渠道用途"
-                value={createDesc}
-                disabled={creating}
-                onChange={(event) => setCreateDesc(event.target.value)}
-              />
-            </FormField>
-
-            <div className="messages-direction-toggles">
-              <SwitchControl checked={createInbound} disabled={creating} onChange={(event) => setCreateInbound(event.target.checked)}>
-                接收消息 (Inbound)
-              </SwitchControl>
-              <SwitchControl checked={createOutbound} disabled={creating} onChange={(event) => setCreateOutbound(event.target.checked)}>
-                发送消息 (Outbound)
-              </SwitchControl>
-              {createProvider === 'feishu' || createProvider === 'dingtalk' ? (
-                <SwitchControl checked={createStreamMode} disabled={creating} onChange={(event) => setCreateStreamMode(event.target.checked)}>
-                  长连接 / Stream 模式
-                </SwitchControl>
-              ) : null}
-              <SwitchControl checked={createExclusiveInbound} disabled={creating || !createInbound} onChange={(event) => setCreateExclusiveInbound(event.target.checked)}>
-                独占入站
-              </SwitchControl>
-            </div>
-
-            {createProvider === 'feishu' ? (
-              <div className="messages-direction-toggles">
-                <CheckboxControl
-                  checked={createCardCallbackPref ?? true}
-                  disabled={creating}
-                  onChange={(event) => setCreateCardCallbackPref(event.target.checked)}
-                >
-                  允许卡片交互回调 (cardCallback 偏好)
-                </CheckboxControl>
-                <CheckboxControl
-                  checked={createUpdateCardPref ?? true}
-                  disabled={creating}
-                  onChange={(event) => setCreateUpdateCardPref(event.target.checked)}
-                >
-                  允许多端卡片回写 (updateCard 偏好)
-                </CheckboxControl>
-              </div>
-            ) : null}
-
-            <div className="messages-card-actions-end">
-              <Button type="submit" variant="primary" size="sm" disabled={creating || !createName.trim()}>
-                <Plus size={14} />{creating ? '创建中…' : '创建渠道'}
-              </Button>
-            </div>
-          </form>
-
-          <section className="messages-card" aria-label="已建渠道状态总览">
-            <div className="messages-card-head">
-              <h2 className="messages-card-title">
-                <Send size={15} aria-hidden="true" />
-                <span>已配置渠道（{channels.length}）</span>
-              </h2>
-            </div>
-            {channels.length === 0 ? (
-              <p className="muted-note">尚未配置任何收发渠道。在上方选择飞书、钉钉、邮箱或 Webhook 即可快速创建，创建后将直接出现在左侧树节点中。</p>
-            ) : (
-              <div className="msg-overview-cards">
+            <div className="messages-panel">
+              <div className="messages-divided-list">
                 {channels.map((ch) => (
                   <button
                     key={ch.id}
                     type="button"
-                    className="msg-overview-card"
+                    className="messages-list-row is-clickable"
                     onClick={() => onSelectChannel(ch.id)}
                   >
-                    <div className="msg-overview-card-head">
-                      <ProviderIcon provider={ch.provider} size={15} />
-                      <strong>{ch.name}</strong>
-                      <StatusDot tone={channelVisualTone(ch)} label={channelStatusDotTitle(ch)} />
+                    <div className="flat-row-main">
+                      <div className="flat-row-title">
+                        <ProviderIcon provider={ch.provider} size={15} />
+                        <strong>{ch.name}</strong>
+                        <Badge variant={channelVisualTone(ch) === 'online' ? 'success' : channelVisualTone(ch) === 'error' ? 'destructive' : 'secondary'}>
+                          {channelStatusDotTitle(ch)}
+                        </Badge>
+                      </div>
+                      <span className="flat-row-sub">
+                        {channelProviderLabels[ch.provider]} · {formatScopeBadge(ch.scope, ch.projectId, projectNames)}
+                        {ch.lastError ? ` · ${ch.lastError}` : ''}
+                      </span>
                     </div>
-                    <div className="msg-overview-card-meta">
-                      <span>{channelProviderLabels[ch.provider]}</span>
-                      <span>{formatScopeBadge(ch.scope, ch.projectId, projectNames)}</span>
-                      <span>{channelStatusDotTitle(ch)}</span>
-                    </div>
-                    {ch.lastError ? <span className="msg-overview-card-err">{ch.lastError}</span> : null}
+                    <span className="text-xs text-muted-foreground">配置</span>
                   </button>
                 ))}
               </div>
-            )}
+            </div>
           </section>
+        ) : null}
+
+        <form className="messages-section" aria-label="新建收发渠道" onSubmit={(event) => void handleCreateChannel(event)}>
+          <div className="messages-section-head">
+            <h2>新建收发渠道</h2>
+          </div>
+
+          <div className="messages-card">
+
+          {createError ? <Notice tone="error">{createError}</Notice> : null}
+
+          <FormField label="渠道类型" required>
+            <div className="channel-provider-grid" role="group" aria-label="选择渠道类型">
+              {channelProviders.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={`channel-provider-card${createProvider === item ? ' is-selected' : ''}`}
+                  aria-pressed={createProvider === item}
+                  disabled={creating}
+                  onClick={() => setCreateProvider(item)}
+                >
+                  <div className="channel-provider-card-head">
+                    <ProviderIcon provider={item} size={15} />
+                    <span>{channelProviderLabels[item]}</span>
+                  </div>
+                  <p>{channelProviderDescriptions[item]}</p>
+                </button>
+              ))}
+            </div>
+          </FormField>
+
+          <div className="messages-form-grid">
+            <FormField label="归属空间" required>
+              <SelectControl
+                label="归属空间"
+                value={createScopeKey}
+                options={scopeOptions}
+                disabled={creating}
+                onChange={setCreateScopeKey}
+              />
+            </FormField>
+            <FormField label="渠道名称" htmlFor={`${createFormId}-name`} required>
+              <Input
+                id={`${createFormId}-name`}
+                required
+                maxLength={120}
+                placeholder={`例如：研发告警 ${channelProviderLabels[createProvider]}`}
+                value={createName}
+                disabled={creating}
+                onChange={(event) => {
+                  setCreateName(event.target.value)
+                  setCreateError(null)
+                }}
+              />
+            </FormField>
+          </div>
+
+          <FormField label="用途说明" htmlFor={`${createFormId}-desc`}>
+            <Input
+              id={`${createFormId}-desc`}
+              maxLength={240}
+              placeholder="写一句渠道用途（选填）"
+              value={createDesc}
+              disabled={creating}
+              onChange={(event) => setCreateDesc(event.target.value)}
+            />
+          </FormField>
+
+          <div className="messages-direction-toggles">
+            <label className="msg-inline-switch">
+              <Switch checked={createInbound} disabled={creating} onCheckedChange={setCreateInbound} />
+              <span>接收消息</span>
+            </label>
+            <label className="msg-inline-switch">
+              <Switch checked={createOutbound} disabled={creating} onCheckedChange={setCreateOutbound} />
+              <span>发送消息</span>
+            </label>
+            {createProvider === 'feishu' || createProvider === 'dingtalk' ? (
+              <label className="msg-inline-switch">
+                <Switch checked={createStreamMode} disabled={creating} onCheckedChange={setCreateStreamMode} />
+                <span>长连接接收</span>
+              </label>
+            ) : null}
+            <label className="msg-inline-switch">
+              <Switch checked={createExclusiveInbound} disabled={creating || !createInbound} onCheckedChange={setCreateExclusiveInbound} />
+              <span>独占入站</span>
+            </label>
+          </div>
+
+          {createProvider === 'feishu' ? (
+            <div className="messages-direction-toggles">
+              <label className="msg-inline-check">
+                <Checkbox
+                  checked={createCardCallbackPref ?? true}
+                  disabled={creating}
+                  onCheckedChange={(checked) => setCreateCardCallbackPref(checked === true)}
+                />
+                <span>允许卡片交互回调</span>
+              </label>
+              <label className="msg-inline-check">
+                <Checkbox
+                  checked={createUpdateCardPref ?? true}
+                  disabled={creating}
+                  onCheckedChange={(checked) => setCreateUpdateCardPref(checked === true)}
+                />
+                <span>允许多端卡片回写</span>
+              </label>
+            </div>
+          ) : null}
+
+          <div className="messages-card-actions-end">
+            <UIButton type="submit" variant="default" size="sm" disabled={creating || !createName.trim()}>
+              <Plus size={13} />{creating ? '创建中…' : '创建渠道'}
+            </UIButton>
+          </div>
+          </div>
+        </form>
         </div>
       </div>
     </>

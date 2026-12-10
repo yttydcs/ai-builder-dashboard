@@ -292,6 +292,7 @@ export function PublicTableShareView({
               table={table}
               permissions={permissions ?? undefined}
               active
+              hideHeader
               hidePresenceBar
               publicShare={adapter}
             />

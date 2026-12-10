@@ -150,6 +150,7 @@ function TableSplitPaneInner({
             permissions={permissions}
             currentUserId={currentUserId}
             active={active}
+            hideHeader
             onTableChanged={(updated) => {
               setTable(updated)
               onTableLoadedRef.current?.(updated)

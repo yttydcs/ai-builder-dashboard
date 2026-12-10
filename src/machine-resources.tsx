@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Pencil } from 'lucide-react'
 import type { Machine } from './types'
-import { Button } from './ui'
+import { Button, Tooltip } from './ui'
 import './machine-resources.css'
 
 export function memorySize(bytes: number): string {
@@ -42,62 +42,71 @@ export function MachineResourcesDetails({ machine, currentUserId, isLegacy = fal
   const cpuModel = resources?.cpuModel?.trim()
   const cpuCount = resources?.logicalCpuCount
 
-  return <>
-    <section className="machine-resource-section" aria-label="系统资源">
-      <h3>系统资源</h3>
-      <dl className="machine-info">
-        <div>
-          <dt>CPU</dt>
-          <dd>
-            {cpuModel && cpuCount !== undefined ? (
-              <>{cpuModel}<span className="machine-resource-secondary">{cpuCount} 逻辑核</span></>
-            ) : cpuModel ? (
-              cpuModel
-            ) : cpuCount !== undefined ? (
-              `${cpuCount} 逻辑核`
-            ) : (
-              '未上报'
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>内存</dt>
-          <dd>
-            {resources?.totalMemoryBytes === undefined ? '未上报' : (
-              <>
-                {memorySize(resources.totalMemoryBytes)} 总量
-                <span className="machine-resource-secondary">
-                  {resources.availableMemoryBytes === undefined ? '可用未上报' : `${memorySize(resources.availableMemoryBytes)} 可用`}
-                </span>
-              </>
-            )}
-          </dd>
-        </div>
-      </dl>
-      {sampleNotice ? <p className="machine-resource-note">{sampleNotice}</p> : null}
+  const capacityEditHint = !machine.machineSettings
+    ? '升级 Node 后可调整'
+    : !online
+      ? '机器上线后可调整'
+      : '编辑会话并发上限'
+
+  return (
+    <section className="machine-section" aria-label="系统资源">
+      <div className="machine-section-head">
+        <h3>系统资源</h3>
+        {sampleNotice ? <span className="machine-section-meta">{sampleNotice}</span> : null}
+      </div>
+      <div className="machine-card-panel">
+        <dl className="machine-kv-list">
+          <div className="machine-kv-row">
+            <dt>CPU</dt>
+            <dd>
+              {cpuModel && cpuCount !== undefined ? (
+                <>{cpuModel}<span className="machine-resource-secondary">{cpuCount} 逻辑核</span></>
+              ) : cpuModel ? (
+                cpuModel
+              ) : cpuCount !== undefined ? (
+                `${cpuCount} 逻辑核`
+              ) : (
+                '未上报'
+              )}
+            </dd>
+          </div>
+          <div className="machine-kv-row">
+            <dt>内存</dt>
+            <dd>
+              {resources?.totalMemoryBytes === undefined ? '未上报' : (
+                <>
+                  {memorySize(resources.totalMemoryBytes)} 总量
+                  <span className="machine-resource-secondary">
+                    {resources.availableMemoryBytes === undefined ? '可用未上报' : `${memorySize(resources.availableMemoryBytes)} 可用`}
+                  </span>
+                </>
+              )}
+            </dd>
+          </div>
+          <div className="machine-kv-row machine-capacity-row">
+            <dt>会话并发上限</dt>
+            <dd className="machine-capacity-value">
+              <span>{machine.capacity}</span>
+              {owner && onEditCapacity ? (
+                <Tooltip content={capacityEditHint}>
+                  <Button
+                    variant="quiet"
+                    className="icon-button"
+                    aria-label="编辑会话并发上限"
+                    disabled={!editable}
+                    onClick={() => onEditCapacity(machine)}
+                  >
+                    <Pencil size={13} aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {owner && machine.machineSettings !== true ? (
+                <span className="machine-resource-secondary">升级 Node 后可调整并发上限。</span>
+              ) : null}
+            </dd>
+          </div>
+        </dl>
+      </div>
     </section>
-    <section className="machine-resource-section" aria-label="会话并发上限">
-      <dl className="machine-info">
-        <div className="machine-capacity-row">
-          <dt>会话并发上限</dt>
-          <dd className="machine-capacity-value">
-            <span>{machine.capacity}</span>
-            {owner && onEditCapacity ? (
-              <Button
-                variant="quiet"
-                className="icon-button"
-                aria-label="编辑会话并发上限"
-                title={!machine.machineSettings ? '升级 Node 后可调整' : !online ? '机器上线后可调整' : '编辑会话并发上限'}
-                disabled={!editable}
-                onClick={() => onEditCapacity(machine)}
-              >
-                <Pencil size={13} aria-hidden="true" />
-              </Button>
-            ) : null}
-          </dd>
-        </div>
-      </dl>
-      {owner && machine.machineSettings !== true ? <p className="machine-resource-note">升级 Node 后可调整并发上限。</p> : null}
-    </section>
-  </>
+  )
 }

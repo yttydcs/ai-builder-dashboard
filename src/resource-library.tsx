@@ -565,7 +565,7 @@ function LibraryWorkspaceContent({
             <Button size="sm" variant="quiet" onClick={() => { setArchiveError(null); setArchive({ name: '', content: '', sessionId: '' }) }} disabled={busy || !limits}><Archive size={15} />保存文本产物</Button>
             <Button size="sm" onClick={() => fileInput.current?.click()} disabled={busy || !limits}><Upload size={15} />上传</Button>
           </> : (
-            <Button size="sm" variant="quiet" onClick={beginCreate} disabled={busy || createBusy || loading || !limits}><Plus size={15} />新增{configurationCategoryLabels[editorCategory]}</Button>
+            <Button size="sm" variant="primary" onClick={beginCreate} disabled={busy || createBusy || loading || !limits}><Plus size={14} />新增{configurationCategoryLabels[editorCategory]}</Button>
           )}
         </div>
       </header>
@@ -633,28 +633,46 @@ function LibraryWorkspaceContent({
         </div>
       ) : collection ? (
         <section className="configuration-collection" aria-label={`${configurationCategoryConfigLabel(editorCategory)}列表`}>
-          <div className="configuration-collection-heading"><span>{loading ? '正在读取配置…' : `${visibleEntries.length} 份配置`}</span></div>
-          <div className="configuration-collection-list">
-            {visibleEntries.length ? <div className="configuration-list-columns" aria-hidden="true"><span>名称</span><span>文件</span><span>格式</span><span>更新时间</span></div> : null}
-            {visibleEntries.map(entry => !isAsset(entry) ? (
-              <Button key={entry.id} variant="quiet" className="configuration-list-entry" disabled={busy} onClick={() => choose(entry.id, configurationCategory(entry))}>
-                <span className="configuration-list-name">
-                  <ConfigurationIcon category={configurationCategory(entry)} size={16} />
-                  <strong>{entry.name}</strong>
-                  {entry.integrationKey ? <span className="configuration-builtin-badge">平台内置</span> : null}
-                </span>
-                <span className="configuration-list-filename">{entry.filename}</span>
-                <small className="configuration-list-format">{formatLabel(entry)}</small>
-                <small className="configuration-list-updated">{time(entry.updatedAt)}</small>
-              </Button>
-            ) : null)}
-            {!visibleEntries.length && !loading ? (
-              <div className="configuration-list-empty">
-                <p>{resourceFilter ? '没有匹配的配置' : `还没有${configurationCategoryConfigLabel(editorCategory)}`}</p>
-                {!resourceFilter ? <Button variant="quiet" size="sm" disabled={busy || !limits} onClick={beginCreate}><Plus size={15} />创建第一份配置</Button> : <p className="rail-hint">试试其他名称或文件名。</p>}
+          {loading ? (
+            <div className="configuration-list-empty">
+              <p className="rail-hint">正在读取配置…</p>
+            </div>
+          ) : visibleEntries.length ? (
+            <>
+              <div className="configuration-collection-heading">
+                <h2>已配置{configurationCategoryLabels[editorCategory]}</h2>
               </div>
-            ) : null}
-          </div>
+              <div className="configuration-collection-list">
+                <div className="configuration-list-columns" aria-hidden="true"><span>名称</span><span>文件</span><span>格式</span><span>更新时间</span></div>
+                {visibleEntries.map(entry => !isAsset(entry) ? (
+                  <Button key={entry.id} variant="quiet" className="configuration-list-entry" disabled={busy} onClick={() => choose(entry.id, configurationCategory(entry))}>
+                    <span className="configuration-list-name">
+                      <ConfigurationIcon category={configurationCategory(entry)} size={16} />
+                      <strong>{entry.name}</strong>
+                      {entry.integrationKey ? <span className="configuration-builtin-badge">平台内置</span> : null}
+                    </span>
+                    <span className="configuration-list-filename">{entry.filename}</span>
+                    <small className="configuration-list-format">{formatLabel(entry)}</small>
+                    <small className="configuration-list-updated">{time(entry.updatedAt)}</small>
+                  </Button>
+                ) : null)}
+              </div>
+            </>
+          ) : (
+            <div className="configuration-list-empty">
+              <span className="configuration-list-empty-icon">
+                <ConfigurationIcon category={editorCategory} size={18} />
+              </span>
+              <p>{resourceFilter ? '没有匹配的配置' : `还没有${configurationCategoryConfigLabel(editorCategory)}`}</p>
+              {!resourceFilter ? (
+                <Button variant="default" size="sm" disabled={busy || !limits} onClick={beginCreate}>
+                  <Plus size={14} />创建第一份配置
+                </Button>
+              ) : (
+                <p className="rail-hint">试试其他名称或文件名。</p>
+              )}
+            </div>
+          )}
         </section>
       ) : configurationEditor}
       <input ref={fileInput} type="file" className="sr-only" aria-label="上传资产文件" tabIndex={-1} disabled={busy} onChange={event => void upload(event)} />

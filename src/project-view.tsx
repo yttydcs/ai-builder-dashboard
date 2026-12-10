@@ -16,7 +16,7 @@ import { DeviceIcon } from './device-icon'
 import { GitDiffModal } from './git-diff-modal'
 import { UserAvatar } from './user-avatar'
 import { buildInviteUrl, buildRepoManifestFromProbe, canCreateProjectSession, canManageProject, extractInviteTokenInput, roleDescriptions, roleLabels, sameDirectoryPath, selectCapableMachine, summarizeDirectoryLabel } from './composer-helpers'
-import { FieldHelpTooltip, FormField, SwitchControl } from './form-controls'
+import { FormField, SwitchControl } from './form-controls'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { HarnessIcon } from './harness-icon'
@@ -2068,7 +2068,6 @@ function ProjectViewInner({
                 <div className="management-section-head">
                   <div className="section-title-group">
                     <h3>代码仓库</h3>
-                    <FieldHelpTooltip content="配置单仓库或多子仓 Git 清单；自有在线机器默认在其工作目录下自动拉取并签出到主工作目录。" />
                   </div>
                   {canManage && onUpdateProject && !repoManifestLockedByCredential ? (
                     <Button size="sm" onClick={() => openRepoModal()}>
@@ -2162,7 +2161,6 @@ function ProjectViewInner({
                               <span>{probedManifestCandidate.manifest.subrepos.length} 个子仓</span>
                             </span>
                           ) : null}
-                          <FieldHelpTooltip content="导入为项目代码仓库后，其他自有在线机器无需手动绑目录即可自动克隆检出。" />
                         </div>
                       </div>
                       <div className="flat-row-actions">
@@ -2178,7 +2176,9 @@ function ProjectViewInner({
                     </div>
                   </div>
                 ) : (
-                  <p className="muted-note">尚未配置代码仓库。</p>
+                  <div className="project-empty-card">
+                    <p className="muted-note">尚未配置代码仓库。</p>
+                  </div>
                 )}
               </section>
 
@@ -2186,7 +2186,6 @@ function ProjectViewInner({
                 <div className="management-section-head">
                   <div className="section-title-group">
                     <h3>工作目录</h3>
-                    <FieldHelpTooltip content="所有自有在线机器默认自动使用机器工作目录；具备「可管理」权限的成员可单独绑定执行目录或共享机器给项目成员。" />
                   </div>
                   {canManage && onlineOwnedMachines.length > 0 ? (
                     <Button size="sm" onClick={openLocationModal}>
@@ -2201,7 +2200,9 @@ function ProjectViewInner({
                     {locations.map((loc) => renderLocationRow(loc, 'overview'))}
                   </div>
                 ) : (
-                  <p className="muted-note">未单独绑定目录，对话将自动使用在线机器的默认工作目录。</p>
+                  <div className="project-empty-card">
+                    <p className="muted-note">未单独绑定目录，对话将自动使用在线机器的默认工作目录。</p>
+                  </div>
                 )}
                 {canCreateSession && !detailPending && onlineOwnedMachines.length === 0 && !firstOnlineLocation ? (
                   <Notice tone="info">当前没有在线的可用机器，请先接入机器或启动在线节点后再运行项目对话。</Notice>
@@ -2212,7 +2213,6 @@ function ProjectViewInner({
                 <div className="management-section-head">
                   <div className="section-title-group">
                     <h3>记忆库</h3>
-                    <FieldHelpTooltip content="项目创建时自动绑定专属默认记忆库；可额外绑定其他记忆库供项目内会话联合检索。点击记忆库直接跳转查看内容。" />
                   </div>
                   {canManage && onUpdateProject ? (
                     <Button size="sm" onClick={openMemoryModal}>
@@ -2293,7 +2293,6 @@ function ProjectViewInner({
                   <div className="management-section-head">
                     <div className="section-title-group">
                       <h3>项目脚本</h3>
-                      <FieldHelpTooltip content="绑定到本项目的托管脚本与 CI/CD 任务，可直接触发运行或在工作区分屏查看实时日志。" />
                     </div>
                     {onOpenProjectScripts ? (
                       <Button variant="quiet" size="sm" onClick={() => onOpenProjectScripts(project.id)}>
@@ -2358,7 +2357,9 @@ function ProjectViewInner({
                       })}
                     </div>
                   ) : (
-                    <p className="muted-note">当前项目尚未创建脚本。</p>
+                    <div className="project-empty-card">
+                      <p className="muted-note">当前项目尚未创建脚本。</p>
+                    </div>
                   )}
                 </section>
               ) : null}
@@ -2379,9 +2380,6 @@ function ProjectViewInner({
                     </Button>
                   ) : null}
                 </div>
-                <p className="muted-note">
-                  机器始终归属个人账户；具备「可管理」权限的成员可将自己的机器关联至项目，供「可新建」及以上成员创建会话（成员离开项目时自动解绑）。
-                </p>
                 {detailPending ? (
                   <p className="muted-note" role="status">正在加载关联执行机器…</p>
                 ) : locations.length > 0 ? (
@@ -2389,7 +2387,9 @@ function ProjectViewInner({
                     {locations.map((loc) => renderLocationRow(loc, 'settings'))}
                   </div>
                 ) : (
-                  <p className="muted-note">尚未单独关联执行机器，创建会话时可使用在线自有机器的默认工作目录。</p>
+                  <div className="project-empty-card">
+                    <p className="muted-note">尚未单独关联执行机器，创建会话时可使用在线自有机器的默认工作目录。</p>
+                  </div>
                 )}
               </section>
 
@@ -2405,9 +2405,6 @@ function ProjectViewInner({
                     </Button>
                   ) : null}
                 </div>
-                <p className="muted-note">
-                  关联后，项目内「可新建」及以上成员创建的 Agent 会话可按所选策略（只读 / 需确认 / 允许执行）操作这些远程设备，无需交出设备凭据或所有权（成员离开项目时自动解绑）。
-                </p>
                 {detailPending ? (
                   <p className="muted-note" role="status">正在加载关联设备…</p>
                 ) : boundDevices.length > 0 ? (
@@ -2484,7 +2481,9 @@ function ProjectViewInner({
                     })}
                   </div>
                 ) : (
-                  <p className="muted-note">尚未关联远程设备。</p>
+                  <div className="project-empty-card">
+                    <p className="muted-note">尚未关联远程设备。</p>
+                  </div>
                 )}
               </section>
 
@@ -2493,7 +2492,6 @@ function ProjectViewInner({
                   <div className="management-section-head">
                     <div className="section-title-group">
                       <h3>常驻路由与自愈团队</h3>
-                      <FieldHelpTooltip content="在工作区左侧置顶的多级常驻智能体树，支持按角色分发事件、隔离 Worktree 委派及无损换页交接。" />
                     </div>
                     {canManage ? (
                       <div className="row-actions">
@@ -2520,7 +2518,7 @@ function ProjectViewInner({
                           </Button>
                         ) : null}
                         {onCreateResidentAgent ? (
-                          <Button variant="primary" size="sm" onClick={() => onCreateResidentAgent()}>
+                          <Button variant="default" size="sm" onClick={() => onCreateResidentAgent()}>
                             <Plus size={14} />新建常驻节点
                           </Button>
                         ) : null}
@@ -2625,9 +2623,9 @@ function ProjectViewInner({
                       ))}
                     </div>
                   ) : (
-                    <p className="muted-note">
-                      尚未配置常驻路由团队。可点击「一键初始化标准路由组」快速创建顶层项目总 Router、研发专家与排障自愈专家，或手动新建单个节点。
-                    </p>
+                    <div className="project-empty-card">
+                      <p className="muted-note">尚未配置常驻路由团队，可一键初始化标准路由组或手动新建节点。</p>
+                    </div>
                   )}
                 </section>
               ) : null}
@@ -2637,7 +2635,6 @@ function ProjectViewInner({
                   <div className="management-section-head">
                     <div className="section-title-group">
                       <h3>默认执行环境</h3>
-                      <FieldHelpTooltip content="新建项目对话时优先采用的默认机器、Harness 与模型。" />
                     </div>
                   </div>
                   <form className="project-defaults-form" onSubmit={(event) => void saveProjectDefaults(event)}>
@@ -2703,7 +2700,7 @@ function ProjectViewInner({
                         </div>
                       </FormField>
                     ) : projectSessions.length > 0 || effectiveProject.superAgentSessionId ? (
-                      <FormField className="field-block" label="常驻总控会话" hint="绑定后，投递到项目的外部连接器与定时事件将自动唤醒此会话。">
+                      <FormField className="field-block" label="常驻总控会话">
                         <SelectControl
                           label="常驻总控会话"
                           value={superAgentSessionId || NONE_OPTION}
@@ -2718,7 +2715,7 @@ function ProjectViewInner({
                     ) : null}
                     {showGitCredentialField ? (
                       <>
-                        <FormField className="field-block" label="Git 凭据" hint="托管节点拉取私有仓库时默认使用，凭据绝不写入仓库配置。">
+                        <FormField className="field-block" label="Git 凭据">
                           <SelectControl
                             label="Git 凭据"
                             value={gitCredentialId || NONE_OPTION}
@@ -2733,7 +2730,6 @@ function ProjectViewInner({
                         <div className="project-account-pools-block" aria-label="按域名匹配 Git 凭据（可选）">
                           <div className="project-account-pools-head">
                             <span className="project-account-pools-title">按域名匹配 Git 凭据（可选）</span>
-                            <FieldHelpTooltip content="多仓库跨 GitHub / 自建 GitLab 等平台时，按 host 或 host:port 指定专属凭据；未配置时自动回退到上方默认 Git 凭据。" />
                           </div>
                           {settingsGitHosts.length > 0 ? (
                             <div className="project-account-pools-grid">
@@ -2765,7 +2761,7 @@ function ProjectViewInner({
                               })}
                             </div>
                           ) : null}
-                          <div className="repo-subrepo-row">
+                          <div className="project-git-host-add">
                             <input
                               type="text"
                               className="mono"
@@ -2777,7 +2773,7 @@ function ProjectViewInner({
                             />
                             <Button
                               size="sm"
-                              variant="quiet"
+                              variant="default"
                               disabled={defaultsBusy || !customGitHostInput.trim()}
                               onClick={() => {
                                 const clean = customGitHostInput.trim().toLowerCase()
@@ -2794,7 +2790,7 @@ function ProjectViewInner({
                         </div>
                       </>
                     ) : null}
-                    <FormField className="field-block" label="默认目录隔离" hint="关闭时默认在主工作目录直接开发（复用本地依赖与缓存）；开启后新建对话默认启用独立 Git Worktree">
+                    <FormField className="field-block" label="默认目录隔离">
                       <SwitchControl
                         aria-label="默认启用独立 Worktree"
                         checked={defaultWorktree}
@@ -2807,7 +2803,7 @@ function ProjectViewInner({
                         {defaultWorktree ? '默认独立 Worktree' : '默认主目录直改'}
                       </SwitchControl>
                     </FormField>
-                    <FormField className="field-block" label="默认跳过审批" hint="新建项目对话时默认开启跳过审批，自动批准文件修改与命令执行">
+                    <FormField className="field-block" label="默认跳过审批">
                       <SwitchControl
                         aria-label="默认跳过审批"
                         checked={defaultAutoApprove}
@@ -2824,7 +2820,6 @@ function ProjectViewInner({
                       <div className="project-account-pools-block" aria-label="项目专属账号池（可选）">
                         <div className="project-account-pools-head">
                           <span className="project-account-pools-title">项目专属账号池（可选）</span>
-                          <FieldHelpTooltip content="为本项目指定按厂商生效的专属账号池；未指定时自动跟随设备槽位或集群的默认账号池绑定。" />
                         </div>
                         <div className="project-account-pools-grid">
                           {accountPoolProvidersList.map(({ provider, label, pools: providerPools }) => {
@@ -2896,7 +2891,6 @@ function ProjectViewInner({
                 <div className="management-section-head">
                   <div className="section-title-group">
                     <h3>成员</h3>
-                    <FieldHelpTooltip content="项目成员为受信任的远程执行伙伴：可管理成员可调整项目设置、管理成员与关联机器/设备，可新建成员可在项目已关联机器上新建会话，可查看成员仅可查看共享内容。" />
                   </div>
                 </div>
                 {detailPending ? (
@@ -2976,7 +2970,6 @@ function ProjectViewInner({
                   <div className="management-section-head">
                     <div className="section-title-group">
                       <h3>邀请链接</h3>
-                      <FieldHelpTooltip content="创建者与可管理成员可创建、复制和撤销项目邀请链接，支持按次数与有效期灵活控制。" />
                     </div>
                     <Button size="sm" onClick={openInviteModal}>
                       <Ticket size={14} />生成邀请链接
@@ -3050,7 +3043,9 @@ function ProjectViewInner({
                       })}
                     </div>
                   ) : (
-                    <p className="muted-note">暂无待处理或历史邀请链接。</p>
+                    <div className="project-empty-card">
+                      <p className="muted-note">暂无待处理或历史邀请链接。</p>
+                    </div>
                   )}
                 </section>
               ) : null}
@@ -3353,7 +3348,6 @@ function ProjectViewInner({
                       <span className="managed-manifest-label">免填目录路径 · 节点自动托管拉取</span>
                     )}
                   </div>
-                  <FieldHelpTooltip content="所选节点将在默认工作目录下自动准备基准仓，默认签出到主工作目录，新建会话时可按需开启独立 Git Worktree。" />
                 </div>
                 {!hasProjectRepoManifest ? (
                   repoManifestLockedByCredential ? (

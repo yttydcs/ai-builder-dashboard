@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ChangeEvent, DragEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { ChangeEvent, DragEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { Camera, RotateCcw, Trash2, Upload, UserRound } from 'lucide-react'
 import type { User } from './types'
-import { Button, Modal, Notice, Tooltip } from './ui'
+import { Modal, Notice, Tooltip } from './ui'
+import { UIButton } from '@/components/ui'
 import { useToast } from './toast'
 import { errorMessage } from './use-platform'
 import { isSafeAvatarUrl, UserAvatar } from './user-avatar'
@@ -282,12 +283,12 @@ export function AvatarEditorModal({
               <span className="avatar-zoom-value">{Math.round(zoom * 100)}%</span>
             </div>
             <div className="avatar-secondary-actions">
-              <Button variant="quiet" size="sm" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+              <UIButton variant="ghost" size="sm" disabled={busy} onClick={() => fileInputRef.current?.click()}>
                 <Upload size={14} />重新选择
-              </Button>
-              <Button variant="quiet" size="sm" disabled={busy} onClick={() => { setZoom(1); setOffset({ x: 0, y: 0 }) }}>
+              </UIButton>
+              <UIButton variant="ghost" size="sm" disabled={busy} onClick={() => { setZoom(1); setOffset({ x: 0, y: 0 }) }}>
                 <RotateCcw size={14} />重置位置
-              </Button>
+              </UIButton>
             </div>
           </div>
         ) : null}
@@ -296,19 +297,20 @@ export function AvatarEditorModal({
 
         <div className="dialog-actions">
           {user.avatar ? (
-            <Button
-              variant="quiet"
+            <UIButton
+              variant="ghost"
+              size="sm"
               className="dialog-actions-start"
               disabled={busy}
               onClick={() => void removeAvatar()}
             >
               <Trash2 size={14} />移除头像
-            </Button>
+            </UIButton>
           ) : null}
-          <Button variant="quiet" disabled={busy} onClick={close}>取消</Button>
-          <Button variant="primary" disabled={busy || !loaded} onClick={() => void saveAvatar()}>
+          <UIButton variant="ghost" disabled={busy} onClick={close}>取消</UIButton>
+          <UIButton variant="default" disabled={busy || !loaded} onClick={() => void saveAvatar()}>
             {busy ? '正在保存…' : '保存头像'}
-          </Button>
+          </UIButton>
         </div>
       </div>
     </Modal>
@@ -320,44 +322,53 @@ export function AccountProfileHeader({
   fallbackHost,
   canEditAvatar,
   onEditAvatar,
+  actions,
 }: {
   user?: User
   fallbackHost: string
   canEditAvatar: boolean
   onEditAvatar?: () => void
+  actions?: ReactNode
 }) {
   return (
     <div className="account-profile">
-      {canEditAvatar && onEditAvatar ? (
-        <Tooltip content="点击更换头像">
-          <button
-            type="button"
-            className="account-avatar-trigger"
-            aria-label="更换头像"
-            onClick={onEditAvatar}
-          >
-            {isSafeAvatarUrl(user?.avatar) ? (
-              <UserAvatar user={user} size={60} />
-            ) : (
-              <span className="account-avatar-placeholder"><UserRound size={28} strokeWidth={1.4} aria-hidden="true" /></span>
-            )}
-            <span className="account-avatar-badge" aria-hidden="true"><Camera size={12} /></span>
-          </button>
-        </Tooltip>
-      ) : (
-        <span className="account-avatar-static">
-          <UserRound size={28} strokeWidth={1.4} aria-hidden="true" />
-        </span>
-      )}
-      <div className="account-profile-meta">
-        <h2>{user?.name ?? '管理令牌直连'}</h2>
-        <p>{user?.email ?? fallbackHost}</p>
+      <div className="account-profile-identity">
         {canEditAvatar && onEditAvatar ? (
-          <Button variant="quiet" size="sm" className="account-avatar-link" onClick={onEditAvatar}>
-            <Camera size={13} aria-hidden="true" />更换头像
-          </Button>
-        ) : null}
+          <Tooltip content="点击更换头像">
+            <button
+              type="button"
+              className="account-avatar-trigger"
+              aria-label="更换头像"
+              onClick={onEditAvatar}
+            >
+              {isSafeAvatarUrl(user?.avatar) ? (
+                <UserAvatar user={user} size={60} />
+              ) : (
+                <span className="account-avatar-placeholder"><UserRound size={26} strokeWidth={1.5} aria-hidden="true" /></span>
+              )}
+              <span className="account-avatar-badge" aria-hidden="true"><Camera size={11} /></span>
+            </button>
+          </Tooltip>
+        ) : (
+          <span className="account-avatar-static">
+            <UserRound size={26} strokeWidth={1.5} aria-hidden="true" />
+          </span>
+        )}
+        <div className="account-profile-meta">
+          <h2>{user?.name ?? '管理令牌直连'}</h2>
+          <p>{user?.email ?? fallbackHost}</p>
+        </div>
       </div>
+      {(canEditAvatar && onEditAvatar) || actions ? (
+        <div className="account-profile-actions">
+          {canEditAvatar && onEditAvatar ? (
+            <UIButton variant="outline" size="sm" onClick={onEditAvatar}>
+              <Camera size={13} aria-hidden="true" />更换头像
+            </UIButton>
+          ) : null}
+          {actions}
+        </div>
+      ) : null}
     </div>
   )
 }

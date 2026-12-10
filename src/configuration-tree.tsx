@@ -181,7 +181,6 @@ export function ConfigurationTree({
             label={HARNESS_GROUP_LABEL}
             ariaLabel={HARNESS_GROUP_LABEL}
             icon={<Bot size={15} aria-hidden="true" />}
-            meta={<span className="nav-tree-count" aria-hidden="true">{cloudSkills ? cloudSkills.length + entries.filter(entry => configurationCategory(entry) !== 'skill').length : entries.length}</span>}
             expandable
             expanded={harnessGroupOpen}
             expandToggleDisabled={Boolean(query)}
@@ -198,7 +197,6 @@ export function ConfigurationTree({
                   label={label}
                   ariaLabel={label}
                   icon={<ConfigurationIcon category={group.category} size={15} />}
-                  meta={<span className="nav-tree-count" aria-hidden="true">{group.children.length}</span>}
                   selected={selection.kind === 'category' && selection.category === group.category}
                   expandable
                   expanded={group.open}

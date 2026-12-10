@@ -14,17 +14,17 @@ export const scriptExecutionModes = ['inline', 'repo'] as const
 export type ScriptExecutionMode = (typeof scriptExecutionModes)[number]
 
 export const scriptExecutionModeLabels: Record<ScriptExecutionMode, string> = {
-  inline: '纯脚本沙箱 (inline)',
-  repo: '项目代码仓库 CI/CD (repo)',
+  inline: '独立运行',
+  repo: '在代码仓库中运行',
 }
 
 export const scriptConcurrencyPolicies = ['queue', 'cancel_previous', 'parallel'] as const
 export type ScriptConcurrencyPolicy = (typeof scriptConcurrencyPolicies)[number]
 
 export const scriptConcurrencyPolicyLabels: Record<ScriptConcurrencyPolicy, string> = {
-  queue: '排队串行 (queue)',
-  cancel_previous: '取消旧任务只跑最新 (cancel_previous)',
-  parallel: '允许并行 (parallel)',
+  queue: '排队依次运行',
+  cancel_previous: '停掉旧任务，只跑最新',
+  parallel: '允许同时运行',
 }
 
 export const scriptRunStatuses = [

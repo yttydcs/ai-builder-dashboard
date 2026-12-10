@@ -107,7 +107,6 @@ describe('wide-viewport horizontal centering guardrails', () => {
     expectAutoCenteredBox('resource-library.css', '.configuration-collection')
     expectAutoCenteredBox('resource-library.css', '.configuration-detail')
     expectAutoCenteredBox('configuration-variables.css', '.configuration-variables-page')
-    expectAutoCenteredBox('account-sync.css', '.account-tabs-inner')
     expectAutoCenteredBox('account-sync.css', '.account-body')
     expectAutoCenteredBox('scripts-workspace.css', '.scripts-body')
     expectAutoCenteredBox('scripts-workspace.css', '.scripts-detail-inner')
@@ -118,22 +117,30 @@ describe('wide-viewport horizontal centering guardrails', () => {
     expectAutoCenteredBox('messages.css', '.messages-empty-card')
   })
 
-  it('aligns full-bleed headers, tab bars, and scrollable single-column panels to the centered column', () => {
-    expectCalcCenteredPadding('styles.css', '.project-standalone-header')
-    expectCalcCenteredPadding('styles.css', '.machine-page-header')
-    expectCalcCenteredPadding('private-profiles.css', '.machine-view-tabs')
+  it('keeps scrollable single-column detail tracks centered and topbars full-bleed (52px PageHeader + 44px CommandBar)', () => {
     expectCalcCenteredPadding('private-profiles.css', '.machine-detail-inner')
-    expectCalcCenteredPadding('private-profiles.css', '.device-connection-header')
-    expectCalcCenteredPadding('primary-navigation.css', '.module-toolbar')
-    expectCalcCenteredPadding('resource-library.css', '.configuration-workspace-main > .module-toolbar')
-    expectCalcCenteredPadding('account-sync.css', '.account-workspace-main > .module-toolbar')
-    expectCalcCenteredPadding('scripts-workspace.css', '.scripts-toolbar')
-    expectCalcCenteredPadding('scripts-workspace.css', '.scripts-tabs')
-    expectCalcCenteredPadding('messages.css', '.messages-toolbar')
-    expectCalcCenteredPadding('messages.css', '.messages-tabs')
-    expectCalcCenteredPadding('memory-workspace.css', '.memory-main:has(> .info-placeholder-body) > .memory-toolbar')
-    expectCalcCenteredPadding('memory-workspace.css', '.memory-main:has(> .data-table-empty-wrap) > .memory-toolbar')
     expectCalcCenteredPadding('remote-workspace.css', '.remote-kube-content')
+
+    for (const [file, selector] of [
+      ['styles.css', '.overview-topbar'],
+      ['styles.css', '.machine-page-header'],
+      ['styles.css', '.project-standalone-header'],
+      ['private-profiles.css', '.device-connection-header'],
+      ['messages.css', '.messages-toolbar'],
+    ] as const) {
+      const decls = declarationsForSelector(cssByFile[file] ?? '', selector).join('; ')
+      expect(decls, `${file} -> ${selector} should exist at top level`).not.toBe('')
+      expect(decls, `${file} -> ${selector} should use unified 52px PageHeader`).toMatch(/--page-header-height|52px/)
+    }
+
+    for (const [file, selector] of [
+      ['private-profiles.css', '.machine-view-tabs'],
+      ['account-sync.css', '.account-tabs-inner'],
+    ] as const) {
+      const decls = declarationsForSelector(cssByFile[file] ?? '', selector).join('; ')
+      expect(decls, `${file} -> ${selector} should exist at top level`).not.toBe('')
+      expect(decls).not.toMatch(/calc\(\(100%/)
+    }
   })
 
   it('does not cap machine or profile detail blocks to left-hugging 680px sub-columns inside wider centered tracks', () => {
@@ -149,13 +156,11 @@ describe('wide-viewport horizontal centering guardrails', () => {
     }
   })
 
-  it('aligns .scripts-tabs first tab pixel-for-pixel with .scripts-detail-inner on wide viewports', () => {
+  it('keeps .scripts-detail-scroll clean and .scripts-detail-inner centered with uniform horizontal padding', () => {
     const scrollDecls = declarationsForSelector(cssByFile['scripts-workspace.css'] ?? '', '.scripts-detail-scroll').join('; ')
     const innerDecls = declarationsForSelector(cssByFile['scripts-workspace.css'] ?? '', '.scripts-detail-inner').join('; ')
-    const tabsBtnDecls = declarationsForSelector(cssByFile['scripts-workspace.css'] ?? '', '.scripts-tabs button').join('; ')
     expect(scrollDecls).not.toMatch(/\bpadding\s*:/)
     expect(innerDecls).toMatch(/padding\s*:\s*\d+px\s+28px\s+\d+px/)
-    expect(tabsBtnDecls).toMatch(/padding\s*:\s*\d+px\s+0(?:\s|;|$)/)
   })
 
   it('pushes standalone public share headers flush to left and right edges without narrow center tracks', () => {

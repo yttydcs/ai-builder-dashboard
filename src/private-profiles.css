@@ -47,10 +47,108 @@
 .machine-description p { margin: 0; min-width: 0; max-width: 560px; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere }
 .machine-description .button { flex-shrink: 0 }
 .machine-back-button.button { display: none }
-.machine-view-tabs { display: flex; gap: 20px; min-width: 0; padding: 0 max(28px, calc((100% - 960px) / 2 + 28px)); border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto }
-.workspace-pane-split .machine-view-tabs { padding-inline: max(18px, calc((100% - 960px) / 2 + 18px)) }
-.machine-view-tabs > button { flex-shrink: 0; padding: 10px 2px; border: 0; border-bottom: 2px solid transparent; color: var(--muted-foreground); background: transparent; font: inherit; font-size: 13px }
+.machine-view-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 20px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+.workspace-pane-split .machine-view-tabs { padding-inline: 16px }
+.machine-view-tabs > button {
+  flex-shrink: 0;
+  padding: 10px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted-foreground);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 120ms, border-color 120ms;
+}
+.machine-view-tabs > button:hover { color: var(--foreground) }
 .machine-view-tabs > button[aria-selected=true] { color: var(--foreground); border-bottom-color: var(--foreground) }
+
+.machine-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.machine-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 24px;
+}
+.machine-section-head h2,
+.machine-section-head h3 {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.machine-section-meta {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.machine-card-panel {
+  width: 100%;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+.machine-description-panel {
+  padding: 14px 16px;
+}
+.machine-description-panel p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.machine-empty-card {
+  padding: 20px 18px;
+}
+.machine-kv-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  width: 100%;
+  font-size: 13px;
+}
+.machine-kv-row {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  gap: 8px 16px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+}
+.machine-kv-row:last-child { border-bottom: 0 }
+.machine-kv-row dt { color: var(--muted-foreground); font-size: 12.5px; font-weight: 500 }
+.machine-kv-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--foreground) }
+.machine-kv-row dd.muted-note { color: var(--muted-foreground) }
+.machine-kv-inline { display: inline-flex; align-items: center; gap: 6px }
+.machine-kv-prewrap { white-space: pre-wrap }
 .machine-info { display: grid; gap: 18px; margin: 0; width: 100%; font-size: 13px }
 .machine-info > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 16px }
 .machine-info dt, .machine-detail-label { color: var(--muted-foreground); font-size: 12px }
@@ -58,14 +156,15 @@
 .machine-detail-description { width: 100%; min-width: 0; padding-bottom: 20px; border-bottom: 1px solid var(--border) }
 .machine-detail-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px }
 .machine-detail-description p { font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0 0 }
-.machine-detail-inner { width: 100%; min-width: 0; min-height: 0; overflow-y: auto; padding: 20px max(28px, calc((100% - 960px) / 2 + 28px)) 36px; display: flex; flex-direction: column; align-items: stretch; gap: 18px }
+.machine-detail-inner { width: 100%; min-width: 0; min-height: 0; overflow-y: auto; padding: 24px max(28px, calc((100% - 960px) / 2 + 28px)) 40px; display: flex; flex-direction: column; align-items: stretch; gap: 20px }
 .workspace-pane-split .machine-detail-inner { padding: 16px max(18px, calc((100% - 960px) / 2 + 18px)) 28px }
 .machine-detail-inner > * { flex-shrink: 0 }
 .machine-context { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0 }
 .machine-context .choice-picker, .machine-context .picker-host { min-width: 0; max-width: 100% }
 .machine-detail-inner .management-page { overflow: visible; flex: none }
-.machine-detail-inner .management-inner { padding: 0; gap: 16px }
-.machine-detail-inner .machine-scope-notice, .machine-detail-inner .machine-session-list { padding: 4px 0; overflow: visible }
+.machine-detail-inner .management-inner { padding: 0; gap: 18px }
+.machine-detail-inner .machine-scope-notice { padding: 0; overflow: visible }
+.machine-detail-inner .machine-session-list { padding: 0; overflow: visible }
 .machine-disclosure { min-width: 0; border-bottom: 1px solid var(--border); padding-bottom: 12px }
 .machine-disclosure > summary, .harness-advanced > summary { display: flex; align-items: center; gap: 7px; cursor: pointer; font-size: 12px; color: var(--muted-foreground); padding: 5px 0; list-style: none }
 .machine-disclosure > summary::after, .harness-advanced > summary::after { content: '›'; margin-left: auto; font-size: 17px; line-height: 1; transform: rotate(90deg) }
@@ -86,9 +185,39 @@
 .connection-card-endpoint { font-size: 12px; color: var(--muted-foreground); margin: 18px 0; overflow-wrap: anywhere }
 .device-node-content { display: flex; flex: 1; min-width: 0; min-height: 0 }
 .device-node-content[hidden], .module-main[hidden] { display: none }
-.device-connection-header { width: 100%; padding: 14px max(28px, calc((100% - 1040px) / 2 + 28px)); border-bottom: 1px solid var(--border) }
-.device-connection-header h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.device-connection-main { background: var(--background) }
+.device-connection-header {
+  width: 100%;
+  min-height: var(--page-header-height, 52px);
+  padding: 8px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.device-connection-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.device-connection-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+.device-connection-header h1 { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .device-connection-header .module-toolbar-actions { flex: 0 1 auto; max-width: 100%; align-items: center }
+.device-connection-scroll { flex: 1; min-height: 0; overflow-y: auto }
+.device-connection-body { max-width: 960px; display: flex; flex-direction: column; gap: 20px }
+.profile-credentials-card { padding: 14px 16px }
+.profile-credentials-card .profile-list-tools { margin-bottom: 0 }
 .configuration-module-content { display: flex; flex: 1; min-width: 0; min-height: 0 }
 .configuration-module-content[hidden] { display: none }
 .profile-secret-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px }
@@ -185,21 +314,32 @@
   overflow-wrap: anywhere;
 }
 
-.cluster-metrics-grid {
+.cluster-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
 }
 
-.cluster-metric-card {
+.cluster-kpi-cell {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 11px 13px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
+  padding: 14px 16px;
+  border-right: 1px solid var(--border);
   min-width: 0;
+}
+
+.cluster-kpi-cell:last-child {
+  border-right: 0;
+}
+
+.cluster-card-notice {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.cluster-pools-card {
+  padding: 14px 16px;
 }
 
 .cluster-metric-label {
@@ -208,7 +348,7 @@
 }
 
 .cluster-metric-value {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--foreground);
   font-variant-numeric: tabular-nums;
@@ -228,10 +368,7 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 16px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 9px;
-  background: var(--surface-subtle);
+  padding: 16px 18px;
   color: var(--muted-foreground);
   font-size: 12.5px;
   line-height: 1.55;
@@ -250,8 +387,9 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--surface);
+  box-shadow: var(--shadow-xs);
   overflow: hidden;
 }
 
@@ -353,10 +491,13 @@
 }
 
 @media (max-width: 767px) {
-  .device-connection-header { padding: 12px 16px }
+  .device-connection-header { padding: 10px 14px }
   .device-connection-header .module-toolbar-actions { margin-left: 0; width: 100% }
   .machine-view-tabs { padding-inline: 14px; gap: 18px }
   .machine-detail-inner { padding: 16px 14px 24px }
+  .machine-kv-row { grid-template-columns: minmax(0, 1fr); gap: 3px }
+  .cluster-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .cluster-kpi-cell { border-bottom: 1px solid var(--border) }
   .profile-body { padding: 18px 16px }
   .profile-fields,
   .cluster-scale-grid,

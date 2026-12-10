@@ -48,7 +48,7 @@ describe('PrimaryNavigation and ScriptsWorkspace', () => {
     expect(nav.getByRole('button', { name: '自动化平台' })).toBeTruthy()
 
     expect(screen.getByRole('heading', { level: 1, name: '个人脚本' })).toBeTruthy()
-    expect(screen.getByText('选择或新建托管脚本，用于确定性自动化、定时任务与 CI/CD 执行')).toBeTruthy()
+    expect(screen.getByText('把常用的巡检、构建或定时任务写成脚本，随时一键运行或按计划自动执行。')).toBeTruthy()
 
     fireEvent.click(nav.getByRole('button', { name: '自动化平台' }))
     expect(screen.getByRole('heading', { level: 1, name: '项目脚本 · 自动化平台' })).toBeTruthy()

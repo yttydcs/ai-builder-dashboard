@@ -1,9 +1,6 @@
 .account-tokens-section {
-  margin-top: 28px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border);
   display: grid;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -13,6 +10,7 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  padding: 0 2px;
   min-width: 0;
 }
 
@@ -26,7 +24,7 @@
 
 .account-tokens-heading h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-base, 13px);
   font-weight: 600;
 }
 
@@ -40,18 +38,25 @@
 .account-tokens-limit,
 .account-tokens-empty {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-base, 13px);
   color: var(--muted-foreground);
   line-height: 1.65;
+}
+
+.account-tokens-empty {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
 }
 
 .account-token-secret-banner {
   display: grid;
   gap: 12px;
   padding: 16px;
-  border: 1px solid color-mix(in oklab, var(--success) 38%, var(--border));
-  border-radius: 10px;
-  background: var(--surface-subtle);
+  border: 1px solid color-mix(in oklch, var(--success) 38%, var(--border));
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
   min-width: 0;
 }
 
@@ -73,7 +78,7 @@
 }
 
 .account-token-secret-meta {
-  font-size: 12px;
+  font-size: var(--text-sm, 12px);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
@@ -86,25 +91,30 @@
 }
 
 .account-tokens-list {
-  display: grid;
-  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  overflow: hidden;
   min-width: 0;
 }
 
 .account-token-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px 14px;
+  gap: 5px 16px;
   align-items: center;
-  padding: 13px 15px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  padding: 14px 18px;
   background: var(--surface);
   min-width: 0;
 }
 
+.account-token-card + .account-token-card {
+  border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+}
+
 .account-token-card.is-revoked {
-  opacity: 0.65;
+  opacity: 0.56;
+  background: color-mix(in oklch, var(--surface-subtle) 55%, var(--surface));
 }
 
 .account-token-main {
@@ -116,69 +126,51 @@
 }
 
 .account-token-main strong {
-  font-size: 13.5px;
+  font-size: var(--text-base, 13px);
   font-weight: 600;
+  color: var(--foreground);
   overflow-wrap: anywhere;
 }
 
 .account-token-main code {
-  font-size: 11.5px;
+  font-size: var(--text-sm, 12px);
   color: var(--muted-foreground);
-  font-family: ui-monospace, 'Cascadia Code', monospace;
+  font-family: var(--font-mono);
 }
 
-.account-token-badges,
-.account-token-scopes {
+.account-token-badges {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
   min-width: 0;
 }
 
 .account-token-scopes {
-  grid-column: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
-.account-token-badge {
+.account-token-scope-chip {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--surface-subtle);
-  font-size: 10.5px;
   color: var(--muted-foreground);
-}
-
-.account-token-badge.is-active {
-  border-color: color-mix(in oklab, var(--success) 38%, var(--border));
-  color: var(--success);
-}
-
-.account-token-badge.is-revoked {
-  text-decoration: line-through;
-}
-
-.account-token-scope-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--border));
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--foreground);
   font-size: 11px;
-  font-weight: 500;
+  line-height: 16px;
 }
 
 .account-token-meta {
   grid-column: 1;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px 12px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: var(--text-sm, 12px);
   color: var(--muted-foreground);
   min-width: 0;
 }
@@ -186,21 +178,13 @@
 .account-token-revoke {
   grid-column: 2;
   grid-row: 1 / span 2;
-  align-self: start;
+  align-self: center;
 }
 
 .account-token-form {
   display: grid;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
-}
-
-.account-token-form input:not([type='checkbox']):not([type='radio']) {
-  min-height: 36px;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
 }
 
 .account-token-form-row {
@@ -215,8 +199,19 @@
   flex: 0 1 220px;
 }
 
-.account-token-form-row > .form-toggle {
-  min-height: 38px;
+.account-token-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-base, 13px);
+  color: var(--foreground);
+  cursor: pointer;
+  user-select: none;
+  min-height: 28px;
+}
+
+.account-token-form-row > .account-token-check {
+  min-height: 36px;
 }
 
 .account-token-form .form-field .choice-picker,
@@ -239,45 +234,44 @@
 
 .account-token-fieldset {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 0;
+  border: 0;
   min-width: 0;
 }
 
 .account-token-fieldset legend {
-  padding: 0 5px;
-  font-size: 12px;
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: var(--text-base, 13px);
   font-weight: 600;
+  color: var(--foreground);
 }
 
 .account-token-scope-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 18px;
+  gap: 8px 20px;
 }
 
 .account-token-project-list {
   display: grid;
   gap: 6px;
   padding-top: 4px;
+  padding-left: 22px;
 }
 
 @media (max-width: 767px) {
   .account-token-card {
     grid-template-columns: minmax(0, 1fr);
+    padding: 14px;
   }
 
   .account-token-revoke {
     grid-column: 1;
     grid-row: auto;
     justify-self: start;
-  }
-
-  .account-token-form input:not([type='checkbox']):not([type='radio']) {
-    font-size: 16px;
   }
 }
 

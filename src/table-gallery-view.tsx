@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { Columns2, Expand, ImageOff, Loader2, Maximize2, Minimize2, Plus } from 'lucide-react'
+import { Expand, ImageOff, Loader2, Plus } from 'lucide-react'
 import {
   extractImageRefs,
   formatCellDisplayText,
@@ -14,7 +14,7 @@ import type {
   TableSummary,
 } from './table-contract'
 import type { GalleryCardSize, GalleryImageFit } from './table-layout-helpers'
-import { Button, Tooltip } from './ui'
+import { Checkbox, Skeleton, UIButton } from '@/components/ui'
 
 export type TableGalleryPublicScopeBase = Omit<PublicTableAssetScope, 'rowId'>
 
@@ -24,14 +24,49 @@ type SelectBadge = {
   color?: string
 }
 
+const TEXT_LIKE_TITLE_TYPES = new Set(['primary_text', 'text', 'url', 'email', 'long_text'])
+
+/**
+ * Resolve a card's display title purely from table schema & visible columns:
+ * 1. Primary column value if non-empty.
+ * 2. First non-empty visible text-like column (falling back to allColumns if hidden).
+ * 3. Generic empty placeholder only when no text-like cell has content.
+ */
+function resolveCardTitle(
+  row: TableRow,
+  primaryCol: TableColumn | undefined,
+  visibleColumns: readonly TableColumn[],
+  allColumns: readonly TableColumn[],
+  numberFormats: Readonly<Record<string, TableNumberFormat>>,
+): { title: string; titleColId: string } {
+  if (primaryCol) {
+    const primaryText = formatCellDisplayText(primaryCol, row.cells[primaryCol.id], numberFormats[primaryCol.id]).trim()
+    if (primaryText) {
+      return { title: primaryText, titleColId: primaryCol.id }
+    }
+  }
+  const checked = new Set<string>(primaryCol ? [primaryCol.id] : [])
+  for (const colList of [visibleColumns, allColumns]) {
+    for (const col of colList) {
+      if (checked.has(col.id)) continue
+      checked.add(col.id)
+      if (!TEXT_LIKE_TITLE_TYPES.has(col.type)) continue
+      const candidate = formatCellDisplayText(col, row.cells[col.id], numberFormats[col.id]).trim()
+      if (candidate) {
+        return { title: candidate, titleColId: col.id }
+      }
+    }
+  }
+  return { title: '未命名行', titleColId: primaryCol?.id ?? '' }
+}
+
 function collectSelectBadges(
   row: TableRow,
   columns: readonly TableColumn[],
-  maxBadges = 4,
-): SelectBadge[] {
-  const badges: SelectBadge[] = []
+  maxVisible = 3,
+): { visible: SelectBadge[]; overflowCount: number } {
+  const all: SelectBadge[] = []
   for (const col of columns) {
-    if (badges.length >= maxBadges) break
     if (col.type !== 'single_select' && col.type !== 'multi_select') continue
     const raw = row.cells[col.id]
     if (raw === undefined || raw === null || raw === '') continue
@@ -40,27 +75,29 @@ function collectSelectBadges(
       ? (Array.isArray(raw) ? raw.map((item) => String(item)) : [])
       : [String(raw)]
     for (const id of ids) {
-      if (badges.length >= maxBadges) break
       const opt = options.find((item) => item.id === id || item.label === id)
       const label = opt?.label ?? id
       if (!label) continue
-      badges.push({ key: `${col.id}:${id}`, label, color: opt?.color })
+      all.push({ key: `${col.id}:${id}`, label, color: opt?.color })
     }
   }
-  return badges
+  return {
+    visible: all.slice(0, maxVisible),
+    overflowCount: Math.max(0, all.length - maxVisible),
+  }
 }
 
 function collectSummaryFields(
   row: TableRow,
   columns: readonly TableColumn[],
-  primaryColId: string,
+  skipColIds: ReadonlySet<string>,
   numberFormats: Readonly<Record<string, TableNumberFormat>>,
   maxFields = 2,
 ): Array<{ colId: string; name: string; value: string; isLong: boolean }> {
   const result: Array<{ colId: string; name: string; value: string; isLong: boolean }> = []
   for (const col of columns) {
     if (result.length >= maxFields) break
-    if (col.id === primaryColId) continue
+    if (skipColIds.has(col.id)) continue
     if (
       col.type === 'image' ||
       col.type === 'attachment' ||
@@ -69,13 +106,13 @@ function collectSummaryFields(
     ) {
       continue
     }
-    const text = formatCellDisplayText(col, row.cells[col.id], numberFormats[col.id])
-    if (!text.trim()) continue
+    const text = formatCellDisplayText(col, row.cells[col.id], numberFormats[col.id]).trim()
+    if (!text) continue
     result.push({
       colId: col.id,
       name: col.name,
-      value: text.trim(),
-      isLong: col.type === 'long_text' || text.trim().length > 48,
+      value: text,
+      isLong: col.type === 'long_text' || text.length > 48,
     })
   }
   return result
@@ -96,16 +133,11 @@ export function TableGalleryView({
   isPublic,
   publicScopeBase,
   selectedRowIds,
-  coverColumnId,
-  compareEnabled,
-  compareColumnId,
+  coverCol,
+  compareCol,
+  showCompare,
   cardSize,
   imageFit,
-  onCoverColumnChange,
-  onCompareToggle,
-  onCompareColumnChange,
-  onCardSizeChange,
-  onImageFitChange,
   onToggleRowSelect,
   onOpenRowDrawer,
   onOpenLightbox,
@@ -126,16 +158,11 @@ export function TableGalleryView({
   isPublic: boolean
   publicScopeBase?: TableGalleryPublicScopeBase
   selectedRowIds: ReadonlySet<string>
-  coverColumnId?: string
-  compareEnabled: boolean
-  compareColumnId?: string
+  coverCol?: TableColumn
+  compareCol?: TableColumn
+  showCompare: boolean
   cardSize: GalleryCardSize
   imageFit: GalleryImageFit
-  onCoverColumnChange: (colId: string) => void
-  onCompareToggle: (enabled: boolean) => void
-  onCompareColumnChange: (colId: string) => void
-  onCardSizeChange: (size: GalleryCardSize) => void
-  onImageFitChange: (fit: GalleryImageFit) => void
   onToggleRowSelect: (rowId: string, checked: boolean) => void
   onOpenRowDrawer: (rowId: string) => void
   onOpenLightbox: (payload: { refs: string[]; index: number; columnName: string; rowId: string }) => void
@@ -143,27 +170,10 @@ export function TableGalleryView({
   onAppendRow?: () => void
 }) {
   const sentinelRef = useRef<HTMLDivElement>(null)
-  const imageColumns = useMemo(
-    () => allColumns.filter((col) => col.type === 'image'),
-    [allColumns],
-  )
   const primaryCol = useMemo(
     () => allColumns.find((col) => col.id === table.primaryColId) ?? visibleColumns[0] ?? allColumns[0],
     [allColumns, table.primaryColId, visibleColumns],
   )
-  const coverCol = useMemo(
-    () => imageColumns.find((col) => col.id === coverColumnId) ?? imageColumns[0],
-    [imageColumns, coverColumnId],
-  )
-  const compareCandidates = useMemo(
-    () => imageColumns.filter((col) => col.id !== coverCol?.id),
-    [imageColumns, coverCol?.id],
-  )
-  const compareCol = useMemo(
-    () => compareCandidates.find((col) => col.id === compareColumnId) ?? compareCandidates[0],
-    [compareCandidates, compareColumnId],
-  )
-  const showCompare = Boolean(compareEnabled && coverCol && compareCol)
   const hasMore = rows.length < effectiveTotal
 
   useEffect(() => {
@@ -195,6 +205,7 @@ export function TableGalleryView({
     if (!firstRef) {
       return (
         <div className="data-table-gallery-empty-img" aria-label={`${col.name}：暂无图片`}>
+          {labelOverlay ? <span className="data-table-gallery-slot-label">{labelOverlay}</span> : null}
           <ImageOff size={18} aria-hidden="true" />
           <span>{labelOverlay ? `${labelOverlay} · 暂无图片` : '暂无图片'}</span>
         </div>
@@ -228,104 +239,18 @@ export function TableGalleryView({
 
   return (
     <div className="data-table-gallery-shell" aria-label={`画册视图 · ${table.name}`}>
-      <div className="data-table-gallery-bar" role="region" aria-label="画册视图选项">
-        <div className="data-table-gallery-bar-group">
-          {imageColumns.length > 0 && coverCol ? (
-            <>
-              <label className="data-table-gallery-select-wrap">
-                <span>封面</span>
-                <select
-                  aria-label="画册封面图片列"
-                  value={coverCol.id}
-                  onChange={(event) => onCoverColumnChange(event.target.value)}
-                >
-                  {imageColumns.map((col) => (
-                    <option key={col.id} value={col.id}>
-                      {col.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {compareCandidates.length > 0 ? (
-                <>
-                  <Button
-                    variant={showCompare ? 'default' : 'quiet'}
-                    size="sm"
-                    aria-pressed={showCompare}
-                    onClick={() => onCompareToggle(!showCompare)}
-                  >
-                    <Columns2 size={13} />
-                    双图对比
-                  </Button>
-                  {showCompare && compareCol && compareCandidates.length > 1 ? (
-                    <label className="data-table-gallery-select-wrap">
-                      <span>对比列</span>
-                      <select
-                        aria-label="画册对比图片列"
-                        value={compareCol.id}
-                        onChange={(event) => onCompareColumnChange(event.target.value)}
-                      >
-                        {compareCandidates.map((col) => (
-                          <option key={col.id} value={col.id}>
-                            {col.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                </>
-              ) : null}
-
-              <Tooltip content={imageFit === 'cover' ? '切换为完整适应（不裁切边缘）' : '切换为裁切铺满卡片'}>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  aria-label={imageFit === 'cover' ? '图片显示方式：铺满' : '图片显示方式：适应'}
-                  onClick={() => onImageFitChange(imageFit === 'cover' ? 'contain' : 'cover')}
-                >
-                  {imageFit === 'cover' ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
-                  {imageFit === 'cover' ? '铺满' : '适应'}
-                </Button>
-              </Tooltip>
-            </>
-          ) : (
-            <span className="data-table-gallery-hint">当前表暂无图片列，以等高卡片展示字段</span>
-          )}
-        </div>
-
-        <div className="data-table-gallery-bar-group">
-          <div className="segment-control data-table-gallery-size-switch" role="group" aria-label="画册卡片尺寸">
-            {(
-              [
-                ['sm', '小'],
-                ['md', '中'],
-                ['lg', '大'],
-              ] as const
-            ).map(([sizeId, label]) => (
-              <button
-                key={sizeId}
-                type="button"
-                className={cardSize === sizeId ? 'is-active' : undefined}
-                aria-pressed={cardSize === sizeId}
-                onClick={() => onCardSizeChange(sizeId)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
       <div className="data-table-gallery-scroll">
         {loading && rows.length === 0 ? (
-          <div className={`data-table-gallery-grid is-${cardSize}`} aria-busy="true">
+          <div className={`data-table-gallery-grid is-${cardSize}${showCompare ? ' is-compare' : ''}`} aria-busy="true">
             {Array.from({ length: 8 }, (_, idx) => (
               <div key={idx} className="data-table-gallery-card is-skeleton">
-                {imageColumns.length > 0 ? <div className="data-table-gallery-cover is-skeleton-block" /> : null}
+                {coverCol ? (
+                  <Skeleton className={`data-table-gallery-cover rounded-none${showCompare ? ' is-compare' : ''}`} />
+                ) : null}
                 <div className="data-table-gallery-body">
-                  <div className="data-table-gallery-skeleton-line is-title" />
-                  <div className="data-table-gallery-skeleton-line is-meta" />
+                  <Skeleton className="h-4 w-2/3" />
+                  <Skeleton className="h-3.5 w-1/2" />
+                  <Skeleton className="h-3 w-4/5" />
                 </div>
               </div>
             ))}
@@ -334,9 +259,9 @@ export function TableGalleryView({
           <div className="data-table-gallery-empty-state">
             <p>{hasActiveFilters ? '没有符合当前搜索或筛选条件的记录。' : '当前数据表还没有记录。'}</p>
             {!hasActiveFilters && canWriteRows && onAppendRow ? (
-              <Button variant="primary" size="sm" onClick={onAppendRow}>
+              <UIButton variant="default" size="sm" onClick={onAppendRow}>
                 <Plus size={14} />新增第一行
-              </Button>
+              </UIButton>
             ) : null}
           </div>
         ) : (
@@ -344,18 +269,19 @@ export function TableGalleryView({
             <div className={`data-table-gallery-grid is-${cardSize}${showCompare ? ' is-compare' : ''}`}>
               {rows.map((row) => {
                 const isSelected = selectedRowIds.has(row.id)
-                const titleText = primaryCol
-                  ? formatCellDisplayText(primaryCol, row.cells[primaryCol.id], numberFormats[primaryCol.id]).trim()
-                  : ''
-                const displayTitle = titleText || '未命名行'
-                const badges = collectSelectBadges(row, visibleColumns, 4)
-                const summaryFields = collectSummaryFields(
+                const { title: displayTitle, titleColId } = resolveCardTitle(
                   row,
+                  primaryCol,
                   visibleColumns,
-                  primaryCol?.id ?? '',
+                  allColumns,
                   numberFormats,
-                  2,
                 )
+                const { visible: badges, overflowCount } = collectSelectBadges(row, visibleColumns, 3)
+                const skipCols = new Set<string>()
+                if (primaryCol?.id) skipCols.add(primaryCol.id)
+                if (titleColId) skipCols.add(titleColId)
+                const summaryFields = collectSummaryFields(row, visibleColumns, skipCols, numberFormats, 2)
+                const allowTwoLineClamp = summaryFields.length === 1 && badges.length === 0
 
                 return (
                   <article
@@ -363,17 +289,16 @@ export function TableGalleryView({
                     className={`data-table-gallery-card${isSelected ? ' is-selected' : ''}${coverCol ? '' : ' is-text-only'}`}
                   >
                     {canWriteRows && !isPublic ? (
-                      <label
+                      <div
                         className={`data-table-gallery-check${isSelected ? ' is-checked' : ''}`}
                         onClick={(event) => event.stopPropagation()}
                       >
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           aria-label={`选择 ${displayTitle}`}
                           checked={isSelected}
-                          onChange={(event) => onToggleRowSelect(row.id, event.target.checked)}
+                          onCheckedChange={(checked) => onToggleRowSelect(row.id, checked === true)}
                         />
-                      </label>
+                      </div>
                     ) : null}
 
                     {coverCol ? (
@@ -429,21 +354,26 @@ export function TableGalleryView({
                               </span>
                             )
                           })}
+                          {overflowCount > 0 ? (
+                            <span className="data-table-gallery-badge is-overflow">+{overflowCount}</span>
+                          ) : null}
                         </div>
                       ) : null}
 
-                      <div className="data-table-gallery-meta">
-                        {summaryFields.map((field) => (
-                          <p
-                            key={field.colId}
-                            className={`data-table-gallery-meta-line${field.isLong ? ' is-clamp-2' : ''}`}
-                            title={`${field.name}：${field.value}`}
-                          >
-                            <span className="data-table-gallery-meta-key">{field.name}</span>
-                            <span className="data-table-gallery-meta-val">{field.value}</span>
-                          </p>
-                        ))}
-                      </div>
+                      {summaryFields.length > 0 ? (
+                        <div className="data-table-gallery-meta">
+                          {summaryFields.map((field) => (
+                            <p
+                              key={field.colId}
+                              className={`data-table-gallery-meta-line${allowTwoLineClamp && field.isLong ? ' is-clamp-2' : ''}`}
+                              title={`${field.name}：${field.value}`}
+                            >
+                              <span className="data-table-gallery-meta-key">{field.name}</span>
+                              <span className="data-table-gallery-meta-val">{field.value}</span>
+                            </p>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                   </article>
                 )
@@ -452,8 +382,8 @@ export function TableGalleryView({
 
             {hasMore ? (
               <div ref={sentinelRef} className="data-table-gallery-more">
-                <Button
-                  variant="quiet"
+                <UIButton
+                  variant="ghost"
                   size="sm"
                   disabled={Boolean(loadingMore)}
                   onClick={() => onLoadMore?.()}
@@ -462,7 +392,7 @@ export function TableGalleryView({
                   {loadingMore
                     ? '正在加载更多…'
                     : `加载更多（已加载 ${rows.length.toLocaleString('zh-CN')} / ${effectiveTotal.toLocaleString('zh-CN')} 条）`}
-                </Button>
+                </UIButton>
               </div>
             ) : null}
           </>

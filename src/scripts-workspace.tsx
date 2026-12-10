@@ -19,13 +19,12 @@ import {
   RefreshCw,
   Save,
   Search,
-  SlidersHorizontal,
   Terminal,
   Trash2,
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { ContentEditor } from './content-editor'
-import { CheckboxControl, FieldHelpTooltip, FormField, SwitchControl } from './form-controls'
+import { FormField } from './form-controls'
 import { MachineIcon } from './machine-icon'
 import type { EventSource } from './message-contract'
 import { NavTree, NavTreeItem } from './nav-tree'
@@ -68,6 +67,19 @@ import type { ChoiceOption } from './select-control'
 import { EnsureToastProvider, useToast } from './toast'
 import type { Machine, Project } from './types'
 import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, PresenceDot, Tooltip, time } from './ui'
+import {
+  Badge,
+  Checkbox,
+  Input,
+  Separator,
+  Skeleton,
+  Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+  UIButton,
+} from '@/components/ui'
 import { errorMessage } from './use-platform'
 import './scripts-workspace.css'
 
@@ -206,10 +218,10 @@ function serializeDraftForDirty(draft: ScriptEditorDraft): string {
 function buildMachineOptions(machines: readonly Machine[]): ChoiceOption<string>[] {
   const activeMachines = machines.filter((m) => !m.revoked)
   return [
-    { value: AUTO_SCRIPT_MACHINE, label: '自动选择可用节点' },
+    { value: AUTO_SCRIPT_MACHINE, label: '自动分配在线设备' },
     ...activeMachines.map((machine) => {
       const online = machine.online && !machine.revoked
-      const kindTag = machine.kind === 'kubernetes_cluster' ? 'K8s 弹性集群' : machine.k8sNodeConfig ? 'K8s 常用节点' : '物理/常驻节点'
+      const kindTag = machine.kind === 'kubernetes_cluster' ? '弹性集群' : machine.k8sNodeConfig ? '常用节点' : '常驻设备'
       return {
         value: machine.id,
         label: machine.name,
@@ -304,14 +316,14 @@ function CreateScriptModal({
     <Modal title={`新建脚本 · ${scopeLabel}`} close={onClose} preventClose={busy}>
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
-        <FormField label="脚本名称" htmlFor={`${formId}-name`} required>
-          <input
+        <FormField label="名称" htmlFor={`${formId}-name`} required>
+          <Input
             id={`${formId}-name`}
             autoFocus
             required
             maxLength={120}
             disabled={busy}
-            placeholder="例如：每日报表同步、PR 构建检查"
+            placeholder="例如：每日报表同步、环境巡检"
             value={name}
             onChange={(event) => {
               setName(event.target.value)
@@ -319,23 +331,23 @@ function CreateScriptModal({
             }}
           />
         </FormField>
-        <FormField label="说明" htmlFor={`${formId}-desc`}>
-          <input
+        <FormField label="用途说明" htmlFor={`${formId}-desc`}>
+          <Input
             id={`${formId}-desc`}
             maxLength={240}
             disabled={busy}
-            placeholder="可选，简述脚本用途"
+            placeholder="写一句脚本用途（选填）"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
         </FormField>
         <div className="scripts-form-grid">
-          <FormField label="运行环境" required>
-            <SelectControl label="运行环境" value={runtime} options={runtimeOptions} disabled={busy} onChange={setRuntime} />
+          <FormField label="运行语言" required>
+            <SelectControl label="运行语言" value={runtime} options={runtimeOptions} disabled={busy} onChange={setRuntime} />
           </FormField>
-          <FormField label="执行模式" required>
+          <FormField label="运行方式" required>
             <SelectControl
-              label="执行模式"
+              label="运行方式"
               value={executionMode}
               options={modeOptions}
               disabled={busy}
@@ -344,8 +356,8 @@ function CreateScriptModal({
           </FormField>
         </div>
         {scope === 'project' && executionMode === 'repo' ? (
-          <FormField label="默认分支（可选）" htmlFor={`${formId}-branch`} hint="留空时使用项目仓库默认分支">
-            <input
+          <FormField label="默认分支（选填）" htmlFor={`${formId}-branch`} hint="留空时使用项目仓库默认分支">
+            <Input
               id={`${formId}-branch`}
               maxLength={120}
               disabled={busy}
@@ -356,12 +368,12 @@ function CreateScriptModal({
           </FormField>
         ) : null}
         <div className="scripts-form-grid">
-          <FormField label="目标节点">
-            <SelectControl label="目标节点" value={machineId} options={machineOptions} disabled={busy} onChange={setMachineId} />
+          <FormField label="运行设备">
+            <SelectControl label="运行设备" value={machineId} options={machineOptions} disabled={busy} onChange={setMachineId} />
           </FormField>
-          <FormField label="并发策略">
+          <FormField label="重复触发时">
             <SelectControl
-              label="并发策略"
+              label="重复触发时"
               value={concurrencyPolicy}
               options={concurrencyOptions}
               disabled={busy}
@@ -370,10 +382,10 @@ function CreateScriptModal({
           </FormField>
         </div>
         <div className="dialog-actions">
-          <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
-            {busy ? '创建中…' : '创建脚本'}
-          </Button>
+          <UIButton variant="ghost" disabled={busy} onClick={onClose}>取消</UIButton>
+          <UIButton type="submit" variant="default" disabled={busy || !name.trim()}>
+            {busy ? '创建中…' : '创建'}
+          </UIButton>
         </div>
       </form>
     </Modal>
@@ -409,7 +421,7 @@ function RunScriptModal({
       try {
         parsedInput = JSON.parse(trimmed)
       } catch {
-        setError('测试输入必须为合法 JSON，或留空。')
+        setError('传入参数需要是合法的 JSON 格式，也可以留空。')
         return
       }
     }
@@ -430,17 +442,17 @@ function RunScriptModal({
   }
 
   return (
-    <Modal title={`运行脚本 · ${script.name}`} close={onClose} preventClose={busy}>
+    <Modal title={`运行 · ${script.name}`} close={onClose} preventClose={busy}>
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <FormField
-          label="测试 JSON 输入（可选）"
+          label="传入参数（JSON，选填）"
           htmlFor={`${formId}-input`}
-          hint="运行时将注入环境变量 AIB_SCRIPT_INPUT"
+          hint="运行时会通过环境变量 AIB_SCRIPT_INPUT 传给脚本"
         >
-          <textarea
+          <Textarea
             id={`${formId}-input`}
-            className="script-run-modal-textarea"
+            className="min-h-[112px] font-mono text-xs"
             placeholder={'{\n  "dryRun": true\n}'}
             value={inputJson}
             disabled={busy}
@@ -451,24 +463,24 @@ function RunScriptModal({
           />
         </FormField>
         {script.executionMode === 'repo' ? (
-          <FormField label="运行分支（可选）" htmlFor={`${formId}-branch`}>
-            <input
+          <FormField label="运行分支（选填）" htmlFor={`${formId}-branch`}>
+            <Input
               id={`${formId}-branch`}
-              placeholder="默认分支"
+              placeholder="留空则使用默认分支"
               value={branch}
               disabled={busy}
               onChange={(event) => setBranch(event.target.value)}
             />
           </FormField>
         ) : null}
-        <FormField label="目标节点">
-          <SelectControl label="目标节点" value={machineId} options={machineOptions} disabled={busy} onChange={setMachineId} />
+        <FormField label="运行设备">
+          <SelectControl label="运行设备" value={machineId} options={machineOptions} disabled={busy} onChange={setMachineId} />
         </FormField>
         <div className="dialog-actions">
-          <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy}>
-            <Play size={14} />{busy ? '正在启动…' : '立即运行'}
-          </Button>
+          <UIButton variant="ghost" disabled={busy} onClick={onClose}>取消</UIButton>
+          <UIButton type="submit" variant="default" disabled={busy}>
+            <Play size={14} />{busy ? '正在启动…' : '开始运行'}
+          </UIButton>
         </div>
       </form>
     </Modal>
@@ -698,7 +710,7 @@ function ScriptsWorkspaceInner({
         (detail?.scope === 'project' && detail.projectId && source.projectId === detail.projectId),
     )
     const options: ChoiceOption<string>[] = [
-      { value: NO_FAILURE_SOURCE, label: '不触发事件（默认）' },
+      { value: NO_FAILURE_SOURCE, label: '不通知（默认）' },
       ...relevant.map((source) => ({
         value: source.id,
         label: source.name,
@@ -806,15 +818,15 @@ function ScriptsWorkspaceInner({
       const label = row.label.trim()
       if (!id && !label) continue
       if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
-        setDetailError(`里程碑标识「${id || '(空)'}」无效，仅允许字母、数字、下划线与连字符。`)
+        setDetailError(`步骤标识「${id || '(空)'}」格式无效，仅允许字母、数字、下划线和连字符。`)
         return
       }
       if (!label) {
-        setDetailError(`请为里程碑「${id}」填写显示名称。`)
+        setDetailError(`请为步骤「${id}」填写名称。`)
         return
       }
       if (seenMilestones.has(id)) {
-        setDetailError(`里程碑标识「${id}」重复。`)
+        setDetailError(`步骤标识「${id}」重复。`)
         return
       }
       seenMilestones.add(id)
@@ -1020,7 +1032,6 @@ function ScriptsWorkspaceInner({
             expandToggleDisabled={hasQuery}
             onToggle={() => setPersonalOpen((open) => !open)}
             selected={selection.kind === 'personal' && !selection.scriptId}
-            meta={filteredPersonal.length > 0 ? <span className="nav-tree-count">{filteredPersonal.length}</span> : undefined}
             actions={
               api ? (
                 <Button
@@ -1073,7 +1084,6 @@ function ScriptsWorkspaceInner({
               if (filteredProjectEntries.length > 0) setProjectsOpen(true)
               requestSelection({ kind: 'project' })
             }}
-            meta={filteredProjectEntries.length > 0 ? <span className="nav-tree-count">{filteredProjectEntries.length}</span> : undefined}
           >
             {filteredProjectEntries.map(({ project, scripts: projScripts }) => {
               const canCreateProj = Boolean(api) && ['owner', 'admin', 'editor'].includes(project.myRole)
@@ -1090,7 +1100,6 @@ function ScriptsWorkspaceInner({
                   expandToggleDisabled={hasQuery}
                   onToggle={() => setOpenProjectNodes((prev) => ({ ...prev, [project.id]: !expanded }))}
                   selected={selection.kind === 'project' && selection.projectId === project.id && !selection.scriptId}
-                  meta={projScripts.length > 0 ? <span className="nav-tree-count">{projScripts.length}</span> : undefined}
                   actions={
                     canCreateProj ? (
                       <Button
@@ -1153,627 +1162,659 @@ function ScriptsWorkspaceInner({
       <main className="module-main scripts-main" aria-label="脚本">
         {selectedScriptId && api ? (
           <>
-            <header className="module-toolbar scripts-toolbar">
-              <div className="scripts-toolbar-left">
-                <Button
-                  variant="quiet"
-                  className="icon-button module-context-toggle"
+            <header className="scripts-header">
+              <div className="scripts-header-left">
+                <UIButton
+                  variant="ghost"
+                  size="icon-sm"
+                  className="module-context-toggle"
                   aria-label="打开脚本导航"
                   onClick={() => setDrawer(true)}
                 >
-                  <Menu size={18} />
-                </Button>
-                <div className="scripts-toolbar-heading">
-                  <h1>{detail?.name ?? '加载脚本…'}</h1>
+                  <Menu size={16} />
+                </UIButton>
+                <div className="scripts-header-heading">
+                  <h1 title={detail?.name ?? '加载脚本…'}>{detail?.name ?? '加载脚本…'}</h1>
                   {detail ? (
                     <>
-                      <span className="muted-tag">{scriptRuntimeLabels[detail.runtime]}</span>
-                      <span className="muted-tag">
-                        {detail.executionMode === 'repo' ? 'CI/CD 仓库' : '沙箱脚本'}
-                      </span>
+                      <Badge variant="secondary">{scriptRuntimeLabels[detail.runtime]}</Badge>
+                      <Badge variant="secondary">
+                        {detail.executionMode === 'repo' ? '仓库内运行' : '独立运行'}
+                      </Badge>
                       {detail.cronEnabled && detail.cronExpr ? (
-                        <span className="role-pill">
+                        <Badge variant="outline" className="font-mono">
                           <Clock size={11} aria-hidden="true" />
                           {detail.cronExpr}
-                        </span>
+                        </Badge>
                       ) : null}
                       {!permissions.canEdit ? (
-                        <span className="info-readonly-badge">
+                        <Badge variant="secondary" className="rounded-full">
                           <Lock size={11} aria-hidden="true" />
                           只读
-                        </span>
+                        </Badge>
                       ) : null}
                     </>
                   ) : null}
                 </div>
               </div>
 
-              <div className="scripts-toolbar-actions">
+              <div className="scripts-header-actions">
+                <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'editor' | 'runs')}>
+                  <TabsList size="sm" aria-label="脚本视图切换">
+                    <TabsTrigger value="editor" id={`${tabId}-editor`}>
+                      <Code2 size={13} aria-hidden="true" />
+                      <span>配置与代码</span>
+                    </TabsTrigger>
+                    <TabsTrigger value="runs" id={`${tabId}-runs`}>
+                      <History size={13} aria-hidden="true" />
+                      <span>运行记录</span>
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+                <Separator orientation="vertical" className="h-4 mx-0.5" />
                 {detail && permissions.canRun ? (
-                  <Button variant="default" size="sm" disabled={saving} onClick={() => setRunModalOpen(true)}>
-                    <Play size={13} />试运行 / 立即运行
-                  </Button>
+                  <UIButton variant="outline" size="sm" disabled={saving} onClick={() => setRunModalOpen(true)}>
+                    <Play size={13} />运行
+                  </UIButton>
                 ) : null}
                 {detail && permissions.canEdit ? (
                   <>
-                    <Button variant="primary" size="sm" disabled={saving || !dirty} onClick={() => void handleSave()}>
+                    <UIButton variant="default" size="sm" disabled={saving || !dirty} onClick={() => void handleSave()}>
                       <Save size={13} />{saving ? '保存中…' : '保存'}
-                    </Button>
-                    <Button
-                      variant="quiet"
-                      size="sm"
-                      className="icon-button"
-                      aria-label="删除脚本"
-                      title="删除脚本"
-                      disabled={saving || deleting}
-                      onClick={() => setDeleteConfirmOpen(true)}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
+                    </UIButton>
+                    <Tooltip content="删除脚本">
+                      <UIButton
+                        variant="ghost"
+                        size="icon-sm"
+                        className="hover:text-destructive"
+                        aria-label="删除脚本"
+                        disabled={saving || deleting}
+                        onClick={() => setDeleteConfirmOpen(true)}
+                      >
+                        <Trash2 size={14} />
+                      </UIButton>
+                    </Tooltip>
                   </>
                 ) : null}
               </div>
             </header>
 
-            <div className="scripts-tabs" role="tablist" aria-label="脚本视图切换">
-              <button
-                type="button"
-                role="tab"
-                id={`${tabId}-editor`}
-                aria-selected={activeTab === 'editor'}
-                aria-controls={`${tabId}-panel`}
-                onClick={() => setActiveTab('editor')}
+            {activeTab === 'runs' && detail ? (
+              <div
+                className="scripts-runs-stage"
+                role="tabpanel"
+                id={`${tabId}-panel`}
+                aria-labelledby={`${tabId}-runs`}
               >
-                <Code2 size={14} aria-hidden="true" />
-                <span>代码与配置</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id={`${tabId}-runs`}
-                aria-selected={activeTab === 'runs'}
-                aria-controls={`${tabId}-panel`}
-                onClick={() => setActiveTab('runs')}
-              >
-                <History size={14} aria-hidden="true" />
-                <span>运行记录与日志</span>
-              </button>
-            </div>
-
-            <div
-              className="scripts-detail-scroll"
-              role="tabpanel"
-              id={`${tabId}-panel`}
-              aria-labelledby={`${tabId}-${activeTab}`}
-            >
-              <div className="scripts-detail-inner">
-                {detailError ? <Notice tone="error">{detailError}</Notice> : null}
-
-                {detailLoading && !detail ? (
-                  <p className="muted-note" role="status">正在加载脚本详情…</p>
-                ) : activeTab === 'editor' && detail && draft ? (
-                  <>
-                    <section className="scripts-section-card" aria-label="脚本基础信息与运行配置">
-                      <div className="scripts-section-head">
-                        <h2 className="scripts-section-title">
-                          <SlidersHorizontal size={14} aria-hidden="true" />
-                          <span>基础与执行配置</span>
-                        </h2>
-                        <span className="muted-tag">v{detail.version}</span>
-                      </div>
-
-                      <div className="scripts-form-grid">
-                        <FormField label="脚本名称" htmlFor={`${formId}-name`} required>
-                          <input
-                            id={`${formId}-name`}
-                            value={draft.name}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                          />
-                        </FormField>
-                        <FormField label="说明" htmlFor={`${formId}-desc`}>
-                          <input
-                            id={`${formId}-desc`}
-                            placeholder="简述脚本用途"
-                            value={draft.description}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(event) => setDraft({ ...draft, description: event.target.value })}
-                          />
-                        </FormField>
-
-                        <FormField label="运行环境">
-                          <SelectControl
-                            label="运行环境"
-                            value={draft.runtime}
-                            options={runtimeOptions}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(runtime) => setDraft({ ...draft, runtime })}
-                          />
-                        </FormField>
-
-                        <FormField
-                          label="执行模式"
-                          hint="repo 模式在项目代码仓库签出目录中执行，适用于构建、测试与 CI/CD"
+                <aside className="scripts-runs-sidebar" aria-label="运行记录列表区域">
+                  <div className="scripts-runs-sidebar-head">
+                    <h2>运行记录</h2>
+                    <div className="flex items-center gap-1">
+                      <Tooltip content="刷新记录">
+                        <UIButton
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="刷新记录"
+                          disabled={runsLoading}
+                          onClick={() => setRunsRevision((n) => n + 1)}
                         >
-                          <SelectControl
-                            label="执行模式"
-                            value={draft.executionMode}
-                            options={detail.scope === 'project' ? executionModeOptions : executionModeOptions.filter((o) => o.value === 'inline')}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(executionMode) => setDraft({ ...draft, executionMode })}
-                          />
-                        </FormField>
+                          <RefreshCw size={13} className={runsLoading ? 'is-spinning' : undefined} />
+                        </UIButton>
+                      </Tooltip>
+                    </div>
+                  </div>
 
-                        {detail.scope === 'project' && draft.executionMode === 'repo' ? (
-                          <FormField label="默认分支（可选）" htmlFor={`${formId}-branch`}>
-                            <input
-                              id={`${formId}-branch`}
-                              placeholder="留空则使用仓库默认分支"
-                              value={draft.branch}
+                  {runsError ? (
+                    <div className="p-3">
+                      <Notice tone="error">{runsError}</Notice>
+                    </div>
+                  ) : null}
+
+                  {runsLoading && runs.length === 0 ? (
+                    <div className="flex flex-col gap-2 p-3" role="status" aria-label="正在加载运行记录">
+                      <Skeleton className="h-14 w-full rounded-lg" />
+                      <Skeleton className="h-14 w-full rounded-lg" />
+                      <Skeleton className="h-14 w-full rounded-lg" />
+                    </div>
+                  ) : runs.length === 0 ? (
+                    <div className="p-4 text-xs leading-relaxed text-muted-foreground">
+                      还没有运行记录，点击右上角「运行」试一下。
+                    </div>
+                  ) : (
+                    <div className="scripts-runs-list" role="listbox" aria-label="运行记录列表">
+                      {runs.map((run) => {
+                        const selected = selectedRun?.id === run.id
+                        return (
+                          <button
+                            key={run.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className={`scripts-run-item${selected ? ' is-selected' : ''}`}
+                            onClick={() => setSelectedRunId(run.id)}
+                          >
+                            <div className="scripts-run-item-top">
+                              <ScriptStatusBadge status={run.status} />
+                              <Badge variant="secondary">{scriptRunTriggerLabels[run.trigger]}</Badge>
+                            </div>
+                            <div className="scripts-run-item-meta">
+                              {run.machineName || run.machineId ? (
+                                <span>
+                                  <Monitor size={11} aria-hidden="true" /> {run.machineName || run.machineId}
+                                </span>
+                              ) : null}
+                              {run.commitSha ? (
+                                <span className="font-mono">
+                                  <GitCommitHorizontal size={11} aria-hidden="true" /> {run.commitSha.slice(0, 7)}
+                                </span>
+                              ) : run.branch ? (
+                                <span>
+                                  <GitBranch size={11} aria-hidden="true" /> {run.branch}
+                                </span>
+                              ) : null}
+                              <span className="tabular-nums">{formatRunDuration(run)}</span>
+                              {run.createdAt ? <span>{time(run.createdAt)}</span> : null}
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </aside>
+
+                <div className="scripts-runs-console-pane">
+                  {selectedRun ? (
+                    <ScriptRunLogViewer
+                      api={api}
+                      run={selectedRun}
+                      active={active && activeTab === 'runs'}
+                      canCancel={permissions.canRun}
+                      onRunUpdated={handleRunUpdated}
+                      onOpenInSplitPane={onOpenRunInWorkspace}
+                    />
+                  ) : (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-muted-foreground">
+                      <Terminal size={24} strokeWidth={1.5} aria-hidden="true" />
+                      <p className="m-0 text-sm font-medium text-foreground">
+                        {runs.length > 0 ? '点左侧一条记录查看日志' : '还没有运行日志'}
+                      </p>
+                      <p className="m-0 text-xs">每次运行的进度、输出内容和退出码都会保存在这里。</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div
+                className="scripts-detail-scroll"
+                role="tabpanel"
+                id={`${tabId}-panel`}
+                aria-labelledby={`${tabId}-editor`}
+              >
+                <div className="scripts-detail-inner">
+                  {detailError ? <Notice tone="error">{detailError}</Notice> : null}
+
+                  {detailLoading && !detail ? (
+                    <div className="flex flex-col gap-4 py-2" role="status" aria-label="正在加载脚本详情">
+                      <Skeleton className="h-6 w-48" />
+                      <div className="scripts-form-grid">
+                        <Skeleton className="h-9 w-full" />
+                        <Skeleton className="h-9 w-full" />
+                        <Skeleton className="h-9 w-full" />
+                        <Skeleton className="h-9 w-full" />
+                      </div>
+                      <Skeleton className="h-56 w-full" />
+                    </div>
+                  ) : detail && draft ? (
+                    <>
+                      <section className="scripts-section" aria-label="基本设置">
+                        <div className="scripts-section-head">
+                          <h2 className="scripts-section-title">基本设置</h2>
+                          <Badge variant="secondary" className="font-mono">v{detail.version}</Badge>
+                        </div>
+
+                        <div className="scripts-panel">
+                        <div className="scripts-form-grid">
+                          <FormField label="名称" htmlFor={`${formId}-name`} required>
+                            <Input
+                              id={`${formId}-name`}
+                              value={draft.name}
                               disabled={!permissions.canEdit || saving}
-                              onChange={(event) => setDraft({ ...draft, branch: event.target.value })}
+                              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
                             />
                           </FormField>
-                        ) : null}
 
-                        <FormField label="目标执行节点">
-                          <SelectControl
-                            label="目标执行节点"
-                            value={draft.machineId}
-                            options={machineOptions}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(machineId) => setDraft({ ...draft, machineId })}
-                          />
-                        </FormField>
+                          <FormField label="运行语言">
+                            <SelectControl
+                              label="运行语言"
+                              value={draft.runtime}
+                              options={runtimeOptions}
+                              disabled={!permissions.canEdit || saving}
+                              onChange={(runtime) => setDraft({ ...draft, runtime })}
+                            />
+                          </FormField>
 
-                        <FormField
-                          label="并发策略"
-                          hint="定时或事件高频触发时决定同一脚本并发任务的处理方式"
-                        >
-                          <SelectControl
-                            label="并发策略"
-                            value={draft.concurrencyPolicy}
-                            options={concurrencyOptions}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(concurrencyPolicy) => setDraft({ ...draft, concurrencyPolicy })}
-                          />
-                        </FormField>
-
-                        <FormField
-                          label="超时时间（秒）"
-                          htmlFor={`${formId}-timeout`}
-                          hint={`${SCRIPT_TIMEOUT_MIN_SECONDS} 至 ${SCRIPT_TIMEOUT_MAX_SECONDS} 秒`}
-                        >
-                          <input
-                            id={`${formId}-timeout`}
-                            type="number"
-                            min={SCRIPT_TIMEOUT_MIN_SECONDS}
-                            max={SCRIPT_TIMEOUT_MAX_SECONDS}
-                            value={draft.timeoutSeconds}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })}
-                          />
-                        </FormField>
-
-                        <FormField
-                          label="失败时触发事件源"
-                          hint="脚本运行失败或超时时自动向该事件源发布告警事件，便于串联飞书/钉钉通知或自动修复会话"
-                        >
-                          <SelectControl
-                            label="失败时触发事件源"
-                            value={draft.onFailureSourceId}
-                            options={failureSourceOptions}
-                            disabled={!permissions.canEdit || saving}
-                            onChange={(onFailureSourceId) => setDraft({ ...draft, onFailureSourceId })}
-                          />
-                        </FormField>
-                      </div>
-                    </section>
-
-                    <section className="scripts-section-card" aria-label="定时计划">
-                      <div className="scripts-section-head">
-                        <h2 className="scripts-section-title">
-                          <Clock size={14} aria-hidden="true" />
-                          <span>定时计划 (Cron)</span>
-                        </h2>
-                        <SwitchControl
-                          checked={draft.cronEnabled}
-                          disabled={!permissions.canEdit || saving}
-                          onChange={(event) => setDraft({ ...draft, cronEnabled: event.target.checked })}
-                        >
-                          启用定时执行
-                        </SwitchControl>
-                      </div>
-
-                      {draft.cronEnabled ? (
-                        <>
-                          <div className="scripts-form-grid">
-                            <FormField label="Cron 表达式（5 段）" htmlFor={`${formId}-cron`} required>
-                              <input
-                                id={`${formId}-cron`}
-                                className="mono"
-                                placeholder="0 9 * * *"
-                                value={draft.cronExpr}
+                          <div className="scripts-span-full">
+                            <FormField label="用途说明" htmlFor={`${formId}-desc`}>
+                              <Input
+                                id={`${formId}-desc`}
+                                placeholder="写一句脚本用途（选填）"
+                                value={draft.description}
                                 disabled={!permissions.canEdit || saving}
-                                onChange={(event) => setDraft({ ...draft, cronExpr: event.target.value })}
+                                onChange={(event) => setDraft({ ...draft, description: event.target.value })}
                               />
                             </FormField>
-                            <FormField label="时区">
+                          </div>
+
+                          <FormField label="运行方式">
+                            <SelectControl
+                              label="运行方式"
+                              value={draft.executionMode}
+                              options={detail.scope === 'project' ? executionModeOptions : executionModeOptions.filter((o) => o.value === 'inline')}
+                              disabled={!permissions.canEdit || saving}
+                              onChange={(executionMode) => setDraft({ ...draft, executionMode })}
+                            />
+                          </FormField>
+
+                          <FormField label="运行设备">
+                            <SelectControl
+                              label="运行设备"
+                              value={draft.machineId}
+                              options={machineOptions}
+                              disabled={!permissions.canEdit || saving}
+                              onChange={(machineId) => setDraft({ ...draft, machineId })}
+                            />
+                          </FormField>
+
+                          <FormField label="重复触发时">
+                            <SelectControl
+                              label="重复触发时"
+                              value={draft.concurrencyPolicy}
+                              options={concurrencyOptions}
+                              disabled={!permissions.canEdit || saving}
+                              onChange={(concurrencyPolicy) => setDraft({ ...draft, concurrencyPolicy })}
+                            />
+                          </FormField>
+
+                          <FormField label="超时限制（秒）" htmlFor={`${formId}-timeout`}>
+                            <Input
+                              id={`${formId}-timeout`}
+                              type="number"
+                              className="font-mono"
+                              min={SCRIPT_TIMEOUT_MIN_SECONDS}
+                              max={SCRIPT_TIMEOUT_MAX_SECONDS}
+                              value={draft.timeoutSeconds}
+                              disabled={!permissions.canEdit || saving}
+                              onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })}
+                            />
+                          </FormField>
+
+                          {detail.scope === 'project' && draft.executionMode === 'repo' ? (
+                            <FormField label="默认分支（选填）" htmlFor={`${formId}-branch`}>
+                              <Input
+                                id={`${formId}-branch`}
+                                placeholder="留空则使用仓库默认分支"
+                                value={draft.branch}
+                                disabled={!permissions.canEdit || saving}
+                                onChange={(event) => setDraft({ ...draft, branch: event.target.value })}
+                              />
+                            </FormField>
+                          ) : null}
+
+                          <div className={detail.scope === 'project' && draft.executionMode === 'repo' ? undefined : 'scripts-span-full'}>
+                            <FormField label="失败时通知">
                               <SelectControl
-                                label="时区"
-                                value={draft.cronTz}
-                                options={timezoneOptions}
+                                label="失败时通知"
+                                value={draft.onFailureSourceId}
+                                options={failureSourceOptions}
                                 disabled={!permissions.canEdit || saving}
-                                onChange={(cronTz) => setDraft({ ...draft, cronTz })}
+                                onChange={(onFailureSourceId) => setDraft({ ...draft, onFailureSourceId })}
                               />
                             </FormField>
                           </div>
-                          <div className="scripts-cron-presets" role="group" aria-label="常用 Cron 预设">
-                            {CRON_PRESETS.map((preset) => (
-                              <button
-                                key={preset.expr}
-                                type="button"
-                                className="scripts-cron-preset-btn"
-                                disabled={!permissions.canEdit || saving}
-                                onClick={() => setDraft({ ...draft, cronExpr: preset.expr })}
-                              >
-                                {preset.label} ({preset.expr})
-                              </button>
-                            ))}
-                          </div>
-                        </>
-                      ) : null}
-                    </section>
+                        </div>
+                        </div>
+                      </section>
 
-                    <section className="scripts-section-card" aria-label="加密环境变量">
-                      <div className="scripts-section-head">
-                        <div className="section-title-group">
+                      <section className="scripts-section" aria-label="运行与触发">
+                        <div className="scripts-section-head">
+                          <h2 className="scripts-section-title">运行与触发</h2>
+                        </div>
+                        <div className="scripts-grouped-panel">
+                      <section className="scripts-grouped-section" aria-label="定时运行">
+                        <div className="scripts-section-head">
+                          <h2 className="scripts-section-title">
+                            <Clock size={14} aria-hidden="true" />
+                            <span>定时运行</span>
+                          </h2>
+                          <div className="inline-flex items-center gap-2">
+                            <Switch
+                              id={`${formId}-cron-switch`}
+                              checked={draft.cronEnabled}
+                              disabled={!permissions.canEdit || saving}
+                              onCheckedChange={(checked) => setDraft({ ...draft, cronEnabled: checked })}
+                            />
+                            <label
+                              htmlFor={`${formId}-cron-switch`}
+                              className="cursor-pointer select-none text-xs font-medium text-foreground"
+                            >
+                              开启定时
+                            </label>
+                          </div>
+                        </div>
+
+                        {draft.cronEnabled ? (
+                          <>
+                            <div className="scripts-form-grid">
+                              <FormField label="执行周期（Cron）" htmlFor={`${formId}-cron`} required>
+                                <Input
+                                  id={`${formId}-cron`}
+                                  className="font-mono"
+                                  placeholder="例如：0 9 * * *"
+                                  value={draft.cronExpr}
+                                  disabled={!permissions.canEdit || saving}
+                                  onChange={(event) => setDraft({ ...draft, cronExpr: event.target.value })}
+                                />
+                              </FormField>
+                              <FormField label="时区">
+                                <SelectControl
+                                  label="时区"
+                                  value={draft.cronTz}
+                                  options={timezoneOptions}
+                                  disabled={!permissions.canEdit || saving}
+                                  onChange={(cronTz) => setDraft({ ...draft, cronTz })}
+                                />
+                              </FormField>
+                            </div>
+                            <div className="scripts-cron-presets" role="group" aria-label="常用定时预设">
+                              {CRON_PRESETS.map((preset) => (
+                                <UIButton
+                                  key={preset.expr}
+                                  variant="outline"
+                                  size="xs"
+                                  title={`Cron: ${preset.expr}`}
+                                  className="rounded-full font-normal text-muted-foreground hover:text-foreground"
+                                  disabled={!permissions.canEdit || saving}
+                                  onClick={() => setDraft({ ...draft, cronExpr: preset.expr })}
+                                >
+                                  {preset.label}
+                                </UIButton>
+                              ))}
+                            </div>
+                          </>
+                        ) : null}
+                      </section>
+
+                      <section className="scripts-grouped-section" aria-label="环境变量">
+                        <div className="scripts-section-head">
                           <h2 className="scripts-section-title">
                             <KeyRound size={14} aria-hidden="true" />
                             <span>环境变量</span>
                           </h2>
-                          <FieldHelpTooltip content="标记为加密的变量仅在服务端密文存储，执行时安全注入进程环境，保存后不回显明文。" />
+                          {permissions.canEdit ? (
+                            <UIButton
+                              variant="ghost"
+                              size="sm"
+                              disabled={saving}
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  envVars: [
+                                    ...draft.envVars,
+                                    {
+                                      rowKey: `env-new-${Date.now()}-${draft.envVars.length}`,
+                                      key: '',
+                                      value: '',
+                                      isSecret: false,
+                                      hadSavedSecret: false,
+                                      valueEdited: true,
+                                      revealed: false,
+                                    },
+                                  ],
+                                })
+                              }
+                            >
+                              <Plus size={13} />添加变量
+                            </UIButton>
+                          ) : null}
                         </div>
-                        {permissions.canEdit ? (
-                          <Button
-                            variant="quiet"
-                            size="sm"
-                            disabled={saving}
-                            onClick={() =>
-                              setDraft({
-                                ...draft,
-                                envVars: [
-                                  ...draft.envVars,
-                                  {
-                                    rowKey: `env-new-${Date.now()}-${draft.envVars.length}`,
-                                    key: '',
-                                    value: '',
-                                    isSecret: false,
-                                    hadSavedSecret: false,
-                                    valueEdited: true,
-                                    revealed: false,
-                                  },
-                                ],
-                              })
-                            }
-                          >
-                            <Plus size={13} />添加变量
-                          </Button>
-                        ) : null}
-                      </div>
 
-                      {draft.envVars.length > 0 ? (
-                        <div className="scripts-env-list">
-                          {draft.envVars.map((row, idx) => (
-                            <div className="scripts-env-row" key={row.rowKey}>
-                              <input
-                                aria-label={`环境变量名 ${idx + 1}`}
-                                className="mono"
-                                placeholder="ENV_KEY"
-                                value={row.key}
-                                disabled={!permissions.canEdit || saving}
-                                onChange={(event) => {
-                                  const key = event.target.value
-                                  setDraft({
-                                    ...draft,
-                                    envVars: draft.envVars.map((item) => (item.rowKey === row.rowKey ? { ...item, key } : item)),
-                                  })
-                                }}
-                              />
-                              <div className="scripts-env-value-wrap">
-                                <input
-                                  aria-label={`环境变量值 ${idx + 1}`}
-                                  type={row.isSecret && !row.revealed ? 'password' : 'text'}
-                                  placeholder={row.hadSavedSecret && !row.valueEdited ? '已加密保存（留空保持不变）' : '变量值'}
-                                  value={row.value}
+                        {draft.envVars.length > 0 ? (
+                          <div className="scripts-env-list">
+                            {draft.envVars.map((row, idx) => (
+                              <div className="scripts-env-row" key={row.rowKey}>
+                                <Input
+                                  aria-label={`环境变量名 ${idx + 1}`}
+                                  className="font-mono text-xs"
+                                  placeholder="变量名，例如 API_BASE"
+                                  value={row.key}
                                   disabled={!permissions.canEdit || saving}
                                   onChange={(event) => {
-                                    const value = event.target.value
+                                    const key = event.target.value
                                     setDraft({
                                       ...draft,
-                                      envVars: draft.envVars.map((item) =>
-                                        item.rowKey === row.rowKey ? { ...item, value, valueEdited: true } : item,
-                                      ),
+                                      envVars: draft.envVars.map((item) => (item.rowKey === row.rowKey ? { ...item, key } : item)),
                                     })
                                   }}
                                 />
-                                {row.isSecret ? (
-                                  <Button
-                                    variant="quiet"
-                                    size="sm"
-                                    className="icon-button"
-                                    aria-label={row.revealed ? `隐藏变量 ${idx + 1} 明文` : `显示变量 ${idx + 1} 明文`}
-                                    title={row.revealed ? '隐藏明文' : '显示明文'}
-                                    onClick={() =>
+                                <div className="scripts-env-value-wrap">
+                                  <Input
+                                    aria-label={`环境变量值 ${idx + 1}`}
+                                    type={row.isSecret && !row.revealed ? 'password' : 'text'}
+                                    className="text-xs"
+                                    placeholder={row.hadSavedSecret && !row.valueEdited ? '已加密保存，留空则不修改' : '变量值'}
+                                    value={row.value}
+                                    disabled={!permissions.canEdit || saving}
+                                    onChange={(event) => {
+                                      const value = event.target.value
                                       setDraft({
                                         ...draft,
                                         envVars: draft.envVars.map((item) =>
-                                          item.rowKey === row.rowKey ? { ...item, revealed: !item.revealed } : item,
+                                          item.rowKey === row.rowKey ? { ...item, value, valueEdited: true } : item,
                                         ),
+                                      })
+                                    }}
+                                  />
+                                  {row.isSecret ? (
+                                    <Tooltip content={row.revealed ? '隐藏明文' : '显示明文'}>
+                                      <UIButton
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        aria-label={row.revealed ? `隐藏变量 ${idx + 1} 明文` : `显示变量 ${idx + 1} 明文`}
+                                        onClick={() =>
+                                          setDraft({
+                                            ...draft,
+                                            envVars: draft.envVars.map((item) =>
+                                              item.rowKey === row.rowKey ? { ...item, revealed: !item.revealed } : item,
+                                            ),
+                                          })
+                                        }
+                                      >
+                                        {row.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                      </UIButton>
+                                    </Tooltip>
+                                  ) : null}
+                                </div>
+                                <div className="inline-flex items-center gap-1.5 px-1">
+                                  <Checkbox
+                                    id={`${formId}-env-secret-${row.rowKey}`}
+                                    checked={row.isSecret}
+                                    disabled={!permissions.canEdit || saving}
+                                    onCheckedChange={(checked) => {
+                                      const isSecret = checked === true
+                                      setDraft({
+                                        ...draft,
+                                        envVars: draft.envVars.map((item) =>
+                                          item.rowKey === row.rowKey ? { ...item, isSecret, valueEdited: true } : item,
+                                        ),
+                                      })
+                                    }}
+                                  />
+                                  <label
+                                    htmlFor={`${formId}-env-secret-${row.rowKey}`}
+                                    className="cursor-pointer select-none text-xs text-muted-foreground whitespace-nowrap"
+                                  >
+                                    加密
+                                  </label>
+                                </div>
+                                {permissions.canEdit ? (
+                                  <UIButton
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="hover:text-destructive"
+                                    aria-label={`删除变量 ${idx + 1}`}
+                                    disabled={saving}
+                                    onClick={() =>
+                                      setDraft({
+                                        ...draft,
+                                        envVars: draft.envVars.filter((item) => item.rowKey !== row.rowKey),
                                       })
                                     }
                                   >
-                                    {row.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-                                  </Button>
+                                    <Trash2 size={13} />
+                                  </UIButton>
                                 ) : null}
                               </div>
-                              <CheckboxControl
-                                checked={row.isSecret}
-                                disabled={!permissions.canEdit || saving}
-                                onChange={(event) => {
-                                  const isSecret = event.target.checked
-                                  setDraft({
-                                    ...draft,
-                                    envVars: draft.envVars.map((item) =>
-                                      item.rowKey === row.rowKey ? { ...item, isSecret, valueEdited: true } : item,
-                                    ),
-                                  })
-                                }}
-                              >
-                                加密
-                              </CheckboxControl>
-                              {permissions.canEdit ? (
-                                <Button
-                                  variant="quiet"
-                                  size="sm"
-                                  className="icon-button"
-                                  aria-label={`删除变量 ${idx + 1}`}
-                                  disabled={saving}
-                                  onClick={() =>
-                                    setDraft({
-                                      ...draft,
-                                      envVars: draft.envVars.filter((item) => item.rowKey !== row.rowKey),
-                                    })
-                                  }
-                                >
-                                  <Trash2 size={13} />
-                                </Button>
-                              ) : null}
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="muted-note">暂无自定义环境变量。</p>
-                      )}
-                    </section>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="muted-note">还没有添加环境变量</p>
+                        )}
+                      </section>
 
-                    <section className="scripts-section-card" aria-label="执行里程碑">
-                      <div className="scripts-section-head">
-                        <div className="scripts-section-title-group">
+                      <section className="scripts-grouped-section" aria-label="运行步骤">
+                        <div className="scripts-section-head">
                           <h2 className="scripts-section-title">
-                            <span>执行里程碑</span>
+                            <span>运行步骤</span>
                           </h2>
-                          <FieldHelpTooltip content="可选：预定义脚本阶段标识与名称。脚本运行时可通过 aib script progress --step <id> 或在标准输出打印 ::aib:progress JSON 实时上报进度，聊天卡片与运行面板将同步展示。" />
+                          {permissions.canEdit ? (
+                            <UIButton
+                              variant="ghost"
+                              size="sm"
+                              disabled={saving || draft.milestones.length >= 20}
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  milestones: [
+                                    ...draft.milestones,
+                                    {
+                                      rowKey: `ms-new-${Date.now()}-${draft.milestones.length}`,
+                                      id: '',
+                                      label: '',
+                                    },
+                                  ],
+                                })
+                              }
+                            >
+                              <Plus size={13} />添加步骤
+                            </UIButton>
+                          ) : null}
                         </div>
-                        {permissions.canEdit ? (
-                          <Button
-                            variant="quiet"
-                            size="sm"
-                            disabled={saving || draft.milestones.length >= 20}
-                            onClick={() =>
-                              setDraft({
-                                ...draft,
-                                milestones: [
-                                  ...draft.milestones,
-                                  {
-                                    rowKey: `ms-new-${Date.now()}-${draft.milestones.length}`,
-                                    id: '',
-                                    label: '',
-                                  },
-                                ],
-                              })
-                            }
-                          >
-                            <Plus size={13} />添加里程碑
-                          </Button>
-                        ) : null}
-                      </div>
 
-                      {draft.milestones.length > 0 ? (
-                        <div className="scripts-env-list">
-                          {draft.milestones.map((row, idx) => (
-                            <div className="scripts-env-row" key={row.rowKey}>
-                              <input
-                                aria-label={`里程碑标识 ${idx + 1}`}
-                                className="mono"
-                                placeholder="step_id，例如 fetch"
-                                value={row.id}
-                                disabled={!permissions.canEdit || saving}
-                                onChange={(event) => {
-                                  const id = event.target.value
-                                  setDraft({
-                                    ...draft,
-                                    milestones: draft.milestones.map((item) => (item.rowKey === row.rowKey ? { ...item, id } : item)),
-                                  })
-                                }}
-                              />
-                              <input
-                                aria-label={`里程碑名称 ${idx + 1}`}
-                                placeholder="展示名称，例如 拉取数据"
-                                value={row.label}
-                                disabled={!permissions.canEdit || saving}
-                                onChange={(event) => {
-                                  const label = event.target.value
-                                  setDraft({
-                                    ...draft,
-                                    milestones: draft.milestones.map((item) => (item.rowKey === row.rowKey ? { ...item, label } : item)),
-                                  })
-                                }}
-                              />
-                              {permissions.canEdit ? (
-                                <Button
-                                  variant="quiet"
-                                  size="sm"
-                                  className="icon-button"
-                                  aria-label={`删除里程碑 ${idx + 1}`}
-                                  disabled={saving}
-                                  onClick={() =>
+                        {draft.milestones.length > 0 ? (
+                          <div className="scripts-env-list">
+                            {draft.milestones.map((row, idx) => (
+                              <div className="scripts-milestone-row" key={row.rowKey}>
+                                <Input
+                                  aria-label={`步骤标识 ${idx + 1}`}
+                                  className="font-mono text-xs"
+                                  placeholder="步骤标识，例如 fetch"
+                                  value={row.id}
+                                  disabled={!permissions.canEdit || saving}
+                                  onChange={(event) => {
+                                    const id = event.target.value
                                     setDraft({
                                       ...draft,
-                                      milestones: draft.milestones.filter((item) => item.rowKey !== row.rowKey),
+                                      milestones: draft.milestones.map((item) => (item.rowKey === row.rowKey ? { ...item, id } : item)),
                                     })
-                                  }
-                                >
-                                  <Trash2 size={13} />
-                                </Button>
-                              ) : null}
-                            </div>
-                          ))}
+                                  }}
+                                />
+                                <Input
+                                  aria-label={`步骤名称 ${idx + 1}`}
+                                  className="text-xs"
+                                  placeholder="步骤名称，例如 拉取数据"
+                                  value={row.label}
+                                  disabled={!permissions.canEdit || saving}
+                                  onChange={(event) => {
+                                    const label = event.target.value
+                                    setDraft({
+                                      ...draft,
+                                      milestones: draft.milestones.map((item) => (item.rowKey === row.rowKey ? { ...item, label } : item)),
+                                    })
+                                  }}
+                                />
+                                {permissions.canEdit ? (
+                                  <UIButton
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="hover:text-destructive"
+                                    aria-label={`删除步骤 ${idx + 1}`}
+                                    disabled={saving}
+                                    onClick={() =>
+                                      setDraft({
+                                        ...draft,
+                                        milestones: draft.milestones.filter((item) => item.rowKey !== row.rowKey),
+                                      })
+                                    }
+                                  >
+                                    <Trash2 size={13} />
+                                  </UIButton>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="muted-note">暂未预设步骤（运行中也可以动态上报进度）</p>
+                        )}
+                      </section>
                         </div>
-                      ) : (
-                        <p className="muted-note">暂无预定义里程碑（也可在脚本运行中动态上报）。</p>
-                      )}
-                    </section>
+                      </section>
 
-                    <section className="scripts-section-card scripts-code-editor" aria-label="脚本代码">
-                      <div className="scripts-section-head">
-                        <h2 className="scripts-section-title" id={`${formId}-code-label`}>
-                          <Code2 size={14} aria-hidden="true" />
-                          <span>脚本代码</span>
-                        </h2>
-                        <span className="muted-tag">{scriptRuntimeLabels[draft.runtime]}</span>
-                      </div>
-                      <ContentEditor
-                        format="text"
-                        aria-label="脚本代码"
-                        aria-labelledby={`${formId}-code-label`}
-                        value={draft.code}
-                        readOnly={!permissions.canEdit}
-                        disabled={saving}
-                        resourceKey={`script:${detail.id}:${detail.version}`}
-                        onSave={() => { if (dirty && permissions.canEdit && !saving) void handleSave() }}
-                        onChange={(code) => setDraft({ ...draft, code })}
-                      />
-                    </section>
-                  </>
-                ) : activeTab === 'runs' && detail ? (
-                  <section className="scripts-section-card" aria-label="运行记录与实时日志">
-                    <div className="scripts-section-head">
-                      <h2 className="scripts-section-title">
-                        <History size={14} aria-hidden="true" />
-                        <span>运行历史（{runs.length}）</span>
-                      </h2>
-                      <div className="scripts-toolbar-actions">
-                        <Button
-                          variant="quiet"
-                          size="sm"
-                          disabled={runsLoading}
-                          onClick={() => setRunsRevision((n) => n + 1)}
-                        >
-                          <RefreshCw size={13} />刷新记录
-                        </Button>
-                        {permissions.canRun ? (
-                          <Button variant="primary" size="sm" onClick={() => setRunModalOpen(true)}>
-                            <Play size={13} />立即运行
-                          </Button>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {runsError ? <Notice tone="error">{runsError}</Notice> : null}
-
-                    {runsLoading && runs.length === 0 ? (
-                      <p className="muted-note" role="status">正在加载运行记录…</p>
-                    ) : runs.length === 0 ? (
-                      <p className="muted-note">暂无运行记录。点击右上角「立即运行」触发首次执行。</p>
-                    ) : (
-                      <div className="scripts-runs-layout">
-                        <div className="scripts-runs-list" role="listbox" aria-label="运行记录列表">
-                          {runs.map((run) => {
-                            const selected = selectedRun?.id === run.id
-                            return (
-                              <button
-                                key={run.id}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                className={`scripts-run-item${selected ? ' is-selected' : ''}`}
-                                onClick={() => setSelectedRunId(run.id)}
-                              >
-                                <div className="scripts-run-item-top">
-                                  <ScriptStatusBadge status={run.status} />
-                                  <span className="muted-tag">{scriptRunTriggerLabels[run.trigger]}</span>
-                                </div>
-                                <div className="scripts-run-item-meta">
-                                  {run.machineName || run.machineId ? (
-                                    <span>
-                                      <Monitor size={11} aria-hidden="true" /> {run.machineName || run.machineId}
-                                    </span>
-                                  ) : null}
-                                  {run.commitSha ? (
-                                    <span className="mono">
-                                      <GitCommitHorizontal size={11} aria-hidden="true" /> {run.commitSha.slice(0, 7)}
-                                    </span>
-                                  ) : run.branch ? (
-                                    <span>
-                                      <GitBranch size={11} aria-hidden="true" /> {run.branch}
-                                    </span>
-                                  ) : null}
-                                  <span>{formatRunDuration(run)}</span>
-                                  {run.createdAt ? <span>{time(run.createdAt)}</span> : null}
-                                </div>
-                              </button>
-                            )
-                          })}
+                      <section className="scripts-section scripts-code-editor" aria-label="代码">
+                        <div className="scripts-section-head">
+                          <h2 className="scripts-section-title" id={`${formId}-code-label`}>代码</h2>
+                          <Badge variant="secondary">{scriptRuntimeLabels[draft.runtime]}</Badge>
                         </div>
-
-                        {selectedRun ? (
-                          <ScriptRunLogViewer
-                            api={api}
-                            run={selectedRun}
-                            active={active && activeTab === 'runs'}
-                            canCancel={permissions.canRun}
-                            onRunUpdated={handleRunUpdated}
-                            onOpenInSplitPane={onOpenRunInWorkspace}
-                          />
-                        ) : null}
-                      </div>
-                    )}
-                  </section>
-                ) : null}
+                        <div className="scripts-panel">
+                        <ContentEditor
+                          format="text"
+                          aria-label="脚本代码"
+                          aria-labelledby={`${formId}-code-label`}
+                          value={draft.code}
+                          readOnly={!permissions.canEdit}
+                          disabled={saving}
+                          resourceKey={`script:${detail.id}:${detail.version}`}
+                          onSave={() => { if (dirty && permissions.canEdit && !saving) void handleSave() }}
+                          onChange={(code) => setDraft({ ...draft, code })}
+                        />
+                        </div>
+                      </section>
+                    </>
+                  ) : null}
+                </div>
               </div>
-            </div>
+            )}
           </>
         ) : (
           <>
-            <header className="module-toolbar scripts-toolbar">
-              <div className="scripts-toolbar-left">
-                <Button
-                  variant="quiet"
-                  className="icon-button module-context-toggle"
+            <header className="scripts-header">
+              <div className="scripts-header-left">
+                <UIButton
+                  variant="ghost"
+                  size="icon-sm"
+                  className="module-context-toggle"
                   aria-label="打开脚本导航"
                   onClick={() => setDrawer(true)}
                 >
-                  <Menu size={18} />
-                </Button>
-                <div className="scripts-toolbar-heading">
+                  <Menu size={16} />
+                </UIButton>
+                <div className="scripts-header-heading">
                   <h1>{headingTitle}</h1>
                 </div>
               </div>
               {canCreateInScope ? (
-                <div className="scripts-toolbar-actions">
-                  <Button
-                    variant="primary"
+                <div className="scripts-header-actions">
+                  <UIButton
+                    variant="default"
                     size="sm"
                     onClick={() => {
                       if (selection.kind === 'personal') {
@@ -1784,7 +1825,7 @@ function ScriptsWorkspaceInner({
                     }}
                   >
                     <Plus size={14} />新建脚本
-                  </Button>
+                  </UIButton>
                 </div>
               ) : null}
             </header>
@@ -1794,14 +1835,14 @@ function ScriptsWorkspaceInner({
                 <span className="scripts-empty-icon" aria-hidden="true">
                   <FileCode2 size={24} strokeWidth={1.5} />
                 </span>
-                <h2>托管脚本</h2>
-                <p>选择或新建托管脚本，用于确定性自动化、定时任务与 CI/CD 执行</p>
+                <h2>脚本</h2>
+                <p>把常用的巡检、构建或定时任务写成脚本，随时一键运行或按计划自动执行。</p>
                 {scopeScripts.length > 0 ? (
                   <div className="scripts-empty-quick-list">
                     {scopeScripts.slice(0, 6).map((script) => (
-                      <Button
+                      <UIButton
                         key={script.id}
-                        variant="default"
+                        variant="outline"
                         size="sm"
                         onClick={() =>
                           requestSelection(
@@ -1814,13 +1855,13 @@ function ScriptsWorkspaceInner({
                         <Terminal size={13} />
                         {script.name}
                         {script.lastRunStatus && isScriptRunActive(script.lastRunStatus) ? ' (运行中)' : ''}
-                      </Button>
+                      </UIButton>
                     ))}
                   </div>
                 ) : null}
                 {canCreateInScope ? (
-                  <Button
-                    variant="primary"
+                  <UIButton
+                    variant="default"
                     size="sm"
                     onClick={() => {
                       if (selection.kind === 'personal') {
@@ -1831,7 +1872,7 @@ function ScriptsWorkspaceInner({
                     }}
                   >
                     <Plus size={14} />新建脚本
-                  </Button>
+                  </UIButton>
                 ) : null}
               </div>
             </div>

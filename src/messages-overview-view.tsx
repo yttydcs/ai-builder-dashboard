@@ -22,7 +22,8 @@ import { batchRunStatusLabels } from './message-contract'
 import { MessagesFlowGraph } from './messages-flow-graph'
 import { DeliveryClassBadge, StatusDot, formatScopeBadge } from './messages-icons'
 import type { Project } from './types'
-import { Button, Notice } from './ui'
+import { Notice, Tooltip } from './ui'
+import { Badge, UIButton } from '@/components/ui'
 
 type Props = {
   routes: readonly MessageRoute[]
@@ -58,93 +59,101 @@ export function MessagesOverviewView({
 
   return (
     <>
-      <header className="module-toolbar messages-toolbar">
+      <header className="messages-toolbar">
         <div className="messages-toolbar-left">
           {onOpenDrawer ? (
-            <Button variant="quiet" className="icon-button module-context-toggle" aria-label="打开信息导航" onClick={onOpenDrawer}>
-              <Menu size={18} />
-            </Button>
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="module-context-toggle"
+              aria-label="打开信息导航"
+              onClick={onOpenDrawer}
+            >
+              <Menu size={16} />
+            </UIButton>
           ) : null}
           <h1>消息流向全景</h1>
         </div>
         <div className="messages-toolbar-actions">
-          <Button variant="quiet" size="sm" className="icon-button" aria-label="刷新消息全景" title="刷新消息全景" disabled={loading} onClick={onRefresh}>
-            <RefreshCw size={15} className={loading ? 'is-spinning' : undefined} />
-          </Button>
-          <Button variant="default" size="sm" onClick={() => onSelect({ view: 'channels' })}>
+          <Tooltip content="刷新消息全景">
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="刷新消息全景"
+              disabled={loading}
+              onClick={onRefresh}
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+            </UIButton>
+          </Tooltip>
+          <UIButton variant="outline" size="sm" onClick={() => onSelect({ view: 'channels' })}>
             <Plus size={13} />新建渠道
-          </Button>
-          <Button variant="primary" size="sm" onClick={() => onSelect({ view: 'routes' })}>
+          </UIButton>
+          <UIButton variant="default" size="sm" onClick={() => onSelect({ view: 'routes' })}>
             <Plus size={13} />新建路由
-          </Button>
+          </UIButton>
         </div>
       </header>
 
       <div className="messages-scroll">
         <div className="messages-detail-inner">
-          {loadError ? (
-            <Notice tone="error">
-              <span>部分消息数据加载失败：{loadError}</span>
-              <Button variant="quiet" size="sm" onClick={onRefresh}>重试</Button>
-            </Notice>
-          ) : null}
 
-          {/* Pending Approvals Banner */}
-          {openInteractionCount > 0 ? (
-            <div className="msg-pending-banner" role="region" aria-label="待处理提醒">
-              <div className="msg-pending-banner-main">
-                <Inbox size={16} aria-hidden="true" />
-                <span>
-                  当前有 <strong>{openInteractionCount}</strong> 项跨端待处理审批或提问等待确认
-                </span>
-              </div>
-              <Button variant="primary" size="sm" onClick={() => onSelect({ view: 'inbox' })}>
-                前往处理 <ArrowRight size={13} />
-              </Button>
-            </div>
-          ) : null}
+        {loadError ? (
+          <Notice tone="error">
+            <span>部分消息数据加载失败：{loadError}</span>
+            <UIButton variant="ghost" size="sm" onClick={onRefresh}>重试</UIButton>
+          </Notice>
+        ) : null}
 
-          {/* Quick KPI strip */}
-          <div className="msg-kpi-grid">
-            <button type="button" className="msg-kpi-card" onClick={() => onSelect({ view: 'inbox' })}>
+        {openInteractionCount > 0 ? (
+          <div className="msg-pending-banner" role="region" aria-label="待处理提醒">
+            <div className="msg-pending-banner-main">
               <Inbox size={15} aria-hidden="true" />
-              <div>
-                <strong>{openInteractionCount}</strong>
-                <span>待处理</span>
-              </div>
-            </button>
-            <button type="button" className="msg-kpi-card" onClick={() => onSelect({ view: 'routes' })}>
-              <GitBranch size={15} aria-hidden="true" />
-              <div>
-                <strong>{routes.length}</strong>
-                <span>路由{legacyEdges.length > 0 ? ` (+${legacyEdges.length} 直连)` : ''}</span>
-              </div>
-            </button>
-            <button type="button" className="msg-kpi-card" onClick={() => onSelect({ view: 'sources' })}>
-              <Radio size={15} aria-hidden="true" />
-              <div>
-                <strong>{sources.length}</strong>
-                <span>事件源</span>
-              </div>
-            </button>
-            <button type="button" className="msg-kpi-card" onClick={() => onSelect({ view: 'channels' })}>
-              <Send size={15} aria-hidden="true" />
-              <div>
-                <strong>{connectedChannels}/{channels.length}</strong>
-                <span>渠道在线</span>
-              </div>
-            </button>
-          </div>
-
-          {/* 3-Column Fixed-Lane Flow Graph */}
-          <section className="messages-card" aria-label="全局消息流向图">
-            <div className="messages-card-head">
-              <h2 className="messages-card-title">
-                <GitBranch size={15} aria-hidden="true" />
-                <span>消息源 ──▶ 路由 ──▶ 消费端 / 渠道</span>
-              </h2>
-              <span className="muted-note">悬停或点击任意节点可高亮完整上下游路径</span>
+              <span>
+                有 <strong>{openInteractionCount}</strong> 项跨端待处理审批或提问等待确认
+              </span>
             </div>
+            <UIButton variant="default" size="sm" onClick={() => onSelect({ view: 'inbox' })}>
+              前往处理 <ArrowRight size={13} />
+            </UIButton>
+          </div>
+        ) : null}
+
+        {/* Unified 4-column metric bar */}
+        <div className="msg-kpi-strip">
+          <button type="button" className="msg-kpi-cell" onClick={() => onSelect({ view: 'inbox' })}>
+            <span className="msg-kpi-label">
+              <Inbox size={13} aria-hidden="true" />待处理
+            </span>
+            <strong>{openInteractionCount}</strong>
+          </button>
+          <button type="button" className="msg-kpi-cell" onClick={() => onSelect({ view: 'routes' })}>
+            <span className="msg-kpi-label">
+              <GitBranch size={13} aria-hidden="true" />路由
+            </span>
+            <strong>{routes.length}</strong>
+          </button>
+          <button type="button" className="msg-kpi-cell" onClick={() => onSelect({ view: 'sources' })}>
+            <span className="msg-kpi-label">
+              <Radio size={13} aria-hidden="true" />事件源
+            </span>
+            <strong>{sources.length}</strong>
+          </button>
+          <button type="button" className="msg-kpi-cell" onClick={() => onSelect({ view: 'channels' })}>
+            <span className="msg-kpi-label">
+              <Send size={13} aria-hidden="true" />在线渠道
+            </span>
+            <strong>{connectedChannels}/{channels.length}</strong>
+          </button>
+        </div>
+
+        {/* 3-Column Fixed-Lane Flow Graph */}
+        <section className="messages-section" aria-label="全局消息流向图">
+          <div className="messages-section-head">
+            <h2>消息流向</h2>
+            <span className="text-xs text-muted-foreground">悬停或点击节点可高亮完整路径</span>
+          </div>
+          <div className="messages-panel">
             <MessagesFlowGraph
               routes={routes}
               legacyEdges={legacyEdges}
@@ -153,26 +162,25 @@ export function MessagesOverviewView({
               onSelectSource={(sourceId) => onSelect({ view: 'sources', sourceId })}
               onSelectChannel={(channelId) => onSelect({ view: 'channels', channelId })}
             />
-          </section>
+          </div>
+        </section>
 
-          {/* Recent Routes & Batch Runs */}
-          <div className="messages-form-grid">
-            <section className="messages-card" aria-label="最近路由">
-              <div className="messages-card-head">
-                <h2 className="messages-card-title">
-                  <GitBranch size={14} aria-hidden="true" />
-                  <span>活跃路由（{routes.length}）</span>
-                </h2>
-                <Button variant="quiet" size="sm" onClick={() => onSelect({ view: 'routes' })}>
-                  管理路由
-                </Button>
-              </div>
+        {/* Recent Routes & Batch Runs */}
+        <div className="messages-form-grid">
+          <section className="messages-section" aria-label="最近路由">
+            <div className="messages-section-head">
+              <h2>活跃路由</h2>
+              <UIButton variant="ghost" size="sm" onClick={() => onSelect({ view: 'routes' })}>
+                管理路由
+              </UIButton>
+            </div>
+            <div className="messages-panel">
               {routes.length === 0 ? (
-                <p className="muted-note">尚未配置 M:N 路由。</p>
+                <p className="messages-panel-empty">还没有配置消息路由。</p>
               ) : (
-                <div className="flat-list">
+                <div className="messages-divided-list">
                   {routes.slice(0, 5).map((route) => (
-                    <div className="flat-row" key={route.id}>
+                    <div className="messages-list-row" key={route.id}>
                       <div className="flat-row-main">
                         <div className="flat-row-title">
                           <StatusDot tone={route.enabled ? 'online' : 'idle'} label={route.enabled ? '已启用' : '已停用'} />
@@ -183,53 +191,50 @@ export function MessagesOverviewView({
                           {formatScopeBadge(route.scope, route.projectId, projectNames)} · {route.sources.length} 源 → {route.targets.length} 目标
                         </span>
                       </div>
-                      <div className="flat-row-actions">
-                        <Button variant="quiet" size="sm" onClick={() => onSelect({ view: 'routes', routeId: route.id })}>
-                          编辑
-                        </Button>
-                      </div>
+                      <UIButton variant="ghost" size="sm" onClick={() => onSelect({ view: 'routes', routeId: route.id })}>
+                        编辑
+                      </UIButton>
                     </div>
                   ))}
                 </div>
               )}
-            </section>
+            </div>
+          </section>
 
-            <section className="messages-card" aria-label="最近批量运行">
-              <div className="messages-card-head">
-                <h2 className="messages-card-title">
-                  <Zap size={14} aria-hidden="true" />
-                  <span>最近批量运行（{runs.length}）</span>
-                </h2>
-                <Button variant="quiet" size="sm" onClick={() => onSelect({ view: 'runs' })}>
-                  新建批次
-                </Button>
-              </div>
+          <section className="messages-section" aria-label="最近批量运行">
+            <div className="messages-section-head">
+              <h2>最近批量运行</h2>
+              <UIButton variant="ghost" size="sm" onClick={() => onSelect({ view: 'runs' })}>
+                新建批次
+              </UIButton>
+            </div>
+            <div className="messages-panel">
               {runs.length === 0 ? (
-                <p className="muted-note">暂无批量运行记录。</p>
+                <p className="messages-panel-empty">还没有批量运行记录。</p>
               ) : (
-                <div className="flat-list">
+                <div className="messages-divided-list">
                   {runs.slice(0, 5).map((run) => (
-                    <div className="flat-row" key={run.id}>
+                    <div className="messages-list-row" key={run.id}>
                       <div className="flat-row-main">
                         <div className="flat-row-title">
+                          <Zap size={13} className="text-muted-foreground" aria-hidden="true" />
                           <strong>{run.name}</strong>
-                          <span className="muted-tag">{batchRunStatusLabels[run.status]}</span>
+                          <Badge variant="secondary">{batchRunStatusLabels[run.status]}</Badge>
                         </div>
                         <span className="flat-row-sub">
                           成功 {run.succeededItems} / 失败 {run.failedItems} / 共 {run.totalItems} 项
                         </span>
                       </div>
-                      <div className="flat-row-actions">
-                        <Button variant="quiet" size="sm" onClick={() => onSelect({ view: 'runs', runId: run.id })}>
-                          详情
-                        </Button>
-                      </div>
+                      <UIButton variant="ghost" size="sm" onClick={() => onSelect({ view: 'runs', runId: run.id })}>
+                        详情
+                      </UIButton>
                     </div>
                   ))}
                 </div>
               )}
-            </section>
-          </div>
+            </div>
+          </section>
+        </div>
         </div>
       </div>
     </>

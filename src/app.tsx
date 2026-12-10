@@ -43,6 +43,7 @@ import { errorMessage, usePlatform } from './use-platform'
 import { useSessionUnread } from './use-session-unread'
 import { ToastProvider, useToast } from './toast'
 import { ActionMenu, Button, ConfirmDialog, DiscardConfirmDialog, GlobalTitleTooltipBridge, Modal, Notice, Tooltip } from './ui'
+import { UIButton } from '@/components/ui'
 import type { ActionMenuItem } from './ui'
 import { PrimaryNavigation } from './primary-navigation'
 import type { PrimarySection } from './primary-navigation'
@@ -4849,30 +4850,60 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         }
       }} /></div> : null}
       <div className="primary-section" id="section-account" tabIndex={-1} hidden={section !== 'account'}>
-        <main className="module-main" aria-label="账户"><h1 className="sr-only">账户</h1><div className="module-body">
-          <AccountProfileHeader
-            user={activeUser}
-            fallbackHost={new URL(api.origin).host}
-            canEditAvatar={!api.hasLegacyCredential && Boolean(activeUser)}
-            onEditAvatar={() => setView('avatar')}
-          />
-          <div className="account-options">
-            {api.hasLegacyCredential ? <p>信息、脚本与配置需要使用本地账户登录。</p> : null}
-            <div className="account-options-actions">
-              {!api.hasLegacyCredential ? <Button variant="quiet" onClick={() => setView('accept-invite')}><Ticket size={16} />接受项目邀请</Button> : null}
-              <Button variant="quiet" onClick={() => requestAccountAction('connect')}><Settings2 size={16} />高级连接设置</Button>
-              <Button variant="danger" onClick={railProps.onLogout}><LogOut size={16} />{api.hasLegacyCredential ? '断开直连' : '退出登录'}</Button>
-            </div>
+        <main className="module-main account-canvas" aria-label="账户">
+          <div className="module-body">
+            <header className="account-titlebar">
+              <h1>账户</h1>
+              <div className="account-title-actions">
+                {!api.hasLegacyCredential ? (
+                  <UIButton variant="outline" size="sm" onClick={() => setView('accept-invite')}>
+                    <Ticket size={13} />接受项目邀请
+                  </UIButton>
+                ) : null}
+                <UIButton variant="outline" size="sm" onClick={() => requestAccountAction('connect')}>
+                  <Settings2 size={13} />高级连接设置
+                </UIButton>
+              </div>
+            </header>
+
+            <section className="account-group" aria-label="个人资料">
+              <div className="account-group-row">
+                <AccountProfileHeader
+                  user={activeUser}
+                  fallbackHost={new URL(api.origin).host}
+                  canEditAvatar={!api.hasLegacyCredential && Boolean(activeUser)}
+                  onEditAvatar={() => setView('avatar')}
+                />
+              </div>
+              {api.hasLegacyCredential ? (
+                <div className="account-group-row">
+                  <p className="m-0 text-xs text-muted-foreground">信息、脚本与配置需要使用本地账户登录。</p>
+                </div>
+              ) : null}
+            </section>
+
+            {!api.hasLegacyCredential && Boolean(activeUser) ? (
+              <AccountTokensPanel
+                key={`${identityKey}:account-tokens`}
+                api={api}
+                active={section === 'account'}
+                projects={projects}
+              />
+            ) : null}
+
+            <section className="account-group" aria-label="退出登录">
+              <div className="account-group-row account-danger-row">
+                <div className="account-danger-copy">
+                  <strong>{api.hasLegacyCredential ? '断开当前连接' : '退出登录'}</strong>
+                  <span>{api.hasLegacyCredential ? '清除当前管理令牌并返回登录页。' : '退出当前账号并返回登录页。'}</span>
+                </div>
+                <UIButton variant="destructive" size="sm" onClick={railProps.onLogout}>
+                  <LogOut size={13} />{api.hasLegacyCredential ? '断开直连' : '退出登录'}
+                </UIButton>
+              </div>
+            </section>
           </div>
-          {!api.hasLegacyCredential && Boolean(activeUser) ? (
-            <AccountTokensPanel
-              key={`${identityKey}:account-tokens`}
-              api={api}
-              active={section === 'account'}
-              projects={projects}
-            />
-          ) : null}
-        </div></main>
+        </main>
       </div>
 
       {mobileRail && section === 'workspace' ? (

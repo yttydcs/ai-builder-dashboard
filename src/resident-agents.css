@@ -139,7 +139,12 @@
 /* Project detail resident team tree rows */
 .project-resident-list {
   display: grid;
-  gap: 4px;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
 }
 
 .project-resident-row {
@@ -147,8 +152,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: 44px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--border);
   min-width: 0;
 }

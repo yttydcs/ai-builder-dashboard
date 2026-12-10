@@ -525,18 +525,23 @@ describe('Data Tables Phase 2 frontend', () => {
     expect(queryInputs.some((q) => q.minRevision === 9)).toBe(false)
 
     // Open Filter popover & apply gt, has_any, and links_to conditions
+    const pickSelect = async (label: string, optionText: string | RegExp) => {
+      const trigger = screen.getByRole('combobox', { name: label })
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+      fireEvent.click(await screen.findByRole('option', { name: optionText }))
+    }
     fireEvent.click(screen.getByRole('button', { name: /筛选/ }))
     fireEvent.click(screen.getByRole('button', { name: /添加条件/ }))
-    fireEvent.change(screen.getByLabelText('条件 1 列'), { target: { value: 'col_budget' } })
-    fireEvent.change(screen.getByLabelText('条件 1 操作符'), { target: { value: 'gt' } })
+    await pickSelect('条件 1 列', '预算')
+    await pickSelect('条件 1 操作符', '大于')
     fireEvent.change(screen.getByLabelText('条件 1 值'), { target: { value: '5000' } })
     fireEvent.click(screen.getByRole('button', { name: /添加条件/ }))
-    fireEvent.change(screen.getByLabelText('条件 2 列'), { target: { value: 'col_tags' } })
-    fireEvent.change(screen.getByLabelText('条件 2 操作符'), { target: { value: 'has_any' } })
+    await pickSelect('条件 2 列', '标签')
+    await pickSelect('条件 2 操作符', '包含任一')
     fireEvent.change(screen.getByLabelText('条件 2 值'), { target: { value: 'opt_fe' } })
     fireEvent.click(screen.getByRole('button', { name: /添加条件/ }))
-    fireEvent.change(screen.getByLabelText('条件 3 列'), { target: { value: 'col_rel' } })
-    fireEvent.change(screen.getByLabelText('条件 3 操作符'), { target: { value: 'links_to' } })
+    await pickSelect('条件 3 列', '关联客户')
+    await pickSelect('条件 3 操作符', '关联到记录')
     fireEvent.change(screen.getByLabelText('条件 3 值'), { target: { value: 'row_cust_1' } })
     fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
 
@@ -556,8 +561,8 @@ describe('Data Tables Phase 2 frontend', () => {
     // Multi-sort popover sends sort spec to query
     fireEvent.click(screen.getByRole('button', { name: /排序/ }))
     fireEvent.click(screen.getByRole('button', { name: /添加排序/ }))
-    fireEvent.change(screen.getByLabelText('排序 1 列'), { target: { value: 'col_budget' } })
-    fireEvent.change(screen.getByLabelText('排序 1 方向'), { target: { value: 'desc' } })
+    await pickSelect('排序 1 列', '预算')
+    await pickSelect('排序 1 方向', /降序/)
     fireEvent.click(screen.getByRole('button', { name: '应用排序' }))
 
     await waitFor(() => {
@@ -1190,8 +1195,9 @@ describe('Data Tables Phase 2 frontend', () => {
     await waitFor(() => {
       expect(getCanvasTexts(container)).toContain('实现虚拟滚动')
     })
-    // Single-row toolbar: redundant `.data-table-header` is gone
-    expect(container.querySelector('.data-table-header')).toBeNull()
+    // Template A 2-bar contract: unified 52px PageHeader + 44px CommandBar (no 3rd sub-bar)
+    expect(container.querySelector('.data-table-header')).not.toBeNull()
+    expect(container.querySelector('.data-table-toolbar')).not.toBeNull()
 
     // 1. Change global default row height to 中等 (52px) -> persists via updateTable
     fireEvent.click(screen.getByRole('button', { name: /行高/ }))
@@ -1232,8 +1238,10 @@ describe('Data Tables Phase 2 frontend', () => {
     // Filter by hidden column `col_rel` -> query sends BOTH filter on `col_rel` AND `selectColumns` omitting `col_rel` & `col_lookup`!
     fireEvent.click(screen.getByRole('button', { name: /筛选/ }))
     fireEvent.click(screen.getByRole('button', { name: /添加条件/ }))
-    fireEvent.change(screen.getByLabelText('条件 1 列'), { target: { value: 'col_rel' } })
-    fireEvent.change(screen.getByLabelText('条件 1 操作符'), { target: { value: 'is_not_empty' } })
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '条件 1 列' }), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: /关联客户/ }))
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '条件 1 操作符' }), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: '不为空' }))
     fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
 
     await waitFor(() => {
@@ -1721,14 +1729,17 @@ describe('Data Tables Phase 2 frontend', () => {
     if (mode === 'filter') {
       fireEvent.click(screen.getByRole('button', { name: /筛选/ }))
       fireEvent.click(screen.getByRole('button', { name: /添加条件/ }))
-      fireEvent.change(screen.getByLabelText('条件 1 列'), { target: { value: 'col_budget' } })
-      fireEvent.change(screen.getByLabelText('条件 1 操作符'), { target: { value: 'gt' } })
+      fireEvent.keyDown(screen.getByRole('combobox', { name: '条件 1 列' }), { key: 'ArrowDown' })
+      fireEvent.click(await screen.findByRole('option', { name: '预算' }))
+      fireEvent.keyDown(screen.getByRole('combobox', { name: '条件 1 操作符' }), { key: 'ArrowDown' })
+      fireEvent.click(await screen.findByRole('option', { name: '大于' }))
       fireEvent.change(screen.getByLabelText('条件 1 值'), { target: { value: '5000' } })
       fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
     } else if (mode === 'sort') {
       fireEvent.click(screen.getByRole('button', { name: /排序/ }))
       fireEvent.click(screen.getByRole('button', { name: /添加排序/ }))
-      fireEvent.change(screen.getByLabelText('排序 1 列'), { target: { value: 'col_budget' } })
+      fireEvent.keyDown(screen.getByRole('combobox', { name: '排序 1 列' }), { key: 'ArrowDown' })
+      fireEvent.click(await screen.findByRole('option', { name: '预算' }))
       fireEvent.click(screen.getByRole('button', { name: '应用排序' }))
     } else {
       fireEvent.change(screen.getByLabelText('快速搜索主列'), { target: { value: '虚拟滚动' } })
@@ -2315,6 +2326,9 @@ describe('Data Tables Phase 2 frontend', () => {
     expect(await screen.findByText('首屏 6 张卡片布局完整')).toBeTruthy()
     expect(screen.getByText('基准已建立')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /行高/ })).toBeNull()
+    expect(container.querySelector('.data-table-gallery-bar')).toBeNull()
+    expect(container.querySelectorAll('select')).toHaveLength(0)
+    expect(screen.getByRole('combobox', { name: '画册封面图片列' })).toBeTruthy()
     expect(container.querySelectorAll('.data-table-gallery-card')).toHaveLength(2)
 
     // Enable dual-image side-by-side compare mode (双图对比)
@@ -2356,5 +2370,79 @@ describe('Data Tables Phase 2 frontend', () => {
     expect(await remounted.findByText('首屏 6 张卡片布局完整')).toBeTruthy()
     expect(remounted.container.querySelector('.data-table-gallery-grid.is-lg.is-compare')).not.toBeNull()
     expect(remounted.container.querySelector('.data-table-gallery-img.is-contain')).not.toBeNull()
+  })
+
+  it('resolves generic fallback title without duplication when primary_text is empty and degrades cleanly without image columns', async () => {
+    const genericCols: TableColumn[] = [
+      { id: 'c_auto', name: '名称', type: 'primary_text', ord: 0, unique: false, config: {} },
+      { id: 'c_label', name: '项目条目', type: 'text', ord: 1, unique: false, config: {} },
+      { id: 'c_owner', name: '负责人', type: 'text', ord: 2, unique: false, config: {} },
+      { id: 'c_state', name: '阶段', type: 'single_select', ord: 3, unique: false, config: { options: [{ id: 's1', label: '进行中', color: 'blue' }] } },
+    ]
+    const genericTable: TableSummary = {
+      ...sampleTable,
+      id: 'tbl_generic_gallery_01',
+      name: '通用项目清单',
+      primaryColId: 'c_auto',
+      rowEstimate: 2,
+      columns: genericCols,
+    }
+    const genericRows: TableRow[] = [
+      {
+        id: 'row_gen_1',
+        rowSeq: 1,
+        version: 1,
+        cells: { c_auto: '', c_label: '季度预算复核', c_owner: '林工', c_state: 's1' },
+        createdAt: '2026-12-09T10:00:00Z',
+        updatedAt: '2026-12-09T10:00:00Z',
+      },
+      {
+        id: 'row_gen_2',
+        rowSeq: 2,
+        version: 1,
+        cells: { c_auto: '', c_label: '', c_owner: '' },
+        createdAt: '2026-12-09T10:00:00Z',
+        updatedAt: '2026-12-09T10:00:00Z',
+      },
+    ]
+
+    const api = makeApi()
+    vi.spyOn(api, 'table').mockResolvedValue({ table: genericTable, permissions: fullPerms })
+    vi.spyOn(api, 'queryTableRows').mockResolvedValue({
+      rows: genericRows,
+      nextCursor: '',
+      hasMore: false,
+      total: 2,
+      totalExact: true,
+      revision: 1,
+      columns: genericCols,
+    })
+    vi.spyOn(api, 'postTablePresence').mockResolvedValue({ viewers: [] })
+
+    const { container } = render(
+      <ToastProvider>
+        <DataTableView
+          api={api}
+          table={genericTable}
+          permissions={fullPerms}
+          availableTables={[genericTable]}
+          currentUserId="user_generic_test"
+        />
+      </ToastProvider>,
+    )
+
+    expect(screen.getByRole('heading', { name: '通用项目清单' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '画册' }))
+
+    // Card 1 falls back to first non-empty visible text column ('项目条目') and skips duplicating it in metadata
+    expect(await screen.findByRole('heading', { level: 3, name: '季度预算复核' })).toBeTruthy()
+    expect(screen.queryAllByText('季度预算复核')).toHaveLength(1)
+    expect(screen.getByText('林工')).toBeTruthy()
+    // Card 2 has all empty text columns -> generic fallback
+    expect(screen.getByRole('heading', { level: 3, name: '未命名行' })).toBeTruthy()
+    // No image columns -> no cover selector or compare button; renders text-only cards cleanly
+    expect(screen.queryByLabelText('画册封面图片列')).toBeNull()
+    expect(screen.queryByRole('button', { name: '双图对比' })).toBeNull()
+    expect(container.querySelectorAll('.data-table-gallery-card.is-text-only')).toHaveLength(2)
   })
 })

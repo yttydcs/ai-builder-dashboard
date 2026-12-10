@@ -1,40 +1,60 @@
+.account-workspace-main {
+  background: var(--background);
+}
+
 .account-workspace-main > .module-toolbar {
   width: 100%;
-  padding: 16px max(28px, calc((100% - 1080px) / 2 + 28px)) 8px;
-  border-bottom: 0;
+  min-height: var(--page-header-height, 52px);
+  padding: 8px var(--space-5, 20px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
   min-width: 0;
 }
 
+.account-workspace-main > .module-toolbar h1 {
+  margin: 0;
+  font-size: var(--text-title, 16px);
+  line-height: var(--leading-title, 1.35);
+  font-weight: 600;
+}
+
 .account-tabs {
+  min-height: var(--command-bar-height, 44px);
   border-bottom: 1px solid var(--border);
-  background: var(--background);
+  background: var(--surface);
   flex-shrink: 0;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.account-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .account-tabs-inner {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 18px;
   width: 100%;
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 0 28px;
+  padding: 0 var(--space-5, 20px);
 }
 
 .account-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-shrink: 0;
-  padding: 11px 2px;
+  height: 44px;
+  padding: 0;
   border: 0;
-  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 13.5px;
+  font-size: var(--text-base, 13px);
   font-weight: 500;
-  transition: color 120ms ease, border-color 120ms ease;
+  white-space: nowrap;
+  transition: color 120ms ease;
 }
 
 .account-tab:hover {
@@ -43,34 +63,25 @@
 
 .account-tab[aria-selected="true"] {
   color: var(--foreground);
-  border-bottom-color: var(--foreground);
+  font-weight: 600;
 }
 
-.account-tab-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--chrome-subtle);
-  color: var(--muted-foreground);
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.account-tab[aria-selected="true"] .account-tab-count {
+.account-tab[aria-selected="true"]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
   background: var(--foreground);
-  color: var(--background);
 }
 
 .account-body {
   width: 100%;
-  max-width: 1080px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 20px 28px 40px;
+  padding: 22px 28px 56px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -152,9 +163,9 @@
 
 .account-card {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg, 12px);
   background: var(--surface);
-  padding: 14px 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -908,15 +919,16 @@
 .pool-members-list {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface-subtle);
+  margin: 4px -18px -16px;
+  border-top: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  background: color-mix(in oklch, var(--surface-subtle) 45%, var(--surface));
   overflow: hidden;
+  border-radius: 0 0 11px 11px;
 }
 
 .pool-member-row {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 11px 18px;
+  border-bottom: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
   display: flex;
   flex-direction: column;
   gap: 6px;

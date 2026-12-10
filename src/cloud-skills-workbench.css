@@ -1,41 +1,94 @@
 .cloud-skill-main {
-  --cloud-skill-width: 1120px;
+  --cloud-skill-width: 960px;
   --cloud-skill-gutter: 28px;
   --cloud-skill-mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--background);
 }
 .cloud-skill-main.configuration-workspace-main > .cloud-skill-toolbar {
-  padding-inline: max(var(--cloud-skill-gutter), calc((100% - var(--cloud-skill-width)) / 2 + var(--cloud-skill-gutter)));
+  min-height: var(--page-header-height, 52px);
+  padding: 8px var(--space-5, 20px);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
   flex-wrap: wrap;
 }
-.cloud-skill-toolbar h1 { flex: 1 1 auto; }
+.cloud-skill-toolbar h1 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: var(--text-title, 16px);
+  line-height: var(--leading-title, 1.35);
+  font-weight: 600;
+}
+.cloud-skill-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
 .cloud-skill-page {
   width: 100%;
   max-width: var(--cloud-skill-width);
   min-width: 0;
   margin: 0 auto;
-  padding: 20px var(--cloud-skill-gutter) 32px;
-  display: grid;
-  gap: 20px;
-  align-content: start;
+  padding: 24px var(--cloud-skill-gutter) 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
   container-type: inline-size;
 }
-.cloud-skill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.cloud-skill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .cloud-skill-toolbar > .cloud-skill-actions { justify-content: flex-end; margin-left: auto; }
-.cloud-skill-intro { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.7; }
-.cloud-skill-intro code { font: 12px var(--cloud-skill-mono); color: var(--foreground); background: var(--surface-subtle); padding: 2px 4px; border-radius: 4px; }
-.cloud-skill-group { min-width: 0; display: grid; gap: 10px; }
-.cloud-skill-group h2, .cloud-skill-file-heading h2 { margin: 0; font-size: 14px; font-weight: 600; }
-.cloud-skill-group h2 span { margin-left: 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
-.cloud-skill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 10px; }
+.cloud-skill-group { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.cloud-skill-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+.cloud-skill-group h2,
+.cloud-skill-section-head h2,
+.cloud-skill-file-heading h2 {
+  margin: 0;
+  font-size: var(--text-base, 13px);
+  font-weight: 600;
+  color: var(--foreground);
+}
+.cloud-skill-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.cloud-skill-grid > .cloud-skill-card:only-child { grid-column: 1 / -1; }
 .cloud-skill-card {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: 10px;
+  padding: 16px 18px;
   border: 1px solid var(--border);
-  border-radius: var(--radius, 8px);
+  border-radius: var(--radius-lg, 12px);
   background: var(--surface);
+}
+.cloud-skill-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+}
+.cloud-skill-empty-panel {
+  padding: 28px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  text-align: center;
 }
 .cloud-skill-card-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .cloud-skill-card h3 { min-width: 0; margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
@@ -111,10 +164,11 @@
   background: var(--surface-subtle);
 }
 
-.cloud-skill-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; min-width: 0; }
-.cloud-skill-fields .form-field, .cloud-skill-fields .choice-picker { min-width: 0; }
+.cloud-skill-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; min-width: 0; }
+.cloud-skill-fields .form-field, .cloud-skill-fields .choice-picker, .cloud-skill-fields .choice-picker-trigger { min-width: 0; width: 100%; }
+.cloud-skill-fields .choice-picker-trigger { min-height: 36px; height: 36px; border-radius: var(--radius-sm, 6px); font-size: var(--text-base, 13px); }
 .cloud-skill-description-field { grid-column: 1 / -1; }
-.cloud-skill-slug-field { display: flex; gap: 5px; align-items: center; min-width: 0; }
+.cloud-skill-slug-field { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .cloud-skill-slug-field > span { color: var(--muted-foreground); font-family: var(--cloud-skill-mono); }
 .cloud-skill-slug-field input { flex: 1; min-width: 0; font-family: var(--cloud-skill-mono); }
 .cloud-skill-package {
@@ -122,7 +176,9 @@
   grid-template-columns: 240px minmax(0, 1fr);
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius, 8px);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+  overflow: hidden;
 }
 .cloud-skill-files { min-width: 0; border-right: 1px solid var(--border); }
 .cloud-skill-file-heading {
@@ -135,7 +191,7 @@
   color: var(--muted-foreground);
 }
 .cloud-skill-file-heading h2 { font-size: 13px; color: var(--foreground); }
-.cloud-skill-file-tools { display: flex; flex-wrap: wrap; gap: 3px; padding: 0 8px 8px; }
+.cloud-skill-file-tools { display: flex; flex-wrap: wrap; gap: 3px; padding: 10px 8px 8px; }
 .cloud-skill-file-tools .button { font-size: 11px; }
 .cloud-skill-files ul { list-style: none; padding: 4px; margin: 0; max-height: 55dvh; overflow: auto; border-top: 1px solid var(--border); }
 .cloud-skill-files li button {
@@ -168,6 +224,7 @@
 .cloud-skill-path-dialog { display: grid; gap: 10px; }
 
 @container (max-width: 630px) {
+  .cloud-skill-grid { grid-template-columns: minmax(0, 1fr); }
   .cloud-skill-fields { grid-template-columns: minmax(0, 1fr); }
   .cloud-skill-package { grid-template-columns: minmax(0, 1fr); }
   .cloud-skill-files { border-right: 0; border-bottom: 1px solid var(--border); }

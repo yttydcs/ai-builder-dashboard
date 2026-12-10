@@ -10,6 +10,60 @@ export function Button({ children, className = '', variant = 'default', size = '
   return title ? <Tooltip content={title}>{button}</Tooltip> : button
 }
 
+export type SegmentedOption<T extends string> = {
+  value: T
+  label: ReactNode
+  ariaLabel?: string
+  disabled?: boolean
+}
+
+export function SegmentedControl<T extends string>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  size = 'default',
+  inline = true,
+  className = '',
+}: {
+  value: T
+  options: readonly SegmentedOption<T>[]
+  onChange: (next: T) => void
+  ariaLabel: string
+  size?: 'default' | 'sm'
+  inline?: boolean
+  className?: string
+}) {
+  const classes = [
+    'segment-control',
+    inline ? 'is-inline' : '',
+    size === 'sm' ? 'is-sm' : '',
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <div className={classes} role="group" aria-label={ariaLabel}>
+      {options.map((opt) => {
+        const active = opt.value === value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            className={active ? 'is-active' : undefined}
+            aria-label={opt.ariaLabel}
+            aria-pressed={active}
+            disabled={opt.disabled}
+            onClick={() => onChange(opt.value)}
+          >
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Modal({ title, children, close, wide = false, dismissOnBackdrop = false, preventClose = false, className = '' }: { title: string; children: ReactNode; close: () => void; wide?: boolean; dismissOnBackdrop?: boolean; preventClose?: boolean; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()

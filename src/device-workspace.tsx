@@ -571,20 +571,23 @@ function DeviceWorkspaceContent({
         openConnection: id => navigate({ kind: 'connection', id }),
       })}
     </div>
-    <main className="module-main" aria-label="连接设备" hidden={!connectionView}>
+    <main className="module-main device-connection-main" aria-label="连接设备" hidden={!connectionView}>
       <header className="module-toolbar device-connection-header">
-        {navigationButton}
-        {selected?.name ? <Tooltip content={selected.name}><h1>{selected.name}</h1></Tooltip> : <h1>连接设备</h1>}
+        <div className="device-connection-heading">
+          {navigationButton}
+          {selected ? <span className="device-connection-icon"><DeviceIcon type={selected.type} size={16} /></span> : null}
+          {selected?.name ? <Tooltip content={selected.name}><h1>{selected.name}</h1></Tooltip> : <h1>连接设备</h1>}
+        </div>
         <div className="module-toolbar-actions">
           {selected && (selected.type === 'ssh' || selected.type === 'kubernetes') ? (
             <>
               {onOpenConnection ? (
-                <Button variant="quiet" disabled={externalDirty || editor.busy} onClick={() => onOpenConnection(selected)}>
+                <Button variant="primary" size="sm" disabled={externalDirty || editor.busy} onClick={() => onOpenConnection(selected)}>
                   {selected.type === 'ssh' ? '打开终端' : '打开集群'}
                 </Button>
               ) : null}
               {onConnectionSettings ? (
-                <Button variant="quiet" disabled={externalDirty || editor.busy} onClick={() => onConnectionSettings(selected)}>
+                <Button variant="quiet" size="sm" disabled={externalDirty || editor.busy} onClick={() => onConnectionSettings(selected)}>
                   连接设置
                 </Button>
               ) : null}
@@ -598,57 +601,70 @@ function DeviceWorkspaceContent({
               <Button variant="quiet" size="sm" disabled={editor.busy} onClick={() => void handleCopyDescriptor(selected)}>
                 <Copy size={14} aria-hidden="true" />复制连接资料
               </Button>
-              <Button variant="quiet" className="icon-button" aria-label="删除连接设备" title="删除连接设备" disabled={editor.busy} onClick={() => { setDeleteError(null); setDeleteOpen(true) }}>
-                <Trash2 size={16} aria-hidden="true" />
-              </Button>
+              <Tooltip content="删除连接设备">
+                <Button variant="quiet" className="icon-button" aria-label="删除连接设备" disabled={editor.busy} onClick={() => { setDeleteError(null); setDeleteOpen(true) }}>
+                  <Trash2 size={16} aria-hidden="true" />
+                </Button>
+              </Tooltip>
             </>
           ) : null}
-          <Button variant="quiet" className="icon-button" aria-label="刷新连接设备" title="刷新" disabled={externalDirty || editor.loading} onClick={editor.refresh}>
-            <RefreshCw size={16} aria-hidden="true" />
-          </Button>
+          <Tooltip content="刷新">
+            <Button variant="quiet" className="icon-button" aria-label="刷新连接设备" disabled={externalDirty || editor.loading} onClick={editor.refresh}>
+              <RefreshCw size={16} aria-hidden="true" />
+            </Button>
+          </Tooltip>
           {addDeviceAction}
         </div>
       </header>
       {api.hasLegacyCredential ? (
         <div className="module-empty"><h2>连接资料属于个人账户</h2><p>请在账户页面使用邮箱登录。</p></div>
       ) : (
-        <div className="profile-body">
-          {editor.error && !deviceModalMode ? (
-            <Notice tone="error">{editor.error}<Button variant="quiet" size="sm" onClick={editor.reload}>重新载入</Button></Notice>
-          ) : null}
-          {selected ? (
-            <>
-              <dl className="machine-info">
-                <div><dt>设备类型</dt><dd><span className="device-type-icon"><DeviceIcon type={selected.type} size={15} /></span> {deviceTypeLabels[selected.type]}</dd></div>
-                <div><dt>连接端点</dt><dd className="mono">{selected.endpoint}</dd></div>
-                {selected.type === 'ssh' ? <div><dt>用户名</dt><dd>{selected.username || '未指定'}</dd></div> : null}
-                {selected.type === 'kubernetes' ? (
-                  <>
-                    <div><dt>Context</dt><dd>{selected.context || '默认'}</dd></div>
-                    <div><dt>Namespace</dt><dd>{selected.namespace || '默认'}</dd></div>
-                  </>
-                ) : null}
-                <div><dt>描述</dt><dd>{editor.detailLoading ? '正在加载…' : (editor.draft.notes || '未填写')}</dd></div>
-              </dl>
-              <DeviceCredentials
-                key={`${credentialReset}:${selected.id}`}
-                api={api}
-                active={active && connectionView}
-                credentialId={selected.credentialId}
-                disabled={editor.busy || editor.detailLoading || editor.version === null}
-                onSelect={id => void handleBindCredential(id)}
-                onDirtyChange={markCredentialDirty}
-                onEntriesChanged={() => { void loadCredentialOptions() }}
-              />
-            </>
-          ) : editor.loading ? (
-            <p className="muted-note" role="status">正在读取连接设备…</p>
-          ) : (
-            <div className="empty-panel">
-              <p>选择左侧连接设备查看详情，或登记新的连接设备。</p>
-              <Button variant="primary" size="sm" onClick={openCreateModal}><Plus size={14} aria-hidden="true" />登记连接设备</Button>
-            </div>
-          )}
+        <div className="device-connection-scroll">
+          <div className="profile-body device-connection-body">
+            {editor.error && !deviceModalMode ? (
+              <Notice tone="error">{editor.error}<Button variant="quiet" size="sm" onClick={editor.reload}>重新载入</Button></Notice>
+            ) : null}
+            {selected ? (
+              <>
+                <section className="machine-section" aria-label="连接信息">
+                  <div className="machine-section-head">
+                    <h3>连接信息</h3>
+                  </div>
+                  <div className="machine-card-panel">
+                    <dl className="machine-kv-list">
+                      <div className="machine-kv-row"><dt>设备类型</dt><dd className="machine-kv-inline"><span className="device-type-icon"><DeviceIcon type={selected.type} size={15} /></span><span>{deviceTypeLabels[selected.type]}</span></dd></div>
+                      <div className="machine-kv-row"><dt>连接端点</dt><dd className="mono">{selected.endpoint}</dd></div>
+                      {selected.type === 'ssh' ? <div className="machine-kv-row"><dt>用户名</dt><dd>{selected.username || '未指定'}</dd></div> : null}
+                      {selected.type === 'kubernetes' ? (
+                        <>
+                          <div className="machine-kv-row"><dt>Context</dt><dd>{selected.context || '默认'}</dd></div>
+                          <div className="machine-kv-row"><dt>Namespace</dt><dd>{selected.namespace || '默认'}</dd></div>
+                        </>
+                      ) : null}
+                      <div className="machine-kv-row"><dt>描述</dt><dd className={editor.draft.notes ? 'machine-kv-prewrap' : 'muted-note'}>{editor.detailLoading ? '正在加载…' : (editor.draft.notes || '未填写')}</dd></div>
+                    </dl>
+                  </div>
+                </section>
+                <DeviceCredentials
+                  key={`${credentialReset}:${selected.id}`}
+                  api={api}
+                  active={active && connectionView}
+                  credentialId={selected.credentialId}
+                  disabled={editor.busy || editor.detailLoading || editor.version === null}
+                  onSelect={id => void handleBindCredential(id)}
+                  onDirtyChange={markCredentialDirty}
+                  onEntriesChanged={() => { void loadCredentialOptions() }}
+                />
+              </>
+            ) : editor.loading ? (
+              <p className="muted-note" role="status">正在读取连接设备…</p>
+            ) : (
+              <div className="empty-panel">
+                <p>选择左侧连接设备查看详情，或登记新的连接设备。</p>
+                <Button variant="primary" size="sm" onClick={openCreateModal}><Plus size={14} aria-hidden="true" />登记连接设备</Button>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </main>

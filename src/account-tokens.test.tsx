@@ -90,8 +90,8 @@ describe('AccountTokensPanel', () => {
     fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: 'CI Automation' } })
 
     // Unchecking all module scopes disables submit and shows validation alert
-    const memoryBox = within(dialog).getByRole('checkbox', { name: '记忆' }) as HTMLInputElement
-    expect(memoryBox.checked).toBe(true)
+    const memoryBox = within(dialog).getByRole('checkbox', { name: '记忆' })
+    expect(memoryBox.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(memoryBox)
     expect(within(dialog).getByText('请至少选择一个权限模块。')).toBeTruthy()
     expect((within(dialog).getByRole('button', { name: '创建令牌' }) as HTMLButtonElement).disabled).toBe(true)

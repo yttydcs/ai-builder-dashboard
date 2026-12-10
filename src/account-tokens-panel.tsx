@@ -2,14 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Copy, KeyRound, Lock, Plus, RefreshCw, X } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { toSaveVariableInput } from './configuration-variables-contract'
-import { CheckboxControl, FieldHelpTooltip, FormField } from './form-controls'
+import { FormField } from './form-controls'
 import { tokenScopes } from './memory-contract'
 import type { AccountTokenLimits, CreatedMemoryToken, MemoryTokenMode, PersonalAccessToken, TokenScope } from './memory-contract'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
 import { EnsureToastProvider, useToast } from './toast'
 import type { Project } from './types'
-import { Button, ConfirmDialog, Modal, Notice, time } from './ui'
+import { ConfirmDialog, Modal, Notice, Tooltip, time } from './ui'
+import { Badge, Checkbox, Input, Skeleton, UIButton } from '@/components/ui'
 import { errorMessage } from './use-platform'
 import './account-tokens-panel.css'
 
@@ -134,6 +135,7 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
 
   const activeTokenCount = tokens.filter((token) => !token.revokedAt).length
   const tokenLimitReached = Boolean(limits && activeTokenCount >= limits.maxTokensPerUser)
+  const orderedTokens = [...tokens].sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)))
 
   async function copySecret(secret: string) {
     try {
@@ -265,30 +267,27 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
   }
 
   return (
-    <section className="account-tokens-section" aria-label="个人访问令牌">
+    <section className="account-tokens-section" aria-label="访问令牌">
       <header className="account-tokens-header">
         <div className="account-tokens-heading">
-          <KeyRound size={17} strokeWidth={1.7} aria-hidden="true" />
-          <h2>个人访问令牌</h2>
-          <FieldHelpTooltip
-            label="查看个人访问令牌说明"
-            content="用于外部 Agent、MCP 与 CLI 按权限模块访问平台资源；明文仅在创建后显示一次。"
-          />
+          <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
+          <h2>访问令牌</h2>
         </div>
         <div className="account-tokens-actions">
-          <Button
-            variant="quiet"
-            className="icon-button"
-            aria-label="刷新令牌"
-            title="刷新令牌"
-            disabled={busy || loading}
-            onClick={() => setRevision((current) => current + 1)}
-          >
-            <RefreshCw size={15} />
-          </Button>
-          <Button
+          <Tooltip content="刷新令牌">
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="刷新令牌"
+              disabled={busy || loading}
+              onClick={() => setRevision((current) => current + 1)}
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+            </UIButton>
+          </Tooltip>
+          <UIButton
             size="sm"
-            variant="primary"
+            variant="default"
             disabled={busy || loading || tokenLimitReached}
             title={tokenLimitReached ? `已达到令牌上限（${activeTokenCount}/${limits?.maxTokensPerUser}）` : undefined}
             onClick={() => {
@@ -297,8 +296,8 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
               setCreateOpen(true)
             }}
           >
-            <Plus size={15} />新建令牌
-          </Button>
+            <Plus size={14} />新建令牌
+          </UIButton>
         </div>
       </header>
 
@@ -314,96 +313,103 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
         <div className="account-token-secret-banner" role="region" aria-label="新创建的访问令牌">
           <div className="account-token-secret-head">
             <span className="success-line">
-              <Check size={16} aria-hidden="true" />
-              访问令牌「{createdBanner.token.name}」已创建
+              <Check size={15} aria-hidden="true" />
+              令牌「{createdBanner.token.name}」已创建
             </span>
-            <Button
-              variant="quiet"
-              className="icon-button"
-              aria-label="关闭明文提示"
-              title="关闭明文提示"
-              disabled={busy}
-              onClick={requestDismissBanner}
-            >
-              <X size={15} />
-            </Button>
+            <Tooltip content="关闭提示">
+              <UIButton
+                variant="ghost"
+                size="icon-sm"
+                aria-label="关闭明文提示"
+                disabled={busy}
+                onClick={requestDismissBanner}
+              >
+                <X size={14} />
+              </UIButton>
+            </Tooltip>
           </div>
-          <Notice tone="warning">明文令牌仅显示这一次，关闭或刷新后无法再次查看，请立即复制保存。</Notice>
+          <Notice tone="warning">明文密钥只显示这一次，关闭或刷新后无法再查看，请立即复制保存。</Notice>
           {bannerError ? <Notice tone="error">{bannerError}</Notice> : null}
           <div className="token-field">
-            <input
+            <Input
               readOnly
+              className="font-mono text-xs"
               value={createdBanner.secret}
               aria-label="明文访问令牌"
               autoComplete="off"
               onFocus={(event) => event.currentTarget.select()}
             />
-            <Button disabled={busy} onClick={() => void copySecret(createdBanner.secret)}>
-              {secretCopied ? <Check size={15} /> : <Copy size={15} />}
+            <UIButton variant="outline" size="sm" disabled={busy} onClick={() => void copySecret(createdBanner.secret)}>
+              {secretCopied ? <Check size={14} /> : <Copy size={14} />}
               {secretCopied ? '已复制' : '复制明文'}
-            </Button>
+            </UIButton>
           </div>
           <div className="account-token-secret-footer">
             <span className="account-token-secret-meta">
-              前缀：{createdBanner.token.prefix} · 模式：{modeLabels[createdBanner.token.mode]}
+              前缀：{createdBanner.token.prefix} · 权限：{modeLabels[createdBanner.token.mode]}
             </span>
             <div className="account-token-secret-actions">
               {createdBanner.token.scopes.includes('memory') ? (
-                <Button variant="quiet" size="sm" disabled={busy || secretSavedToVar} onClick={() => void saveSecretToVariable()}>
-                  {secretSavedToVar ? <Check size={14} /> : <Lock size={14} />}
+                <UIButton variant="ghost" size="sm" disabled={busy || secretSavedToVar} onClick={() => void saveSecretToVariable()}>
+                  {secretSavedToVar ? <Check size={13} /> : <Lock size={13} />}
                   {secretSavedToVar ? '已保存到 secret.memory_token' : '保存到 secret.memory_token'}
-                </Button>
+                </UIButton>
               ) : null}
-              <Button variant="quiet" size="sm" disabled={busy} onClick={requestDismissBanner}>
+              <UIButton variant="ghost" size="sm" disabled={busy} onClick={requestDismissBanner}>
                 {secretCopied || secretSavedToVar ? '我已保存，收起' : '关闭提示'}
-              </Button>
+              </UIButton>
             </div>
           </div>
         </div>
       ) : null}
 
-      {loading && !tokens.length ? <p className="rail-hint" role="status">正在加载令牌…</p> : null}
-      {!loading && !tokens.length ? <p className="account-tokens-empty">暂无个人访问令牌。</p> : null}
+      {loading && !tokens.length ? (
+        <div className="flex flex-col gap-2" role="status" aria-label="正在加载令牌">
+          <Skeleton className="h-16 w-full rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-lg" />
+        </div>
+      ) : null}
+      {!loading && !tokens.length ? <p className="account-tokens-empty">还没有创建访问令牌。</p> : null}
 
       {tokens.length > 0 ? (
         <div className="account-tokens-list">
-          {tokens.map((token) => (
+          {orderedTokens.map((token) => (
             <article className={`account-token-card${token.revokedAt ? ' is-revoked' : ''}`} key={token.id}>
               <div className="account-token-main">
                 <strong>{token.name}</strong>
                 <code>{token.prefix}…</code>
                 <span className="account-token-badges">
-                  <span className="account-token-badge">{modeLabels[token.mode]}</span>
-                  {token.allowDelete ? <span className="account-token-badge">允许永久删除</span> : null}
+                  <Badge variant="secondary">{modeLabels[token.mode]}</Badge>
+                  {token.allowDelete ? <Badge variant="outline">允许永久删除</Badge> : null}
                   {token.revokedAt ? (
-                    <span className="account-token-badge is-revoked">已吊销</span>
+                    <Badge variant="secondary" className="line-through opacity-75">已吊销</Badge>
                   ) : (
-                    <span className="account-token-badge is-active">可用</span>
+                    <Badge variant="success">可用</Badge>
                   )}
                 </span>
               </div>
-              <div className="account-token-scopes" aria-label="权限模块">
-                {token.scopes.map((scope) => (
-                  <span className="account-token-scope-tag" key={scope}>
-                    {tokenScopeLabels[scope]}
-                  </span>
-                ))}
-              </div>
               <div className="account-token-meta">
+                <span className="account-token-scopes" aria-label="权限模块">
+                  {token.scopes.map((scope) => (
+                    <span className="account-token-scope-chip" key={scope}>
+                      {tokenScopeLabels[scope]}
+                    </span>
+                  ))}
+                </span>
                 <span>{formatProjectScopes(token, projects)}</span>
                 <span>{token.lastUsedAt ? `最后使用 ${time(token.lastUsedAt)}` : '尚未使用'}</span>
                 <span>创建于 {time(token.createdAt)}</span>
               </div>
               {!token.revokedAt ? (
-                <Button
-                  variant="quiet"
+                <UIButton
+                  variant="ghost"
                   size="sm"
-                  className="account-token-revoke"
+                  className="account-token-revoke text-muted-foreground hover:text-destructive"
                   disabled={busy}
                   onClick={() => { setRevokeError(null); setRevokeTarget(token) }}
                 >
                   吊销
-                </Button>
+                </UIButton>
               ) : null}
             </article>
           ))}
@@ -426,7 +432,7 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
           >
             {createError ? <Notice tone="error">{createError}</Notice> : null}
             <FormField label="名称" htmlFor={`${formId}-name`} required>
-              <input
+              <Input
                 id={`${formId}-name`}
                 aria-label="名称"
                 autoFocus
@@ -455,13 +461,14 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
                 />
               </FormField>
               {draft.mode === 'write' ? (
-                <CheckboxControl
-                  checked={draft.allowDelete}
-                  onChange={(event) => setDraft((current) => ({ ...current, allowDelete: event.target.checked }))}
-                  disabled={busy}
-                >
-                  允许永久删除
-                </CheckboxControl>
+                <label className="account-token-check">
+                  <Checkbox
+                    checked={draft.allowDelete}
+                    onCheckedChange={(checked) => setDraft((current) => ({ ...current, allowDelete: checked === true }))}
+                    disabled={busy}
+                  />
+                  <span>允许永久删除</span>
+                </label>
               ) : null}
             </div>
 
@@ -469,14 +476,14 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
               <legend>权限模块</legend>
               <div className="account-token-scope-grid">
                 {tokenScopes.map((scope) => (
-                  <CheckboxControl
-                    key={scope}
-                    checked={draft.scopes.includes(scope)}
-                    onChange={(event) => toggleScope(scope, event.target.checked)}
-                    disabled={busy}
-                  >
-                    {tokenScopeLabels[scope]}
-                  </CheckboxControl>
+                  <label className="account-token-check" key={scope}>
+                    <Checkbox
+                      checked={draft.scopes.includes(scope)}
+                      onCheckedChange={(checked) => toggleScope(scope, checked === true)}
+                      disabled={busy}
+                    />
+                    <span>{tokenScopeLabels[scope]}</span>
+                  </label>
                 ))}
               </div>
               {draft.scopes.length === 0 ? (
@@ -486,63 +493,65 @@ function AccountTokensPanelInner({ api, active, projects = [] }: Props) {
 
             <fieldset className="account-token-fieldset">
               <legend>项目范围</legend>
-              <CheckboxControl
-                checked={draft.allScopes}
-                onChange={(event) => {
-                  const checked = event.target.checked
-                  setDraft((current) => ({
-                    ...current,
-                    allScopes: checked,
-                    ...(checked ? { includeGlobal: true } : {}),
-                  }))
-                  setCreateError(null)
-                }}
-                disabled={busy}
-              >
-                允许访问全部可见范围（含全局与所有项目）
-              </CheckboxControl>
+              <label className="account-token-check">
+                <Checkbox
+                  checked={draft.allScopes}
+                  onCheckedChange={(checked) => {
+                    const next = checked === true
+                    setDraft((current) => ({
+                      ...current,
+                      allScopes: next,
+                      ...(next ? { includeGlobal: true } : {}),
+                    }))
+                    setCreateError(null)
+                  }}
+                  disabled={busy}
+                />
+                <span>允许访问全部可见范围（含全局与所有项目）</span>
+              </label>
               {!draft.allScopes ? (
                 <div className="account-token-project-list">
-                  <CheckboxControl
-                    checked={draft.includeGlobal}
-                    onChange={(event) => {
-                      setDraft((current) => ({ ...current, includeGlobal: event.target.checked }))
-                      setCreateError(null)
-                    }}
-                    disabled={busy}
-                  >
-                    包含全局与个人资源
-                  </CheckboxControl>
-                  {projects.map((project) => (
-                    <CheckboxControl
-                      key={project.id}
-                      checked={draft.projectIds.includes(project.id)}
-                      onChange={(event) => {
-                        const checked = event.target.checked
-                        setDraft((current) => ({
-                          ...current,
-                          projectIds: checked
-                            ? [...current.projectIds, project.id]
-                            : current.projectIds.filter((id) => id !== project.id),
-                        }))
+                  <label className="account-token-check">
+                    <Checkbox
+                      checked={draft.includeGlobal}
+                      onCheckedChange={(checked) => {
+                        setDraft((current) => ({ ...current, includeGlobal: checked === true }))
                         setCreateError(null)
                       }}
                       disabled={busy}
-                    >
-                      {project.name}
-                    </CheckboxControl>
+                    />
+                    <span>包含全局与个人资源</span>
+                  </label>
+                  {projects.map((project) => (
+                    <label className="account-token-check" key={project.id}>
+                      <Checkbox
+                        checked={draft.projectIds.includes(project.id)}
+                        onCheckedChange={(checked) => {
+                          const next = checked === true
+                          setDraft((current) => ({
+                            ...current,
+                            projectIds: next
+                              ? [...current.projectIds, project.id]
+                              : current.projectIds.filter((id) => id !== project.id),
+                          }))
+                          setCreateError(null)
+                        }}
+                        disabled={busy}
+                      />
+                      <span>{project.name}</span>
+                    </label>
                   ))}
                 </div>
               ) : null}
             </fieldset>
 
             <div className="dialog-actions">
-              <Button variant="quiet" disabled={busy} onClick={() => { setCreateOpen(false); setCreateError(null) }}>
+              <UIButton variant="ghost" disabled={busy} onClick={() => { setCreateOpen(false); setCreateError(null) }}>
                 取消
-              </Button>
-              <Button type="submit" variant="primary" disabled={busy || !draft.name.trim() || draft.scopes.length === 0}>
+              </UIButton>
+              <UIButton type="submit" variant="default" disabled={busy || !draft.name.trim() || draft.scopes.length === 0}>
                 {busy ? '创建中…' : '创建令牌'}
-              </Button>
+              </UIButton>
             </div>
           </form>
         </Modal>

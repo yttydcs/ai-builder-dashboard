@@ -2,7 +2,6 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   ArrowLeft,
-  GitBranch,
   Menu,
   Plus,
   RefreshCw,
@@ -11,7 +10,8 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { PlatformApi } from './api'
-import { FormField, SwitchControl } from './form-controls'
+import { FormField } from './form-controls'
+import { Input, Switch, Tabs, TabsList, TabsTrigger, UIButton } from '@/components/ui'
 import type {
   EventFilterConfig,
   EventSeverity,
@@ -49,7 +49,7 @@ import type { TableSummary } from './table-contract'
 import { useToast } from './toast'
 import type { Machine, Project, ResidentAgent, Session } from './types'
 import { residentAgentRoleKindLabels } from './types'
-import { Button, ConfirmDialog, Notice } from './ui'
+import { ConfirmDialog, Notice } from './ui'
 import { errorMessage } from './use-platform'
 
 type SourceDraft = {
@@ -99,9 +99,9 @@ type RouteDraft = {
 }
 
 const COOLDOWN_PRESETS: readonly { label: string; seconds: number }[] = [
-  { label: '不限 0', seconds: 0 },
-  { label: '5 分钟 (300s)', seconds: 300 },
-  { label: '10 分钟 (600s)', seconds: 600 },
+  { label: '不限', seconds: 0 },
+  { label: '5 分钟', seconds: 300 },
+  { label: '10 分钟', seconds: 600 },
 ]
 
 function parseScopeKey(scopeKey: string): { scope: MessageScope; projectId?: string } {
@@ -770,42 +770,42 @@ export function MessagesRoutesView({
   }
 
   const editorForm = (
-    <form className="messages-card msg-route-editor" onSubmit={(event) => void handleSubmit(event)}>
-      <div className="messages-card-head">
+    <form className="messages-section" onSubmit={(event) => void handleSubmit(event)}>
+      <div className="messages-section-head">
         <div className="section-title-group">
-          <h2 className="messages-card-title">
-            <GitBranch size={15} aria-hidden="true" />
-            <span>{selectedRoute ? `路由规则 · ${selectedRoute.name}` : '新建 M:N 消息路由'}</span>
-          </h2>
+          <h2>{selectedRoute ? `路由规则 · ${selectedRoute.name}` : '新建消息路由'}</h2>
           {selectedRoute ? <DeliveryClassBadge deliveryClass={draft.deliveryClass} /> : null}
         </div>
         <div className="messages-toolbar-actions">
-          <SwitchControl
-            checked={draft.enabled}
-            disabled={saving}
-            onChange={(event) => setDraft((cur) => ({ ...cur, enabled: event.target.checked }))}
-          >
-            {draft.enabled ? '已启用' : '已停用'}
-          </SwitchControl>
+          <label className="msg-inline-switch">
+            <Switch
+              checked={draft.enabled}
+              disabled={saving}
+              onCheckedChange={(checked) => setDraft((cur) => ({ ...cur, enabled: checked }))}
+            />
+            <span>{draft.enabled ? '已启用' : '已停用'}</span>
+          </label>
           {selectedRoute ? (
-            <Button
-              variant="quiet"
-              size="sm"
-              className="icon-button"
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-destructive"
               aria-label={`删除路由 ${selectedRoute.name}`}
               title="删除路由"
               disabled={saving}
               onClick={() => setDeleteConfirmOpen(true)}
             >
               <Trash2 size={14} />
-            </Button>
+            </UIButton>
           ) : null}
-          <Button type="submit" variant="primary" size="sm" disabled={saving}>
+          <UIButton type="submit" variant="default" size="sm" disabled={saving}>
             <Save size={13} />
             {saving ? '保存中…' : selectedRoute ? '保存路由' : '创建路由'}
-          </Button>
+          </UIButton>
         </div>
       </div>
+
+      <div className="messages-card msg-route-editor">
 
       {formError ? <Notice tone="error">{formError}</Notice> : null}
 
@@ -822,11 +822,11 @@ export function MessagesRoutesView({
           </FormField>
         ) : null}
         <FormField label="路由名称" htmlFor={`${formId}-name`} required>
-          <input
+          <Input
             id={`${formId}-name`}
             required
             maxLength={120}
-            placeholder="例如：核心项目审批路由、告警多端转发"
+            placeholder="例如：项目审批转发、告警通知"
             value={draft.name}
             disabled={saving}
             onChange={(event) => {
@@ -835,11 +835,11 @@ export function MessagesRoutesView({
             }}
           />
         </FormField>
-        <FormField label="说明" htmlFor={`${formId}-desc`}>
-          <input
+        <FormField className={!selectedRoute ? 'messages-span-full' : undefined} label="用途说明" htmlFor={`${formId}-desc`}>
+          <Input
             id={`${formId}-desc`}
             maxLength={240}
-            placeholder="可选，说明该路由的触发与投递目的"
+            placeholder="写一句该路由的用途（选填）"
             value={draft.description}
             disabled={saving}
             onChange={(event) => setDraft((cur) => ({ ...cur, description: event.target.value }))}
@@ -847,36 +847,32 @@ export function MessagesRoutesView({
         </FormField>
       </div>
 
-      {/* Delivery Class & Server-Supported Policy Bar */}
+      {/* Delivery Class & Policy Bar */}
       <div className="msg-route-policy-box">
-        <div className="msg-route-policy-head">
-          <SlidersHorizontal size={13} aria-hidden="true" />
-          <strong>投递类别与策略</strong>
-        </div>
-        <div className="segment-control" role="group" aria-label="投递类别">
-          {routeDeliveryClasses.map((cls) => (
-            <button
-              key={cls}
-              type="button"
-              className={draft.deliveryClass === cls ? 'is-active' : undefined}
-              aria-pressed={draft.deliveryClass === cls}
-              disabled={saving}
-              onClick={() => setDraft((cur) => ({ ...cur, deliveryClass: cls }))}
-            >
-              {routeDeliveryClassLabels[cls]}
-            </button>
-          ))}
+        <div className="msg-route-policy-top">
+          <div className="msg-route-policy-head">
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            <strong>投递方式与策略</strong>
+          </div>
+          <Tabs
+            value={draft.deliveryClass}
+            onValueChange={(v) => setDraft((cur) => ({ ...cur, deliveryClass: v as RouteDeliveryClass }))}
+          >
+            <TabsList size="sm" aria-label="投递类别">
+              {routeDeliveryClasses.map((cls) => (
+                <TabsTrigger key={cls} value={cls} disabled={saving}>
+                  {routeDeliveryClassLabels[cls]}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
         <div className="msg-policy-fields">
-          <FormField label="消费策略 (consumeMode)">
-            <div className="msg-policy-readonly" aria-label="消费策略">
-              任一消费 (any)
-            </div>
-          </FormField>
-          <FormField label="延迟外推防打扰 (0-600 秒)" htmlFor={`${formId}-delay`} hint="站内未处理超过此秒数后再推送到飞书/邮件">
-            <input
+          <FormField label="防打扰延迟（秒）" htmlFor={`${formId}-delay`}>
+            <Input
               id={`${formId}-delay`}
               type="number"
+              className="font-mono"
               min={0}
               max={600}
               value={draft.delayExternalSeconds}
@@ -888,11 +884,13 @@ export function MessagesRoutesView({
                 }))
               }
             />
+            <span className="text-xs text-muted-foreground">站内未处理超过此秒数后再推送到外部渠道（0～600 秒）</span>
           </FormField>
-          <FormField label="同类报错冷却窗口（秒）" htmlFor={`${formId}-cooldown`} hint="防告警风暴，窗口内相同报错不重复唤醒 (0-86400)">
-            <input
+          <FormField label="重复告警冷却（秒）" htmlFor={`${formId}-cooldown`}>
+            <Input
               id={`${formId}-cooldown`}
               type="number"
+              className="font-mono"
               min={0}
               max={86400}
               value={draft.cooldownSeconds}
@@ -918,23 +916,22 @@ export function MessagesRoutesView({
               ))}
             </div>
           </FormField>
-          <FormField label="超时动作 (onTimeout)">
-            <div className="msg-policy-readonly" aria-label="超时动作">
-              保持等待 (keep_waiting)
-            </div>
-          </FormField>
+        </div>
+        <div className="msg-policy-fixed-note">
+          <span>消费方式：<strong className="font-medium text-foreground">任一端处理即完成</strong></span>
+          <span>超时处理：<strong className="font-medium text-foreground">继续等待</strong></span>
         </div>
       </div>
 
-      {/* Two-side M:N Selector: Left Sources | Right Targets */}
+      {/* Two-side Selector: Left Sources | Right Targets */}
       <div className="msg-route-mn-grid">
         {/* Left: Sources */}
         <div className="msg-route-column" aria-label="消息源配置">
           <div className="msg-route-column-head">
-            <strong>消息源（{draft.sources.length}）</strong>
-            <Button variant="quiet" size="sm" disabled={saving} onClick={addSourceRow}>
+            <strong>消息源</strong>
+            <UIButton variant="ghost" size="sm" disabled={saving} onClick={addSourceRow}>
               <Plus size={13} />添加源
-            </Button>
+            </UIButton>
           </div>
           <div className="msg-route-entries">
             {draft.sources.map((src, idx) => {
@@ -951,10 +948,10 @@ export function MessagesRoutesView({
                       <span>源 #{idx + 1}</span>
                     </span>
                     {draft.sources.length > 1 ? (
-                      <Button
-                        variant="quiet"
-                        size="sm"
-                        className="icon-button"
+                      <UIButton
+                        variant="ghost"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:text-destructive"
                         aria-label={`移除消息源 ${idx + 1}`}
                         disabled={saving}
                         onClick={() =>
@@ -965,7 +962,7 @@ export function MessagesRoutesView({
                         }
                       >
                         <Trash2 size={12} />
-                      </Button>
+                      </UIButton>
                     ) : null}
                   </div>
                   <div className="msg-route-entry-row">
@@ -1141,10 +1138,10 @@ export function MessagesRoutesView({
         {/* Right: Targets */}
         <div className="msg-route-column" aria-label="目标消费端配置">
           <div className="msg-route-column-head">
-            <strong>消费端 / 目标（{draft.targets.length}）</strong>
-            <Button variant="quiet" size="sm" disabled={saving} onClick={addTargetRow}>
+            <strong>接收目标</strong>
+            <UIButton variant="ghost" size="sm" disabled={saving} onClick={addTargetRow}>
               <Plus size={13} />添加目标
-            </Button>
+            </UIButton>
           </div>
           <div className="msg-route-entries">
             {draft.targets.map((tgt, idx) => {
@@ -1156,26 +1153,27 @@ export function MessagesRoutesView({
                       <TargetIcon kind={tgt.targetKind} size={13} />
                       <span>目标 #{idx + 1}</span>
                     </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <SwitchControl
-                        checked={tgt.enabled}
-                        disabled={saving}
-                        onChange={(event) =>
-                          setDraft((cur) => ({
-                            ...cur,
-                            targets: cur.targets.map((item) =>
-                              item.key === tgt.key ? { ...item, enabled: event.target.checked } : item,
-                            ),
-                          }))
-                        }
-                      >
-                        {tgt.enabled ? '启' : '停'}
-                      </SwitchControl>
+                    <div className="flex items-center gap-2">
+                      <label className="msg-inline-switch">
+                        <Switch
+                          checked={tgt.enabled}
+                          disabled={saving}
+                          onCheckedChange={(checked) =>
+                            setDraft((cur) => ({
+                              ...cur,
+                              targets: cur.targets.map((item) =>
+                                item.key === tgt.key ? { ...item, enabled: checked } : item,
+                              ),
+                            }))
+                          }
+                        />
+                        <span>{tgt.enabled ? '启用' : '停用'}</span>
+                      </label>
                       {draft.targets.length > 1 ? (
-                        <Button
-                          variant="quiet"
-                          size="sm"
-                          className="icon-button"
+                        <UIButton
+                          variant="ghost"
+                          size="icon-sm"
+                          className="text-muted-foreground hover:text-destructive"
                           aria-label={`移除目标 ${idx + 1}`}
                           disabled={saving}
                           onClick={() =>
@@ -1186,7 +1184,7 @@ export function MessagesRoutesView({
                           }
                         >
                           <Trash2 size={12} />
-                        </Button>
+                        </UIButton>
                       ) : null}
                     </div>
                   </div>
@@ -1346,8 +1344,8 @@ export function MessagesRoutesView({
                             }))
                           }
                         >
-                          <option value="append">追加 (append)</option>
-                          <option value="upsert">去重更新 (upsert)</option>
+                          <option value="append">追加写入</option>
+                          <option value="upsert">按唯一键更新</option>
                         </select>
                         {tgt.tableMode === 'upsert' ? (
                           <input
@@ -1382,72 +1380,91 @@ export function MessagesRoutesView({
           </div>
         </div>
       </div>
+      </div>
     </form>
   )
 
   return (
     <>
-      <header className="module-toolbar messages-toolbar">
+      <header className="messages-toolbar">
         <div className="messages-toolbar-left">
           {onOpenDrawer ? (
-            <Button variant="quiet" className="icon-button module-context-toggle" aria-label="打开信息导航" onClick={onOpenDrawer}>
-              <Menu size={18} />
-            </Button>
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="module-context-toggle"
+              aria-label="打开信息导航"
+              onClick={onOpenDrawer}
+            >
+              <Menu size={16} />
+            </UIButton>
           ) : null}
           {selectedRoute ? (
-            <Button variant="quiet" size="sm" className="icon-button" aria-label="返回路由总览" onClick={() => onSelectRoute(undefined)}>
-              <ArrowLeft size={16} />
-            </Button>
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="返回路由总览"
+              onClick={() => onSelectRoute(undefined)}
+            >
+              <ArrowLeft size={15} />
+            </UIButton>
           ) : null}
           <h1>{selectedRoute ? selectedRoute.name : '消息路由'}</h1>
           {selectedRoute ? <DeliveryClassBadge deliveryClass={selectedRoute.deliveryClass} /> : null}
         </div>
         <div className="messages-toolbar-actions">
-          <Button variant="quiet" size="sm" className="icon-button" aria-label="刷新路由" title="刷新路由" disabled={loading} onClick={onRefresh}>
-            <RefreshCw size={15} className={loading ? 'is-spinning' : undefined} />
-          </Button>
+          <UIButton
+            variant="ghost"
+            size="icon-sm"
+            aria-label="刷新路由"
+            title="刷新路由"
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+          </UIButton>
           {selectedRoute ? (
-            <Button variant="quiet" size="sm" onClick={() => onSelectRoute(undefined)}>
-              <Plus size={14} />新建路由
-            </Button>
+            <UIButton variant="outline" size="sm" onClick={() => onSelectRoute(undefined)}>
+              <Plus size={13} />新建路由
+            </UIButton>
           ) : null}
         </div>
       </header>
 
       <div className="messages-scroll">
         <div className="messages-detail-inner">
+
           {loadError ? (
             <Notice tone="error">
               <span>加载路由列表失败：{loadError}</span>
-              <Button variant="quiet" size="sm" onClick={onRefresh}>重试</Button>
+              <UIButton variant="ghost" size="sm" onClick={onRefresh}>重试</UIButton>
             </Notice>
           ) : routeId && !selectedRoute && !loading ? (
             <Notice tone="warning">
               <span>未找到指定的路由（{routeId}），可能已被删除。</span>
-              <Button variant="quiet" size="sm" onClick={() => onSelectRoute(undefined)}>返回路由总览</Button>
+              <UIButton variant="ghost" size="sm" onClick={() => onSelectRoute(undefined)}>返回路由总览</UIButton>
             </Notice>
           ) : null}
 
           {selectedRoute && previewRoute ? (
             <>
-              <section className="messages-card" aria-label="单路由流向图">
-                <div className="messages-card-head">
-                  <h2 className="messages-card-title">
-                    <GitBranch size={14} aria-hidden="true" />
-                    <span>单路由三列流向（1-hop 实时预览）</span>
-                  </h2>
-                  <span className="muted-tag">
+              <section className="messages-section" aria-label="单路由流向图">
+                <div className="messages-section-head">
+                  <h2>流向预览</h2>
+                  <span className="text-xs text-muted-foreground">
                     {formatScopeBadge(selectedRoute.scope, selectedRoute.projectId, projectNames)} ·{' '}
                     {previewRoute.sources.length} 源 → {previewRoute.targets.length} 目标
                   </span>
                 </div>
-                <MessagesFlowGraph
-                  routes={[previewRoute]}
-                  mode="single-route"
-                  focusRouteId={previewRoute.id}
-                  onSelectSource={onSelectSource}
-                  onSelectChannel={onSelectChannel}
-                />
+                <div className="messages-panel">
+                  <MessagesFlowGraph
+                    routes={[previewRoute]}
+                    mode="single-route"
+                    focusRouteId={previewRoute.id}
+                    onSelectSource={onSelectSource}
+                    onSelectChannel={onSelectChannel}
+                  />
+                </div>
               </section>
               {editorForm}
             </>
@@ -1459,41 +1476,40 @@ export function MessagesRoutesView({
             ) : null
           ) : (
             <>
-              {editorForm}
-              <section className="messages-card" aria-label="已配置路由总览">
-                <div className="messages-card-head">
-                  <h2 className="messages-card-title">
-                    <GitBranch size={15} aria-hidden="true" />
-                    <span>已配置路由（{routes.length}）</span>
-                  </h2>
-                </div>
-                {routes.length === 0 ? (
-                  <p className="muted-note">尚未配置路由。可在上方表单新建第一条 M:N 消息路由，将多个消息源汇聚并分发至站内待处理、飞书/邮件渠道、会话或脚本。</p>
-                ) : (
-                  <div className="msg-overview-cards">
-                    {routes.map((route) => (
-                      <button
-                        key={route.id}
-                        type="button"
-                        className="msg-overview-card"
-                        onClick={() => onSelectRoute(route.id)}
-                      >
-                        <div className="msg-overview-card-head">
-                          <StatusDot tone={route.enabled ? 'online' : 'idle'} label={route.enabled ? '已启用' : '已停用'} />
-                          <strong>{route.name}</strong>
-                          <DeliveryClassBadge deliveryClass={route.deliveryClass} />
-                        </div>
-                        <div className="msg-overview-card-meta">
-                          <span>{formatScopeBadge(route.scope, route.projectId, projectNames)}</span>
-                          <span>{route.sources.length} 源 → {route.targets.length} 目标</span>
-                          {route.policy.delayExternalSeconds ? <span>延迟 {route.policy.delayExternalSeconds}s</span> : null}
-                          {route.policy.cooldownSeconds ? <span>冷却 {route.policy.cooldownSeconds}s</span> : null}
-                        </div>
-                      </button>
-                    ))}
+              {routes.length > 0 ? (
+                <section className="messages-section" aria-label="已配置路由总览">
+                  <div className="messages-section-head">
+                    <h2>已配置路由</h2>
                   </div>
-                )}
-              </section>
+                  <div className="messages-panel">
+                    <div className="messages-divided-list">
+                      {routes.map((route) => (
+                        <button
+                          key={route.id}
+                          type="button"
+                          className="messages-list-row is-clickable"
+                          onClick={() => onSelectRoute(route.id)}
+                        >
+                          <div className="flat-row-main">
+                            <div className="flat-row-title">
+                              <StatusDot tone={route.enabled ? 'online' : 'idle'} label={route.enabled ? '已启用' : '已停用'} />
+                              <strong>{route.name}</strong>
+                              <DeliveryClassBadge deliveryClass={route.deliveryClass} />
+                            </div>
+                            <span className="flat-row-sub">
+                              {formatScopeBadge(route.scope, route.projectId, projectNames)} · {route.sources.length} 源 → {route.targets.length} 目标
+                              {route.policy.delayExternalSeconds ? ` · 延迟 ${route.policy.delayExternalSeconds}s` : ''}
+                              {route.policy.cooldownSeconds ? ` · 冷却 ${route.policy.cooldownSeconds}s` : ''}
+                            </span>
+                          </div>
+                          <span className="text-xs text-muted-foreground">编辑</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              ) : null}
+              {editorForm}
             </>
           )}
         </div>

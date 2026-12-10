@@ -18,6 +18,7 @@ import { SectionRail } from './section-rail'
 import { EnsureToastProvider, useToast } from './toast'
 import type { Machine } from './types'
 import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, Tooltip } from './ui'
+import { UIButton } from '@/components/ui'
 import { errorMessage } from './use-platform'
 import './configuration-variables.css'
 
@@ -341,11 +342,11 @@ function ConfigurationVariablesContent({
       {sidebar()}
       <main className="module-main configuration-workspace-main" aria-label="配置变量">
         <header className="module-toolbar">
-          <Button variant="quiet" className="icon-button module-context-toggle" aria-label="打开配置分类" onClick={() => setDrawer(true)}><Menu size={18} /></Button>
+          <UIButton variant="ghost" size="icon-sm" className="module-context-toggle" aria-label="打开配置分类" onClick={() => setDrawer(true)}><Menu size={16} /></UIButton>
           <h1>配置变量</h1>
           <div className="module-toolbar-actions">
-            <Button variant="quiet" className="icon-button" aria-label="刷新配置变量" disabled={busy || loading} onClick={() => setRevision(value => value + 1)}><RefreshCw size={16} /></Button>
-            <Button size="sm" variant="quiet" disabled={busy || loading || !data} onClick={() => openCreate(false)}><Plus size={15} />新增变量</Button>
+            <UIButton variant="ghost" size="icon-sm" aria-label="刷新配置变量" disabled={busy || loading} onClick={() => setRevision(value => value + 1)}><RefreshCw size={14} className={loading ? 'animate-spin' : undefined} /></UIButton>
+            <UIButton size="sm" variant="default" disabled={busy || loading || !data} onClick={() => openCreate(false)}><Plus size={14} />新增变量</UIButton>
           </div>
         </header>
 
@@ -361,14 +362,11 @@ function ConfigurationVariablesContent({
         <div className="configuration-variables-page">
           <section className="configuration-variables-section" aria-label="自定义变量">
             <div className="configuration-variables-section-head">
-              <div>
-                <h2>自定义变量</h2>
-                <p>在配置中使用 <code>{'{{var.名称}}'}</code> 或加密密钥 <code>{'{{secret.名称}}'}</code>，同步到设备时自动替换为实际值；密钥值加密存储且不会回显。</p>
-              </div>
+              <h2>自定义变量</h2>
               {!hasMemoryToken && data ? (
-                <Button size="sm" variant="quiet" disabled={busy} onClick={() => openCreate(true, 'memory_token')}>
-                  <Lock size={14} />设置 memory_token
-                </Button>
+                <UIButton size="sm" variant="outline" disabled={busy} onClick={() => openCreate(true, 'memory_token')}>
+                  <Lock size={13} />设置 memory_token
+                </UIButton>
               ) : null}
             </div>
 
@@ -423,10 +421,7 @@ function ConfigurationVariablesContent({
 
           <section className="configuration-variables-section" aria-label="平台内置变量">
             <div className="configuration-variables-section-head">
-              <div>
-                <h2>平台内置变量</h2>
-                <p>由平台按目标设备自动解析，无需手动维护。换域名、迁移环境或同步到不同网络设备时自动生效。</p>
-              </div>
+              <h2>平台内置变量</h2>
             </div>
             <div className="configuration-variables-list">
               {builtins.map(item => {
@@ -451,20 +446,23 @@ function ConfigurationVariablesContent({
                 )
               })}
             </div>
-            {ownedMachines.length ? (
-              <div className="configuration-machine-origins">
-                <h3>各设备当前的 <code>{'{{platform.origin}}'}</code> 解析地址</h3>
-                <div className="configuration-machine-origin-grid">
-                  {ownedMachines.map(machine => (
-                    <div className="configuration-machine-origin-item" key={machine.id}>
-                      <strong>{machine.name}</strong>
-                      <code>{data?.machineOrigins[machine.id] ?? builtins[0]?.defaultValue ?? '同步时自动解析'}</code>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
           </section>
+
+          {ownedMachines.length ? (
+            <section className="configuration-variables-section" aria-label="各设备解析地址">
+              <div className="configuration-variables-section-head">
+                <h2>各设备当前的 <code>{'{{platform.origin}}'}</code> 解析地址</h2>
+              </div>
+              <div className="configuration-machine-origin-grid">
+                {ownedMachines.map(machine => (
+                  <div className="configuration-machine-origin-item" key={machine.id}>
+                    <strong>{machine.name}</strong>
+                    <code>{data?.machineOrigins[machine.id] ?? builtins[0]?.defaultValue ?? '同步时自动解析'}</code>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
         </div>
       </main>
 

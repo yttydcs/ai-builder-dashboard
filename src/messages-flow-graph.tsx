@@ -347,13 +347,13 @@ export function MessagesFlowGraph({
       <div className="msg-flow-header">
         <div className="msg-flow-lane-labels" aria-hidden="true">
           <span>
-            <Radio size={13} />消息源（{graph.totalSources}）
+            <Radio size={13} />消息源
           </span>
           <span>
-            <GitBranch size={13} />路由（{graph.totalRoutes}）
+            <GitBranch size={13} />路由
           </span>
           <span>
-            <Send size={13} />消费端 / 渠道（{graph.totalTargets}）
+            <Send size={13} />目标渠道
           </span>
         </div>
         {mode === 'global' && (graph.hiddenCount > 0 || expanded) ? (
@@ -455,7 +455,7 @@ export function MessagesFlowGraph({
                   </span>
                   <span className="msg-flow-node-body">
                     <strong>{node.label}</strong>
-                    <span>{node.isLegacy ? '旧直连边投影' : node.subtitle}</span>
+                    <span>{node.isLegacy ? '历史直连' : node.subtitle}</span>
                   </span>
                   <span className={`msg-status-dot ${node.enabled ? 'is-online' : 'is-idle'}`} aria-hidden="true" />
                 </button>

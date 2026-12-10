@@ -134,7 +134,7 @@ describe('SystemSettingsPanel', () => {
     expect(saveBtn.disabled).toBe(true)
 
     fireEvent.change(targetInput, { target: { value: 'dev-22-9f0a11c' } })
-    fireEvent.click(screen.getByRole('switch', { name: '空闲保护' }))
+    fireEvent.click(screen.getByRole('switch', { name: '等待任务结束后再升级' }))
     expect(saveBtn.disabled).toBe(false)
     expect(onDirtyChange).toHaveBeenLastCalledWith(true)
     expect(screen.getAllByText('有未保存修改').length).toBeGreaterThan(0)
@@ -163,15 +163,15 @@ describe('SystemSettingsPanel', () => {
 
     // Delete unused release dev-22-9f0a11c
     fireEvent.click(deleteNewerBtn)
-    const dialog = await screen.findByRole('dialog', { name: '删除发布包 dev-22-9f0a11c？' })
+    const dialog = await screen.findByRole('dialog', { name: '删除安装包 dev-22-9f0a11c？' })
     fireEvent.click(within(dialog).getByRole('button', { name: '确认删除' }))
     await waitFor(() => expect(deleteNodeRelease).toHaveBeenCalledWith('dev-22-9f0a11c'))
     await waitFor(() => expect(screen.queryByRole('button', { name: '删除发布包 dev-22-9f0a11c' })).toBeNull())
 
     // Sync a new version and set it as target
-    fireEvent.click(screen.getByRole('button', { name: '从上游同步版本' }))
-    const syncDialog = await screen.findByRole('dialog', { name: '从上游同步版本' })
-    fireEvent.change(within(syncDialog).getByLabelText('版本号（可选）'), { target: { value: 'dev-23-77aa88b' } })
+    fireEvent.click(screen.getByRole('button', { name: '从更新源同步' }))
+    const syncDialog = await screen.findByRole('dialog', { name: '从更新源同步' })
+    fireEvent.change(within(syncDialog).getByLabelText('版本号（选填）'), { target: { value: 'dev-23-77aa88b' } })
     fireEvent.click(within(syncDialog).getByRole('button', { name: '开始同步' }))
     await screen.findByText('dev-23-77aa88b')
 
@@ -188,13 +188,14 @@ describe('SystemSettingsPanel', () => {
     render(<SystemSettingsPanel api={api} active navigation={<div />} onDirtyChange={vi.fn()} />)
     await screen.findByLabelText('目标版本')
 
-    fireEvent.click(screen.getByRole('button', { name: '上传二进制包' }))
-    const dialog = await screen.findByRole('dialog', { name: '上传 Node 二进制包' })
+    fireEvent.click(screen.getByRole('button', { name: '上传安装包' }))
+    const dialog = await screen.findByRole('dialog', { name: '上传安装包' })
     fireEvent.change(within(dialog).getByLabelText(/版本号/), { target: { value: 'v1.5.0' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: /^目标平台/ }))
-    fireEvent.click(screen.getByRole('option', { name: /windows\/amd64/ }))
+    const platformCombo = within(dialog).getByRole('combobox', { name: /目标平台/ })
+    fireEvent.keyDown(platformCombo, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: /windows\/amd64/ }))
 
-    const fileInput = within(dialog).getByLabelText(/二进制文件/) as HTMLInputElement
+    const fileInput = within(dialog).getByLabelText(/安装包文件/) as HTMLInputElement
     const file = new File(['dummy-binary'], 'ai-builder-node-windows-amd64.exe', { type: 'application/octet-stream' })
     fireEvent.change(fileInput, { target: { files: [file] } })
 
@@ -232,10 +233,10 @@ describe('SystemSettingsPanel', () => {
 
     // Sub-options hidden while autoCheck is false
     expect(screen.queryByLabelText('检查间隔（分钟）')).toBeNull()
-    expect(screen.queryByRole('switch', { name: '同步新版本后自动设为目标版本' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: '发现新版本后自动设为目标版本' })).toBeNull()
 
     // Enable auto-check -> reveals interval & autoSetTarget
-    fireEvent.click(screen.getByRole('switch', { name: '定时自动检查上游更新' }))
+    fireEvent.click(screen.getByRole('switch', { name: '定时检查新版本' }))
     const intervalInput = screen.getByLabelText('检查间隔（分钟）') as HTMLInputElement
     expect(intervalInput.value).toBe('30')
     fireEvent.change(intervalInput, { target: { value: '2' } })
@@ -245,7 +246,7 @@ describe('SystemSettingsPanel', () => {
 
     // Set valid interval & enable autoSetTarget
     fireEvent.change(intervalInput, { target: { value: '45' } })
-    fireEvent.click(screen.getByRole('switch', { name: '同步新版本后自动设为目标版本' }))
+    fireEvent.click(screen.getByRole('switch', { name: '发现新版本后自动设为目标版本' }))
 
     // Clicking "设为目标版本" should only submit targetVersion with persisted autoCheck=false and keep unsaved draft intact
     const setButtons = screen.getAllByRole('button', { name: '设为目标版本' })
@@ -260,7 +261,7 @@ describe('SystemSettingsPanel', () => {
       }),
     }))
     // Unsaved auto-check draft edits remain in form
-    expect((screen.getByRole('switch', { name: '定时自动检查上游更新' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByRole('switch', { name: '定时检查新版本' }).getAttribute('aria-checked')).toBe('true')
     expect((screen.getByLabelText('检查间隔（分钟）') as HTMLInputElement).value).toBe('45')
 
     // Now submit full form -> persists autoCheck, checkIntervalMinutes, autoSetTarget without read-only fields

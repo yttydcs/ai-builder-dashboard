@@ -1021,10 +1021,6 @@ export function AccountPoolsPanel({
 
   return (
     <>
-      <p className="account-lead">
-        按厂商组织多个托管账号为高可用账号池；绑定到设备槽位或项目后，配额耗尽或认证失效时可自动换号并续跑当前回合。
-      </p>
-
       {error ? (
         <Notice tone="error">
           {error}

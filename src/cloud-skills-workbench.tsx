@@ -13,6 +13,7 @@ import { SelectControl } from './select-control'
 import { EnsureToastProvider, useToast } from './toast'
 import type { Project } from './types'
 import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, Tooltip } from './ui'
+import { Input, UIButton } from '@/components/ui'
 import { errorMessage } from './use-platform'
 import './cloud-skills-workbench.css'
 
@@ -106,12 +107,13 @@ function SkillLibrary({ skills, filter, busy, open, copy, download, remove }: {
 }) {
   const filtered = skills.filter(skill => matchesCloudSkill(skill, filter))
   return <>
-    <p className="cloud-skill-intro">云端 Skill 默认按需加载，平时不占用上下文。对话中输入 <code>$调用指令</code> 并发送后，平台会将 Skill 同步到节点私有目录并激活。</p>
     {(['personal', 'project'] as const).map(scope => {
       const title = scope === 'personal' ? '个人云端 Skill' : '项目共享 Skill'
       const entries = filtered.filter(skill => skill.scope === scope)
       return <section className="cloud-skill-group" aria-label={title} key={scope}>
-        <h2>{title} <span>{entries.length}</span></h2>
+        <div className="cloud-skill-section-head">
+          <h2>{title}</h2>
+        </div>
         {entries.length ? <div className="cloud-skill-grid">
           {entries.map(skill => {
             const updated = new Date(skill.updatedAt)
@@ -156,7 +158,7 @@ function SkillLibrary({ skills, filter, busy, open, copy, download, remove }: {
               </div>
             </article>
           })}
-        </div> : <p className="cloud-skill-empty">{filter.trim() ? '没有匹配的 Skill。' : '暂无' + title + '。'}</p>}
+        </div> : <div className="cloud-skill-empty-panel">{filter.trim() ? '没有匹配的 Skill。' : '暂无' + title + '。'}</div>}
       </section>
     })}
   </>
@@ -356,17 +358,18 @@ function CloudSkillWorkbenchContent({
       {!overview ? <SkillIconAction label="返回 Skill 库" disabled={busy} onClick={() => dirty ? setDiscard(true) : closeEditor()}><ArrowLeft size={16} aria-hidden="true" /></SkillIconAction> : null}
       <h1>{heading}</h1>
       {overview ? <div className="cloud-skill-actions">
-        {hasOfficialSkills ? <Button size="sm" variant="quiet" disabled={busy || !limits} onClick={checkOfficialUpdates}><RefreshCw size={14} aria-hidden="true" />检查官方更新</Button> : null}
-        <Button size="sm" variant="quiet" disabled={busy || !limits} onClick={() => folder.current?.click()}><FolderOpen size={15} aria-hidden="true" />导入文件夹</Button>
-        <Button size="sm" variant="quiet" disabled={busy || !limits} onClick={() => zip.current?.click()}><FileArchive size={15} aria-hidden="true" />导入 .zip 包</Button>
-        <Button size="sm" variant="primary" disabled={busy || !limits} onClick={() => { setError(null); setNewDraft('empty') }}><Plus size={15} aria-hidden="true" />新建 Skill</Button>
+        {hasOfficialSkills ? <UIButton size="sm" variant="ghost" disabled={busy || !limits} onClick={checkOfficialUpdates}><RefreshCw size={14} aria-hidden="true" />检查官方更新</UIButton> : null}
+        <UIButton size="sm" variant="outline" disabled={busy || !limits} onClick={() => folder.current?.click()}><FolderOpen size={14} aria-hidden="true" />导入文件夹</UIButton>
+        <UIButton size="sm" variant="outline" disabled={busy || !limits} onClick={() => zip.current?.click()}><FileArchive size={14} aria-hidden="true" />导入 .zip 包</UIButton>
+        <UIButton size="sm" variant="default" disabled={busy || !limits} onClick={() => { setError(null); setNewDraft('empty') }}><Plus size={14} aria-hidden="true" />新建 Skill</UIButton>
       </div> : <div className="cloud-skill-actions">
-        {detail ? <Tooltip content="导出已保存的 Skill 包"><Button size="sm" disabled={busy} onClick={() => download(detail)}><Download size={14} aria-hidden="true" />导出 .zip</Button></Tooltip> : null}
-        {detail?.canEdit && !detail.official?.protected ? <Button size="sm" variant="quiet" disabled={busy} onClick={() => remove(detail)}><Trash2 size={14} aria-hidden="true" />删除</Button> : null}
+        {detail ? <Tooltip content="导出已保存的 Skill 包"><UIButton size="sm" variant="outline" disabled={busy} onClick={() => download(detail)}><Download size={14} aria-hidden="true" />导出 .zip</UIButton></Tooltip> : null}
+        {detail?.canEdit && !detail.official?.protected ? <UIButton size="sm" variant="ghost" disabled={busy} onClick={() => remove(detail)}><Trash2 size={14} aria-hidden="true" />删除</UIButton> : null}
       </div>}
     </header>
     <input type="file" aria-label="导入 Skill 文件夹" hidden ref={folder} {...directoryInput} multiple onChange={event => importDraft(event, true)} />
     <input type="file" aria-label="导入 Skill 压缩包" hidden ref={zip} accept=".zip,application/zip" onChange={event => importDraft(event, false)} />
+    <div className="cloud-skill-scroll">
     <div className="cloud-skill-page">
       {listError ? <Notice tone="error">无法加载云端 Skill。 {listError} {onRetryList ? <Button size="sm" onClick={onRetryList}>重新加载</Button> : null}</Notice> : null}
       {error && !deleting ? <Notice tone="error">{error}</Notice> : null}
@@ -390,6 +393,7 @@ function CloudSkillWorkbenchContent({
         onError={setError}
         run={run}
       /> : null}
+    </div>
     </div>
     <DiscardConfirmDialog open={discard} confirmLabel="放弃并返回" onCancel={() => setDiscard(false)} onConfirm={closeEditor} />
     {deleting ? <ConfirmDialog title="删除云端 Skill？" description={dirty ? '删除会同时丢弃当前未保存的修改。' : '删除后，对话中将无法再调用 $' + deleting.slug + '。'} confirmLabel="删除 Skill" busy={busy} error={error} onCancel={() => { setDeleting(null); setError(null) }} onConfirm={() => confirmDelete(deleting)} /> : null}
@@ -548,33 +552,44 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
         ><RefreshCw size={13} aria-hidden="true" />更新到最新</Button> : null}
       </div>
     </section> : null}
-    <div className="cloud-skill-fields">
-      <FormField label="归属范围">
-        <SelectControl label="归属范围" value={scopeValue} options={scopeOptions} onChange={value => edit({ projectId: value === 'personal' ? '' : value.slice('project:'.length) })} disabled={disabled || Boolean(detail?.official?.protected)} />
-      </FormField>
-      <FormField label="Skill 名称" required htmlFor={id + '-name'}>
-        <input id={id + '-name'} required maxLength={128} value={draft.name} disabled={disabled} placeholder="例如：线上发布巡检" onChange={event => {
-          const name = event.target.value
-          edit({ name, ...(!slugEdited && !detail ? { slug: normalizeCloudSkillSlug(name) } : {}) })
-        }} />
-      </FormField>
-      <FormField label="调用指令" required htmlFor={id + '-slug'} hint="在对话中输入 $标识。标识使用小写字母、数字和连字符。">
-        <div className="cloud-skill-slug-field">
-          <span aria-hidden="true">$</span>
-          <input id={id + '-slug'} required maxLength={64} value={draft.slug} disabled={disabled} placeholder="release-audit" onChange={event => {
-            setSlugEdited(true)
-            edit({ slug: event.target.value.replace(/^\$+/, '') })
-          }} />
-          <SkillIconAction label="复制调用指令" disabled={!validCloudSkillSlug(draft.slug)} onClick={() => onCopy(draft.slug)}><Copy size={15} aria-hidden="true" /></SkillIconAction>
+    <section className="cloud-skill-group" aria-label="基本设置">
+      <div className="cloud-skill-section-head">
+        <h2>基本设置</h2>
+      </div>
+      <div className="cloud-skill-panel">
+        <div className="cloud-skill-fields">
+          <FormField label="归属范围">
+            <SelectControl label="归属范围" value={scopeValue} options={scopeOptions} onChange={value => edit({ projectId: value === 'personal' ? '' : value.slice('project:'.length) })} disabled={disabled || Boolean(detail?.official?.protected)} />
+          </FormField>
+          <FormField label="Skill 名称" required htmlFor={id + '-name'}>
+            <Input id={id + '-name'} required maxLength={128} value={draft.name} disabled={disabled} placeholder="例如：线上发布巡检" onChange={event => {
+              const name = event.target.value
+              edit({ name, ...(!slugEdited && !detail ? { slug: normalizeCloudSkillSlug(name) } : {}) })
+            }} />
+          </FormField>
+          <FormField label="调用指令" required htmlFor={id + '-slug'}>
+            <div className="cloud-skill-slug-field">
+              <span aria-hidden="true">$</span>
+              <Input id={id + '-slug'} required maxLength={64} className="font-mono" value={draft.slug} disabled={disabled} placeholder="release-audit" onChange={event => {
+                setSlugEdited(true)
+                edit({ slug: event.target.value.replace(/^\$+/, '') })
+              }} />
+              <SkillIconAction label="复制调用指令" disabled={!validCloudSkillSlug(draft.slug)} onClick={() => onCopy(draft.slug)}><Copy size={15} aria-hidden="true" /></SkillIconAction>
+            </div>
+          </FormField>
+          <FormField className="cloud-skill-description-field" label="用途简介" required htmlFor={id + '-description'}>
+            <Input id={id + '-description'} required maxLength={1024} value={draft.description} disabled={disabled} placeholder="说明什么时候调用此 Skill，以及它能完成什么" onChange={event => edit({ description: event.target.value })} />
+          </FormField>
         </div>
-      </FormField>
-      <FormField className="cloud-skill-description-field" label="用途简介" required htmlFor={id + '-description'} hint="保存时会将调用标识和用途简介同步到 SKILL.md 的 Frontmatter。">
-        <input id={id + '-description'} required maxLength={1024} value={draft.description} disabled={disabled} placeholder="说明什么时候调用此 Skill，以及它能完成什么" onChange={event => edit({ description: event.target.value })} />
-      </FormField>
-    </div>
+      </div>
+    </section>
+    <section className="cloud-skill-group" aria-label="包内文件与内容">
+      <div className="cloud-skill-section-head">
+        <h2>包内文件与内容</h2>
+        <span className="cloud-skill-muted">{files.length} / {limits.maxFiles}</span>
+      </div>
     <div className="cloud-skill-package">
       <aside className="cloud-skill-files" aria-label="包内文件">
-        <div className="cloud-skill-file-heading"><h2>包内文件</h2><span>{files.length} / {limits.maxFiles}</span></div>
         {!readOnly ? <div className="cloud-skill-file-tools">
           <Button size="sm" disabled={busy} onClick={() => setPathDialog('new')}><Plus size={14} aria-hidden="true" />新建文件</Button>
           <Button size="sm" variant="quiet" disabled={busy} onClick={() => uploadFiles.current?.click()}><Upload size={14} aria-hidden="true" />上传文件</Button>
@@ -648,9 +663,10 @@ function SkillEditor({ api, detail, imported, projects, limits, busy, dirty, err
         </> : <Notice tone="error">当前 Skill 缺少入口文件 SKILL.md。请导入有效的 .zip 包。</Notice>}
       </section>
     </div>
+    </section>
     <footer className="cloud-skill-save-bar">
       <span role="status">{readOnly ? '只读' : dirty ? '有未保存的修改' : detail ? '已保存' : '新建草稿'}</span>
-      {!readOnly ? <Button variant="primary" disabled={busy || !dirty} onClick={() => void save()}>{busy ? '处理中…' : '保存 Skill'}</Button> : null}
+      {!readOnly ? <UIButton size="sm" variant="default" disabled={busy || !dirty} onClick={() => void save()}>{busy ? '处理中…' : '保存 Skill'}</UIButton> : null}
     </footer>
     {pathDialog ? <SkillPathDialog path={pathDialog === 'rename' ? activePath : undefined} close={() => setPathDialog(null)} onSubmit={changePath} /> : null}
     {replacement ? <ConfirmDialog title="覆盖 Skill 包文件？" description="压缩包将替换草稿中的所有包内文件。保存 Skill 后变更才会生效。" variant="primary" confirmLabel="覆盖文件" busy={busy} error={error} onCancel={() => { onError(null); setReplacement(null) }} onConfirm={() => replacePackage(replacement)} /> : null}

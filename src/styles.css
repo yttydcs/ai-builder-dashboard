@@ -1,3 +1,6 @@
+@import './design-tokens.css';
+@import './tailwind.css';
+
 :root {
   color-scheme: light;
   font-family: "Aptos", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
@@ -93,14 +96,16 @@
   height: 0;
 }
 [hidden] { display: none !important }
-html, body, #root { height: 100%; max-width: 100%; margin: 0 }
-body { font-size: 14px; line-height: 1.5; background: var(--background); color: var(--foreground) }
-button, input, select, textarea { font: inherit; letter-spacing: 0; color: inherit }
-button { cursor: pointer; touch-action: manipulation }
-button:disabled { cursor: not-allowed; opacity: .48 }
-button, input, select, textarea, summary, [tabindex] { outline-offset: 2px }
-:focus-visible { outline: 2px solid var(--accent) }
-button svg { flex-shrink: 0 }
+@layer base {
+  html, body, #root { height: 100%; max-width: 100%; margin: 0 }
+  body { font-size: 14px; line-height: 1.5; background: var(--background); color: var(--foreground) }
+  button, input, select, textarea { font: inherit; letter-spacing: 0; color: inherit }
+  button { cursor: pointer; touch-action: manipulation }
+  button:disabled { cursor: not-allowed; opacity: .48 }
+  button, input, select, textarea, summary, [tabindex] { outline-offset: 2px }
+  :focus-visible { outline: 2px solid var(--accent) }
+  button svg { flex-shrink: 0 }
+}
 .mono, code, pre, kbd { font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap }
 .picker-host { display: inline-flex; min-width: 0; max-width: 100% }
@@ -1034,8 +1039,26 @@ button svg { flex-shrink: 0 }
 .quick-prompt-chip:hover { border-color: var(--border-strong); background: var(--secondary); color: var(--foreground) }
 
 /* Management & project views */
-.overview, .management-page { flex: 1; min-height: 0; min-width: 0; width: 100%; max-width: 100%; overflow-x: hidden; overflow-y: auto; background: var(--surface) }
-.overview-inner, .management-inner { width: 100%; min-width: 0; max-width: 960px; margin: 0 auto; padding: 24px 28px 36px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px }
+.overview { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; width: 100%; max-width: 100%; overflow: hidden; background: var(--background) }
+.overview-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--page-header-height, 52px);
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.overview-scroll { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow-x: hidden; overflow-y: auto }
+.overview-inner { width: 100%; min-width: 0; max-width: 1120px; margin: 0 auto; padding: 24px 28px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px }
+.overview-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0 }
+.management-page { flex: 1; min-height: 0; min-width: 0; width: 100%; max-width: 100%; overflow-x: hidden; overflow-y: auto; background: var(--surface) }
+.management-page.management-embedded { background: transparent }
+.management-inner { width: 100%; min-width: 0; max-width: 960px; margin: 0 auto; padding: 24px 28px 36px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px }
 .workspace-pane-split .overview-inner,
 .workspace-pane-split .management-inner { padding: 16px 18px 26px }
 
@@ -1049,10 +1072,9 @@ button svg { flex-shrink: 0 }
   max-width: 100%;
 }
 .overview-heading, .management-heading { min-width: 0; max-width: 100%; flex: 1 1 280px }
-.overview-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 4px }
-.overview-title-row h2 { margin: 0 }
-.overview-heading h2, .management-heading h2 { min-width: 0; font-size: 20px; font-weight: 600; margin: 0 0 4px; line-height: 1.35; overflow-wrap: anywhere }
-.overview-title-row h2 { margin-bottom: 0 }
+.overview-title-row { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.overview-title-row h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere }
+.management-heading h2 { min-width: 0; font-size: 20px; font-weight: 600; margin: 0 0 4px; line-height: 1.35; overflow-wrap: anywhere }
 .machine-unavailable-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 12px }
 .overview-heading p, .management-heading p { font-size: 13px; color: var(--muted-foreground); line-height: 1.6; margin: 0; overflow-wrap: anywhere }
 .overview-header-actions, .management-header-actions {
@@ -1070,25 +1092,40 @@ button svg { flex-shrink: 0 }
 .machine-card-title-button:hover { text-decoration: underline; text-underline-offset: 3px }
 
 /* Machine resources share the workspace canvas; internal views keep one identity. */
-.machine-page { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; background: var(--surface) }
-.machine-page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 20px; padding: 20px max(28px, calc((100% - 960px) / 2 + 28px)) 14px; min-width: 0; max-width: 100%; border-bottom: 1px solid var(--border) }
-.workspace-pane-split .machine-page-header { padding: 16px max(18px, calc((100% - 960px) / 2 + 18px)) 12px }
-.machine-page-heading { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px }
+.machine-page { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; background: var(--background) }
+.machine-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-height: var(--page-header-height, 52px);
+  padding: 8px 20px;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.workspace-pane-split .machine-page-header { padding: 8px 16px }
+.machine-page-heading { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 200px }
 .machine-page-heading > .machine-node-icon { flex-shrink: 0 }
 .machine-page-identity { min-width: 0 }
-.machine-page-identity h2 { margin: 0; font-size: 19px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere }
+.machine-page-identity h2 { margin: 0; font-size: 16px; line-height: 1.35; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .machine-page-identity > span { font-size: 12px; color: var(--muted-foreground) }
-.machine-page-actions { display: flex; flex: 0 1 auto; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; max-width: 100% }
+.machine-page-actions { display: flex; flex: 0 1 auto; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100% }
 .machine-page-actions .choice-picker { min-width: 0; max-width: min(220px, 100%) }
 .machine-page-content { display: flex; flex: 1; min-height: 0; min-width: 0; width: 100% }
-.management-embedded .management-inner { max-width: none; padding: 20px 24px 30px; gap: 20px }
+.management-embedded .management-inner { max-width: none; padding: 0; gap: 18px }
 .management-embedded .filter-bar { margin: 0 }
-.machine-scope-notice, .machine-session-list { min-width: 0; width: 100%; padding: 20px 24px; overflow-y: auto }
+.machine-scope-notice { min-width: 0; width: 100% }
+.machine-session-list { min-width: 0; width: 100%; display: flex; flex-direction: column }
 .machine-scope-notice > p { color: var(--muted-foreground); font-size: 13px }
-.machine-session-row { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 14px 0; border: 0; border-bottom: 1px solid var(--border); background: transparent; text-align: left }
+.machine-session-row { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: transparent; text-align: left; cursor: pointer; transition: background 120ms }
+.machine-session-row:last-child { border-bottom: 0 }
 .machine-session-row:hover { background: var(--surface-subtle) }
-.machine-session-row > span { min-width: 0; flex: 1; overflow-wrap: anywhere }
-.machine-session-row small { display: block; margin-top: 3px; color: var(--muted-foreground); font-size: 12px }
+.machine-session-row > span { min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 13.5px; font-weight: 500 }
+.machine-session-row small { display: block; margin-top: 2px; color: var(--muted-foreground); font-size: 12px; font-weight: 400 }
 .machine-session-row > svg, .machine-session-row > .status { flex-shrink: 0 }
 .conversation-recovery { display: grid; gap: 12px; min-width: 0; max-width: 100%; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-subtle) }
 .recovery-draft { min-width: 0 }
@@ -1106,11 +1143,18 @@ button svg { flex-shrink: 0 }
 .project-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; margin-bottom: 4px }
 .project-title-row > svg { flex-shrink: 0 }
 .project-view-shell .project-title-row { margin-bottom: 0 }
-.project-standalone-header { padding: 20px max(28px, calc((100% - 960px) / 2 + 28px)) 14px; border-bottom: 1px solid var(--border); flex-shrink: 0; align-items: center }
-.project-view-scroll { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow-x: hidden; overflow-y: auto; background: var(--surface) }
-.project-view-inner { width: 100%; min-width: 0; max-width: 960px; margin: 0 auto; padding: 20px 28px 36px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px }
+.project-standalone-header { min-height: var(--page-header-height, 52px); padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; align-items: center }
+.project-view-scroll { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow-x: hidden; overflow-y: auto; background: var(--background) }
+.project-view-inner { width: 100%; min-width: 0; max-width: 960px; margin: 0 auto; padding: 24px 28px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px }
 .workspace-pane-split .project-view-inner { padding: 16px 18px 28px; gap: 18px }
 .project-pane-subtitle { margin: 0; font-size: 13px; color: var(--muted-foreground); line-height: 1.55 }
+.project-empty-card {
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
 .role-pill {
   display: inline-flex;
   align-items: center;
@@ -1140,7 +1184,7 @@ button svg { flex-shrink: 0 }
 .management-section-head > div:not(.section-title-group) > span { font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; min-width: 0 }
 .section-title-group { display: inline-flex; align-items: center; gap: 4px; min-width: 0 }
 .repo-remote-url { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.flat-list { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface) }
+.flat-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); box-shadow: var(--shadow-xs) }
 .flat-row {
   display: flex;
   flex-wrap: wrap;
@@ -1206,20 +1250,21 @@ button svg { flex-shrink: 0 }
 .load-more-row { padding: 10px; display: flex; justify-content: center; border-top: 1px solid var(--border) }
 
 /* Machine cards */
-.overview-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; margin: 4px 0 0 }
-.overview-section-heading h3 { margin: 0; font-size: 14px; font-weight: 600 }
-.machine-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 12px }
+.overview-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0 }
+.overview-section-heading h3 { margin: 0; font-size: 13.5px; font-weight: 600 }
+.machine-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 316px), 1fr)); gap: 14px }
 .machine-card {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 15px;
+  padding: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  transition: border-color 140ms;
+  border-radius: 12px;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 140ms, box-shadow 140ms;
 }
-.machine-card:hover { border-color: var(--border-strong) }
+.machine-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm) }
 .machine-card-top { display: flex; align-items: flex-start; gap: 10px; min-width: 0 }
 .machine-card-icon {
   position: relative;
@@ -1356,13 +1401,23 @@ button svg { flex-shrink: 0 }
 .machine-card-footer {
   margin-top: auto;
   border-top: 1px solid var(--border);
-  padding-top: 10px;
+  padding-top: 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
   flex-wrap: wrap;
+}
+.machine-card-footer-start {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.machine-card-detail-link {
+  margin-left: auto;
 }
 .footer-link-button {
   display: inline-flex;
@@ -1377,7 +1432,7 @@ button svg { flex-shrink: 0 }
 }
 .footer-link-button:hover { background: var(--secondary); color: var(--foreground) }
 
-.attention-list { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface) }
+.attention-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); box-shadow: var(--shadow-xs) }
 .attention-list button {
   display: flex;
   align-items: center;
@@ -1804,14 +1859,17 @@ button svg { flex-shrink: 0 }
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   background: var(--surface);
-  border-radius: 12px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
   transition: border-color 140ms, box-shadow 140ms, background 140ms;
 }
-.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 12%, transparent) }
+.composer:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--foreground) 6%, transparent), var(--shadow-sm);
+}
 .composer.is-file-drag-over {
   border-color: var(--accent);
   background: color-mix(in oklab, var(--accent-soft) 40%, var(--surface));
@@ -3281,10 +3339,37 @@ button svg { flex-shrink: 0 }
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 16px;
   align-items: start;
-  padding: 16px;
+  padding: 16px 18px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+.project-git-host-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.project-git-host-add > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 120ms, box-shadow 120ms;
+}
+.project-git-host-add > input:focus {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+.project-git-host-add > button {
+  flex-shrink: 0;
 }
 .project-defaults-actions {
   grid-column: 1 / -1;
@@ -3402,29 +3487,51 @@ button svg { flex-shrink: 0 }
 }
 
 .segment-control {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3px;
-  padding: 3px;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 2px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--chrome-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+.segment-control.is-inline {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: auto;
 }
 .segment-control button {
   display: inline-flex;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 10px;
+  gap: 5px;
+  min-height: var(--control-sm);
+  padding: 4px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--text-base);
   font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 120ms, color 120ms;
+}
+.segment-control.is-inline button {
+  flex: 0 0 auto;
+}
+.segment-control.is-sm {
+  height: var(--control-sm);
+}
+.segment-control.is-sm button {
+  min-height: 0;
+  height: 100%;
+  padding: 0 9px;
+  font-size: var(--text-sm);
 }
 .segment-control button:hover:not(.is-active):not(:disabled) {
   color: var(--foreground);
@@ -3433,7 +3540,7 @@ button svg { flex-shrink: 0 }
   background: var(--surface);
   color: var(--foreground);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--shadow-xs);
 }
 
 .managed-mode-bar {

@@ -1340,9 +1340,8 @@ function SubscriptionAccountsContent({
               aria-selected={tab === 'cloud'}
               onClick={() => setTab('cloud')}
             >
-              <Cloud size={15} aria-hidden="true" />
+              <Cloud size={14} aria-hidden="true" />
               <span>云端账号</span>
-              <span className="account-tab-count">{editor.entries.length}</span>
             </button>
             <button
               type="button"
@@ -1351,9 +1350,8 @@ function SubscriptionAccountsContent({
               aria-selected={tab === 'pools'}
               onClick={() => setTab('pools')}
             >
-              <Layers size={15} aria-hidden="true" />
+              <Layers size={14} aria-hidden="true" />
               <span>账号池</span>
-              <span className="account-tab-count">{pools.length}</span>
             </button>
             <button
               type="button"
@@ -1362,9 +1360,8 @@ function SubscriptionAccountsContent({
               aria-selected={tab === 'machines'}
               onClick={() => setTab('machines')}
             >
-              <Monitor size={15} aria-hidden="true" />
+              <Monitor size={14} aria-hidden="true" />
               <span>机器账号</span>
-              <span className="account-tab-count">{slots.length}</span>
             </button>
           </div>
         </div>
@@ -1400,9 +1397,6 @@ function SubscriptionAccountsContent({
 
           {tab === 'cloud' ? (
             <>
-              <p className="account-lead">
-                统一托管在云端加密库中的 Agent 账号池，可从已登录机器拉取入库，也可一键下发到单台或多台机器。
-              </p>
               <div className="account-toolbar-row">
                 <input
                   className="library-search"
@@ -1601,9 +1595,6 @@ function SubscriptionAccountsContent({
             </>
           ) : (
             <>
-              <p className="account-lead">
-                查看每台机器上各 Agent 的实际登录状态，支持按 Agent 同步策略将本地账号拉取到云端，或从云端下发覆盖并自动保留本地备份。
-              </p>
               {bindingsError ? <Notice tone="warning">未能载入上次同步状态：{bindingsError}</Notice> : null}
 
               <div className="account-toolbar-row">

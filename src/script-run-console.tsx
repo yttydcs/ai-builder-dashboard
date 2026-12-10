@@ -22,7 +22,8 @@ import {
 } from './script-contract'
 import type { ScriptLogChunk, ScriptRun, ScriptRunStatus } from './script-contract'
 import { EnsureToastProvider, useToast } from './toast'
-import { Button, Notice, Tooltip, time } from './ui'
+import { Notice, Tooltip, time } from './ui'
+import { Badge, UIButton } from '@/components/ui'
 import { errorMessage } from './use-platform'
 import { ScriptMilestoneTrack } from './script-milestone-track'
 import './scripts-workspace.css'
@@ -215,55 +216,55 @@ export function ScriptRunLogViewer({
       <div className="script-log-header">
         <div className="script-log-meta">
           <ScriptStatusBadge status={run.status} />
-          <span className="muted-tag">{scriptRunTriggerLabels[run.trigger]}</span>
+          <Badge variant="secondary">{scriptRunTriggerLabels[run.trigger]}</Badge>
           {run.machineName || run.machineId ? (
-            <span className="muted-tag">
+            <Badge variant="secondary">
               <Monitor size={11} aria-hidden="true" />
               {run.machineName || run.machineId}
-            </span>
+            </Badge>
           ) : null}
           {run.branch ? (
-            <span className="muted-tag">
+            <Badge variant="secondary">
               <GitBranch size={11} aria-hidden="true" />
               {run.branch}
-            </span>
+            </Badge>
           ) : null}
           {run.commitSha ? (
-            <span className="muted-tag mono">
+            <Badge variant="secondary" className="font-mono">
               <GitCommitHorizontal size={11} aria-hidden="true" />
               {run.commitSha.slice(0, 8)}
-            </span>
+            </Badge>
           ) : null}
-          <span className="muted-tag">
+          <Badge variant="secondary" className="tabular-nums">
             <Clock size={11} aria-hidden="true" />
             {formatRunDuration(run)}
-          </span>
+          </Badge>
           {run.exitCode !== undefined ? (
-            <span className="muted-tag mono">exit {run.exitCode}</span>
+            <Badge variant="secondary" className="font-mono">退出码 {run.exitCode}</Badge>
           ) : null}
-          {run.createdAt ? <span>{time(run.createdAt)}</span> : null}
+          {run.createdAt ? <span className="text-xs text-muted-foreground">{time(run.createdAt)}</span> : null}
         </div>
 
         <div className="script-log-actions">
           {running && canCancel ? (
-            <Button variant="danger" size="sm" disabled={canceling} onClick={() => void handleCancel()}>
-              <Square size={12} />{canceling ? '取消中…' : '取消运行'}
-            </Button>
+            <UIButton variant="destructive" size="sm" disabled={canceling} onClick={() => void handleCancel()}>
+              <Square size={12} />{canceling ? '停止中…' : '停止运行'}
+            </UIButton>
           ) : null}
           {onOpenInSplitPane ? (
-            <Button variant="quiet" size="sm" onClick={() => onOpenInSplitPane(run)}>
-              <Columns2 size={13} />在工作区分屏打开
-            </Button>
+            <UIButton variant="ghost" size="sm" onClick={() => onOpenInSplitPane(run)}>
+              <Columns2 size={13} />分屏查看
+            </UIButton>
           ) : null}
           <Tooltip content="刷新日志">
-            <Button variant="quiet" size="sm" className="icon-button" aria-label="刷新日志" onClick={() => void fetchNext()}>
+            <UIButton variant="ghost" size="icon-sm" aria-label="刷新日志" onClick={() => void fetchNext()}>
               <RefreshCw size={13} />
-            </Button>
+            </UIButton>
           </Tooltip>
           <Tooltip content="复制日志">
-            <Button variant="quiet" size="sm" className="icon-button" aria-label="复制日志" disabled={chunks.length === 0} onClick={() => void handleCopyLogs()}>
+            <UIButton variant="ghost" size="icon-sm" aria-label="复制日志" disabled={chunks.length === 0} onClick={() => void handleCopyLogs()}>
               {copied ? <Check size={13} /> : <Copy size={13} />}
-            </Button>
+            </UIButton>
           </Tooltip>
         </div>
       </div>
@@ -294,7 +295,7 @@ export function ScriptRunLogViewer({
         }}
       >
         {loading && chunks.length === 0 ? (
-          <span className="script-log-empty" role="status">正在连接运行日志…</span>
+          <span className="script-log-empty" role="status">正在加载日志…</span>
         ) : chunks.length > 0 ? (
           chunks.map((chunk) => (
             <span key={chunk.seq} className={`script-log-chunk-${chunk.stream}`}>
@@ -302,7 +303,7 @@ export function ScriptRunLogViewer({
             </span>
           ))
         ) : (
-          <span className="script-log-empty">{running ? '等待脚本输出日志…' : '本次运行暂无日志输出。'}</span>
+          <span className="script-log-empty">{running ? '等待输出…' : '这次运行没有输出日志'}</span>
         )}
       </div>
     </div>
@@ -403,7 +404,7 @@ function ScriptRunPaneInner({
         <div className="pane-unavailable">
           <Notice tone="error">
             {error || '无法读取此脚本运行记录。'}
-            <Button variant="quiet" size="sm" onClick={() => setReloadTick((n) => n + 1)}>重试</Button>
+            <UIButton variant="ghost" size="sm" onClick={() => setReloadTick((n) => n + 1)}>重试</UIButton>
           </Notice>
         </div>
       ) : (

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { FormField, SwitchControl } from './form-controls'
+import { Input, UIButton } from '@/components/ui'
 import type {
   CreateEventSubscriptionInput,
   EventDelivery,
@@ -1244,115 +1245,127 @@ export function MessagesSourcesView({
   // Parent View: Inline Create Event Source + Overview Grid
   return (
     <>
-      <header className="module-toolbar messages-toolbar">
+      <header className="messages-toolbar">
         <div className="messages-toolbar-left">
           {onOpenDrawer ? (
-            <Button variant="quiet" className="icon-button module-context-toggle" aria-label="打开信息导航" onClick={onOpenDrawer}>
-              <Menu size={18} />
-            </Button>
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="module-context-toggle"
+              aria-label="打开信息导航"
+              onClick={onOpenDrawer}
+            >
+              <Menu size={16} />
+            </UIButton>
           ) : null}
           <h1>事件源</h1>
         </div>
         <div className="messages-toolbar-actions">
-          <Button variant="quiet" size="sm" className="icon-button" aria-label="刷新事件源" title="刷新事件源" disabled={loading} onClick={onRefresh}>
-            <RefreshCw size={15} className={loading ? 'is-spinning' : undefined} />
-          </Button>
+          <UIButton
+            variant="ghost"
+            size="icon-sm"
+            aria-label="刷新事件源"
+            title="刷新事件源"
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+          </UIButton>
         </div>
       </header>
 
       <div className="messages-scroll">
         <div className="messages-detail-inner">
-          {loadError ? (
-            <Notice tone="error">
-              <span>事件源加载失败：{loadError}</span>
-              <Button variant="quiet" size="sm" onClick={onRefresh}>重试</Button>
-            </Notice>
-          ) : null}
 
-          <form className="messages-card" aria-label="新建事件源" onSubmit={(event) => void handleCreateSource(event)}>
-            <div className="messages-card-head">
-              <h2 className="messages-card-title">
-                <Plus size={15} aria-hidden="true" />
-                <span>新建事件源</span>
-              </h2>
+        {loadError ? (
+          <Notice tone="error">
+            <span>事件源加载失败：{loadError}</span>
+            <UIButton variant="ghost" size="sm" onClick={onRefresh}>重试</UIButton>
+          </Notice>
+        ) : null}
+
+        {sources.length > 0 ? (
+          <section className="messages-section" aria-label="已建事件源总览">
+            <div className="messages-section-head">
+              <h2>已配置事件源</h2>
             </div>
-
-            {createError ? <Notice tone="error">{createError}</Notice> : null}
-
-            <div className="messages-form-grid">
-              <FormField label="归属空间" required>
-                <SelectControl
-                  label="归属空间"
-                  value={createScopeKey}
-                  options={scopeOptions}
-                  disabled={creating}
-                  onChange={setCreateScopeKey}
-                />
-              </FormField>
-              <FormField label="事件源名称" htmlFor={`${createFormId}-name`} required>
-                <input
-                  id={`${createFormId}-name`}
-                  required
-                  maxLength={120}
-                  placeholder="例如：CI 构建失败告警、订单入库事件"
-                  value={createName}
-                  disabled={creating}
-                  onChange={(event) => {
-                    setCreateName(event.target.value)
-                    setCreateError(null)
-                  }}
-                />
-              </FormField>
+            <div className="messages-panel">
+              <div className="messages-divided-list">
+                {sources.map((src) => (
+                  <button
+                    key={src.id}
+                    type="button"
+                    className="messages-list-row is-clickable"
+                    onClick={() => onSelectSource(src.id)}
+                  >
+                    <div className="flat-row-main">
+                      <div className="flat-row-title">
+                        {src.channelProvider ? <ProviderIcon provider={src.channelProvider} size={15} /> : <Radio size={15} aria-hidden="true" />}
+                        <strong>{src.name}</strong>
+                      </div>
+                      <span className="flat-row-sub">
+                        {formatScopeBadge(src.scope, src.projectId, projectNames)} · {eventSourceKindLabels[src.kind]} · {src.subscriptionCount} 订阅 · {src.eventCount} 事件
+                      </span>
+                    </div>
+                    <span className="text-xs text-muted-foreground">查看</span>
+                  </button>
+                ))}
+              </div>
             </div>
-            <FormField label="说明" htmlFor={`${createFormId}-desc`}>
-              <input
+          </section>
+        ) : null}
+
+        <form className="messages-section" aria-label="新建事件源" onSubmit={(event) => void handleCreateSource(event)}>
+          <div className="messages-section-head">
+            <h2>新建事件源</h2>
+          </div>
+
+          <div className="messages-card">
+
+          {createError ? <Notice tone="error">{createError}</Notice> : null}
+
+          <div className="messages-form-grid">
+            <FormField label="归属空间" required>
+              <SelectControl
+                label="归属空间"
+                value={createScopeKey}
+                options={scopeOptions}
+                disabled={creating}
+                onChange={setCreateScopeKey}
+              />
+            </FormField>
+            <FormField label="事件源名称" htmlFor={`${createFormId}-name`} required>
+              <Input
+                id={`${createFormId}-name`}
+                required
+                maxLength={120}
+                placeholder="例如：构建失败告警、订单入库通知"
+                value={createName}
+                disabled={creating}
+                onChange={(event) => {
+                  setCreateName(event.target.value)
+                  setCreateError(null)
+                }}
+              />
+            </FormField>
+            <FormField className="messages-span-full" label="用途说明" htmlFor={`${createFormId}-desc`}>
+              <Input
                 id={`${createFormId}-desc`}
                 maxLength={240}
-                placeholder="可选，简述事件来源与用途"
+                placeholder="写一句事件来源与用途（选填）"
                 value={createDesc}
                 disabled={creating}
                 onChange={(event) => setCreateDesc(event.target.value)}
               />
             </FormField>
-            <div className="messages-card-actions-end">
-              <Button type="submit" variant="primary" size="sm" disabled={creating || !createName.trim()}>
-                <Plus size={14} />{creating ? '创建中…' : '创建事件源'}
-              </Button>
-            </div>
-          </form>
-
-          <section className="messages-card" aria-label="已建事件源总览">
-            <div className="messages-card-head">
-              <h2 className="messages-card-title">
-                <Radio size={15} aria-hidden="true" />
-                <span>已配置事件源（{sources.length}）</span>
-              </h2>
-            </div>
-            {sources.length === 0 ? (
-              <p className="muted-note">尚无事件源。创建自定义事件源或接入外部入站渠道后，即可在左侧树中点击进入详情与事件流。</p>
-            ) : (
-              <div className="msg-overview-cards">
-                {sources.map((src) => (
-                  <button
-                    key={src.id}
-                    type="button"
-                    className="msg-overview-card"
-                    onClick={() => onSelectSource(src.id)}
-                  >
-                    <div className="msg-overview-card-head">
-                      {src.channelProvider ? <ProviderIcon provider={src.channelProvider} size={15} /> : <Radio size={15} aria-hidden="true" />}
-                      <strong>{src.name}</strong>
-                    </div>
-                    <div className="msg-overview-card-meta">
-                      <span>{formatScopeBadge(src.scope, src.projectId, projectNames)}</span>
-                      <span>{eventSourceKindLabels[src.kind]}</span>
-                      <span>{src.subscriptionCount} 订阅 · {src.eventCount} 事件</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
+          </div>
+          <div className="messages-card-actions-end">
+            <UIButton type="submit" variant="default" size="sm" disabled={creating || !createName.trim()}>
+              <Plus size={13} />{creating ? '创建中…' : '创建事件源'}
+            </UIButton>
+          </div>
+          </div>
+        </form>
         </div>
       </div>
     </>

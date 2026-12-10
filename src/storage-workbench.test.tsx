@@ -352,10 +352,9 @@ describe('Unified Cloud Drive & Layered Storage Workbench UI', () => {
     const dir = path.dirname(url.fileURLToPath(import.meta.url))
 
     const css = fs.readFileSync(path.join(dir, 'storage-workbench.css'), 'utf8')
-    expect(css).toMatch(/\.storage-mgmt-header\s*\{[^}]*calc\(\(100%\s*-\s*1140px\)\s*\/\s*2/)
-    expect(css).toMatch(/\.storage-mgmt-scope-bar\s*\{[^}]*calc\(\(100%\s*-\s*1140px\)\s*\/\s*2/)
-    expect(css).toMatch(/\.storage-mgmt-tabs\s*\{[^}]*calc\(\(100%\s*-\s*1140px\)\s*\/\s*2/)
-    expect(css).toMatch(/\.storage-mgmt-inner\s*\{[^}]*max-width\s*:\s*1140px[^}]*margin\s*:\s*0\s+auto/)
+    expect(css).toMatch(/\.storage-mgmt-header\s*\{[^}]*min-height\s*:\s*var\(--page-header-height/)
+    expect(css).toMatch(/\.storage-mgmt-commandbar\s*\{[^}]*min-height\s*:\s*var\(--command-bar-height/)
+    expect(css).toMatch(/\.storage-mgmt-inner\s*\{[^}]*max-width\s*:\s*960px[^}]*margin\s*:\s*0\s+auto/)
 
     for (const file of ['storage-explorer-view.tsx', 'storage-management-view.tsx', 'storage-modals.tsx']) {
       const source = fs.readFileSync(path.join(dir, file), 'utf8')

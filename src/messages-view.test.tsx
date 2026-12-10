@@ -726,7 +726,7 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     const flowRegion = await screen.findByRole('region', { name: '消息流向全景图' })
     expect(within(flowRegion).getByText('核心服务全部会话')).toBeTruthy()
     expect(within(flowRegion).getByText('核心审批多端路由')).toBeTruthy()
-    expect(within(flowRegion).getByText('旧直连边投影')).toBeTruthy()
+    expect(within(flowRegion).getByText('历史直连')).toBeTruthy()
 
     // Click route node in flow graph navigates to single-route editor
     fireEvent.click(within(flowRegion).getByRole('button', { name: /核心审批多端路由/ }))
@@ -1076,14 +1076,18 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     expect(screen.getByText('5 项待办')).toBeTruthy()
 
     // Switch to 已处理 filter -> global badge remains 5 (NOT overwritten by 0!)
-    fireEvent.click(screen.getByRole('button', { name: '已处理' }))
+    const resolvedTab = screen.getByRole('tab', { name: '已处理' })
+    fireEvent.mouseDown(resolvedTab)
+    fireEvent.click(resolvedTab)
     await waitFor(() => {
       expect(screen.getByText('5 项待办')).toBeTruthy()
     })
     expect(onTreeDataChanged).not.toHaveBeenCalledWith(expect.objectContaining({ openInteractionCount: 0 }))
 
     // Switch back to 待处理 and answer optionless agent.question with free text
-    fireEvent.click(screen.getByRole('button', { name: '待处理' }))
+    const openTab = screen.getByRole('tab', { name: '待处理' })
+    fireEvent.mouseDown(openTab)
+    fireEvent.click(openTab)
     const replyBox = await screen.findByLabelText('回复 请确认发布版本号')
     fireEvent.change(replyBox, { target: { value: 'v2.4.0' } })
     fireEvent.click(screen.getByRole('button', { name: /提交回复/ }))
@@ -1182,8 +1186,8 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     const nameInput = screen.getByLabelText(/路由名称/) as HTMLInputElement
     await waitFor(() => expect(nameInput.value).toBe('高级工单入库路由'))
     // Policy shows only server-supported fixed modes and NO maxConcurrency input
-    expect(screen.getByText('任一消费 (any)')).toBeTruthy()
-    expect(screen.getByText('保持等待 (keep_waiting)')).toBeTruthy()
+    expect(screen.getByText('任一端处理即完成')).toBeTruthy()
+    expect(screen.getByText('继续等待')).toBeTruthy()
     expect(screen.queryByText(/超时升级/)).toBeNull()
     expect(screen.queryByText(/广播到所有目标/)).toBeNull()
     expect(screen.queryByLabelText(/批量并发上限/)).toBeNull()
@@ -1291,7 +1295,7 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
         tables={[tableWithIncompatibleCols]}
       />,
     )
-    const wbSwitch = (await screen.findByRole('switch', { name: /将执行结果幂等写回原数据表格/ })) as HTMLInputElement
+    const wbSwitch = (await screen.findByRole('switch', { name: /把执行结果写回原数据表格/ })) as HTMLInputElement
     expect(wbSwitch.checked).toBe(false)
 
     // Scope is project_1 -> script picker contains 告警归因脚本 and NOT 个人脚本
@@ -1321,7 +1325,7 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
         tables={[{ ...tableWithIncompatibleCols }]}
       />,
     )
-    expect((screen.getByRole('switch', { name: /将执行结果幂等写回原数据表格/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('switch', { name: /把执行结果写回原数据表格/ }) as HTMLInputElement).checked).toBe(true)
     expect((screen.getByRole('button', { name: /启动批量运行/ }) as HTMLButtonElement).disabled).toBe(false)
 
     // 3. P1-8: Deep-linked channel load error renders ONLY error notice, NOT "未找到"
@@ -1645,13 +1649,13 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     fireEvent.click(screen.getByRole('button', { name: /归属空间/ }))
     fireEvent.click(screen.getByRole('option', { name: /项目 · 核心服务/ }))
     fireEvent.change(screen.getByLabelText(/路由名称/), { target: { value: 'Router 接力至排障自愈' } })
-    fireEvent.click(screen.getByRole('button', { name: '5 分钟 (300s)' }))
+    fireEvent.click(screen.getByRole('button', { name: '5 分钟' }))
     fireEvent.change(screen.getByLabelText('消息源 1 类型'), { target: { value: 'resident_agent' } })
     fireEvent.change(screen.getByLabelText('消息源 1 实例'), { target: { value: 'agt_proj_router' } })
     fireEvent.change(screen.getByLabelText('消息源 1 路由分发标签'), { target: { value: 'ops' } })
     const sevGroup = screen.getByRole('group', { name: '消息源 1 严重度分级' })
-    fireEvent.click(within(sevGroup).getByRole('button', { name: '故障 Error' }))
-    fireEvent.click(within(sevGroup).getByRole('button', { name: '致命 Critical' }))
+    fireEvent.click(within(sevGroup).getByRole('button', { name: '故障' }))
+    fireEvent.click(within(sevGroup).getByRole('button', { name: '严重' }))
     fireEvent.change(screen.getByLabelText('目标 1 类型'), { target: { value: 'resident_agent' } })
     fireEvent.change(screen.getByLabelText('目标 1 实例'), { target: { value: 'agt_proj_healer' } })
     fireEvent.click(screen.getByRole('button', { name: '创建路由' }))
@@ -1769,8 +1773,9 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
     expect(await screen.findByText('批准 K8s 集群扩容')).toBeTruthy()
     expect(screen.getByText('系统全局')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: /按空间筛选/ }))
-    fireEvent.click(screen.getByRole('option', { name: '系统全局' }))
+    const adminScopeCombo = screen.getByRole('combobox', { name: /按空间筛选/ })
+    fireEvent.keyDown(adminScopeCombo, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: '系统全局' }))
     await waitFor(() => {
       expect(inboxSpy).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'open', scope: 'system' }),
@@ -1791,7 +1796,8 @@ describe('Unified Message Flow (M1 + M2 + M3)', () => {
         projects={sampleProjects}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: /按空间筛选/ }))
+    const userScopeCombo = screen.getByRole('combobox', { name: /按空间筛选/ })
+    fireEvent.keyDown(userScopeCombo, { key: 'ArrowDown' })
     expect(screen.queryByRole('option', { name: '系统全局' })).toBeNull()
     fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' })
 

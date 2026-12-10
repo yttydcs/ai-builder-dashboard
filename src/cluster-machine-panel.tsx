@@ -89,70 +89,87 @@ export function ClusterMachinePanel({
     : '平台加密归档'
   const workers = status?.workers ?? []
 
+  const envCount = cfg?.env ? Object.keys(cfg.env).length : 0
+
   return (
     <div className="cluster-panel">
-      <section className="cluster-section" aria-label="弹性算力概览">
-        <div className="cluster-section-head">
+      <section className="machine-section" aria-label="弹性算力概览">
+        <div className="machine-section-head">
           <h3>
-            <Boxes size={15} aria-hidden="true" />
+            <Boxes size={14} aria-hidden="true" />
             <span>弹性算力概览</span>
           </h3>
-          {cfg ? (
-            <span className="cluster-section-meta mono">
-              ns: {cfg.namespace} · {cfg.image}
-              {cfg.env && Object.keys(cfg.env).length > 0 ? ` · 环境变量: ${Object.keys(cfg.env).length} 项` : ''}
+          {status?.lastReconciledAt ? (
+            <span className="machine-section-meta">
+              最近协调 {time(status.lastReconciledAt)} · {status.relayConnected ? '控制通道已连通' : '控制通道未连接'}
             </span>
           ) : null}
         </div>
 
-        <div className="cluster-metrics-grid">
-          <div className="cluster-metric-card">
-            <span className="cluster-metric-label">运行中 Pod</span>
-            <strong className="cluster-metric-value">{readyReplicas} / {maxReplicas}</strong>
+        <div className="machine-card-panel cluster-overview-card">
+          <div className="cluster-kpi-strip">
+            <div className="cluster-kpi-cell">
+              <span className="cluster-metric-label">运行中 Pod</span>
+              <strong className="cluster-metric-value">{readyReplicas} / {maxReplicas}</strong>
+            </div>
+            <div className="cluster-kpi-cell">
+              <span className="cluster-metric-label">执行中任务</span>
+              <strong className="cluster-metric-value">{busyReplicas}</strong>
+            </div>
+            <div className="cluster-kpi-cell">
+              <span className="cluster-metric-label">拉起中</span>
+              <strong className="cluster-metric-value">{provisioningReplicas}</strong>
+            </div>
+            <div className="cluster-kpi-cell">
+              <span className="cluster-metric-label">最小保底</span>
+              <strong className="cluster-metric-value">{minReplicas}</strong>
+            </div>
+            <div className="cluster-kpi-cell">
+              <span className="cluster-metric-label">空闲回收</span>
+              <strong className="cluster-metric-value">{idleTtlSeconds}s</strong>
+            </div>
           </div>
-          <div className="cluster-metric-card">
-            <span className="cluster-metric-label">执行中任务</span>
-            <strong className="cluster-metric-value">{busyReplicas}</strong>
-          </div>
-          <div className="cluster-metric-card">
-            <span className="cluster-metric-label">拉起中</span>
-            <strong className="cluster-metric-value">{provisioningReplicas}</strong>
-          </div>
-          <div className="cluster-metric-card">
-            <span className="cluster-metric-label">最小保底</span>
-            <strong className="cluster-metric-value">{minReplicas}</strong>
-          </div>
-          <div className="cluster-metric-card">
-            <span className="cluster-metric-label">空闲回收</span>
-            <strong className="cluster-metric-value">{idleTtlSeconds}s</strong>
-          </div>
-          <div className="cluster-metric-card">
-            <span className="cluster-metric-label">会话存储</span>
-            <strong className="cluster-metric-value cluster-metric-text">{storageLabel}</strong>
-          </div>
+
+          <dl className="machine-kv-list cluster-spec-list">
+            <div className="machine-kv-row">
+              <dt>会话存储</dt>
+              <dd>{storageLabel}</dd>
+            </div>
+            {cfg ? (
+              <>
+                <div className="machine-kv-row">
+                  <dt>命名空间</dt>
+                  <dd className="mono">{cfg.namespace}</dd>
+                </div>
+                <div className="machine-kv-row">
+                  <dt>Worker 镜像</dt>
+                  <dd className="mono">{cfg.image}</dd>
+                </div>
+                {envCount > 0 ? (
+                  <div className="machine-kv-row">
+                    <dt>环境变量</dt>
+                    <dd>{envCount} 项</dd>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+          </dl>
+
+          {status?.lastError ? <div className="cluster-card-notice"><Notice tone="error">{status.lastError}</Notice></div> : null}
         </div>
-
-        {status?.lastReconciledAt ? (
-          <p className="cluster-reconcile-meta">
-            最近协调时间：{time(status.lastReconciledAt)}
-            {status.relayConnected ? ' · 控制通道已连通' : ' · 控制通道未连接'}
-          </p>
-        ) : null}
-
-        {status?.lastError ? <Notice tone="error">{status.lastError}</Notice> : null}
       </section>
 
-      <section className="cluster-section" aria-label="Worker Pod 实时列表">
-        <div className="cluster-section-head">
+      <section className="machine-section" aria-label="Worker Pod 实时列表">
+        <div className="machine-section-head">
           <h3>
-            <Server size={15} aria-hidden="true" />
+            <Server size={14} aria-hidden="true" />
             <span>Worker Pod 实时列表</span>
           </h3>
-          <span className="cluster-section-meta">{workers.length} 个 Pod</span>
+          {workers.length > 0 ? <span className="machine-section-meta">{workers.length} 个 Pod</span> : null}
         </div>
 
         {workers.length === 0 ? (
-          <div className="cluster-empty-workers">
+          <div className="machine-card-panel cluster-empty-workers">
             <Cpu size={16} aria-hidden="true" />
             <p>当前处于 0 副本零开销待命状态；发起新对话或唤醒历史会话时将自动拉起 Worker Pod。</p>
           </div>
@@ -201,28 +218,30 @@ export function ClusterMachinePanel({
         )}
       </section>
 
-      <section className="cluster-section" aria-label="已绑定账号池">
-        <div className="cluster-section-head">
+      <section className="machine-section" aria-label="已绑定账号池">
+        <div className="machine-section-head">
           <h3>
-            <Layers size={15} aria-hidden="true" />
+            <Layers size={14} aria-hidden="true" />
             <span>已绑定账号池</span>
           </h3>
         </div>
 
-        {boundPoolEntries.length > 0 ? (
-          <div className="cluster-bound-pools">
-            {boundPoolEntries.map(([provider, poolId]) => (
-              <span className="cluster-account-chip" key={provider}>
-                <HarnessIcon harness={{ id: provider }} size={13} />
-                <span>
-                  {subscriptionProviderLabels[provider as SubscriptionProvider] ?? provider}：{poolNameById.get(poolId) ?? poolId}
+        <div className="machine-card-panel cluster-pools-card">
+          {boundPoolEntries.length > 0 ? (
+            <div className="cluster-bound-pools">
+              {boundPoolEntries.map(([provider, poolId]) => (
+                <span className="cluster-account-chip" key={provider}>
+                  <HarnessIcon harness={{ id: provider }} size={13} />
+                  <span>
+                    {subscriptionProviderLabels[provider as SubscriptionProvider] ?? provider}：{poolNameById.get(poolId) ?? poolId}
+                  </span>
                 </span>
-              </span>
-            ))}
-          </div>
-        ) : (
-          <p className="muted-note">尚未绑定集群默认账号池，可点击右上角「集群配置」按厂商绑定，或在项目设置中按项目覆盖。</p>
-        )}
+              ))}
+            </div>
+          ) : (
+            <p className="muted-note">尚未绑定集群默认账号池，可点击右上角「弹性配置」按厂商绑定，或在项目设置中按项目覆盖。</p>
+          )}
+        </div>
       </section>
     </div>
   )

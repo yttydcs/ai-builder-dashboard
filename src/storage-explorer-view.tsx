@@ -40,7 +40,6 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
-  Search,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -77,6 +76,7 @@ import { useToast } from './toast'
 import type { Project } from './types'
 import { ActionMenu, Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, Tooltip, time } from './ui'
 import type { ActionMenuItem } from './ui'
+import { Badge, SearchInput, Tabs, TabsList, TabsTrigger, UIButton } from '@/components/ui'
 import { errorMessage } from './use-platform'
 import './storage-workbench.css'
 
@@ -1004,24 +1004,25 @@ export function StorageExplorerView({
       onDragLeave={handleDragLeave}
       onDrop={(event) => void handleDrop(event)}
     >
-      {/* Top Finder-style Toolbar */}
+      {/* Bar 1: Unified 52px PageHeader */}
       <header className="storage-explorer-toolbar">
         <div className="storage-explorer-nav">
           {onOpenDrawer ? (
-            <Button
-              variant="quiet"
-              className="icon-button module-context-toggle"
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="module-context-toggle"
               aria-label="打开信息导航"
               onClick={onOpenDrawer}
             >
-              <Menu size={18} aria-hidden="true" />
-            </Button>
+              <Menu size={16} aria-hidden="true" />
+            </UIButton>
           ) : null}
 
           <nav className="storage-breadcrumbs" aria-label="目录路径">
             <button
               type="button"
-              className={`storage-crumb-btn${currentPath === '/' ? ' is-current' : ''}`}
+              className={`storage-crumb-btn is-root${currentPath === '/' ? ' is-current' : ''}`}
               aria-current={currentPath === '/' ? 'location' : undefined}
               onClick={() => navigateTo('/')}
             >
@@ -1052,9 +1053,9 @@ export function StorageExplorerView({
 
           {!volume.writable ? (
             <Tooltip content="你对该空间仅具有只读访问权限，可在线预览和下载文件">
-              <span className="storage-pill">
+              <Badge variant="secondary">
                 <Lock size={11} aria-hidden="true" />只读
-              </span>
+              </Badge>
             </Tooltip>
           ) : null}
 
@@ -1077,56 +1078,42 @@ export function StorageExplorerView({
         </div>
 
         <div className="storage-explorer-controls">
-          <label className="storage-search-box">
-            <Search size={13} aria-hidden="true" />
-            <input
-              aria-label="筛选当前目录文件"
-              placeholder="筛选文件名…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery ? (
-              <Tooltip content="清空筛选">
-                <button
-                  type="button"
-                  className="storage-search-clear"
-                  aria-label="清空筛选"
-                  onClick={() => setSearchQuery('')}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              </Tooltip>
-            ) : null}
-          </label>
+          <Tooltip content="查看 WebDAV 挂载地址与命令行连接方式">
+            <UIButton size="sm" variant="ghost" onClick={() => setWebdavOpen(true)}>
+              <Link2 size={14} aria-hidden="true" />挂载与访问
+            </UIButton>
+          </Tooltip>
 
-          <div className="storage-view-switch" role="group" aria-label="视图模式">
-            <Tooltip content="列表视图">
-              <button
-                type="button"
-                aria-label="列表视图"
-                aria-pressed={viewMode === 'list'}
-                onClick={() => setViewMode('list')}
+          <Tooltip content="刷新当前目录">
+            <UIButton
+              size="icon-sm"
+              variant="ghost"
+              aria-label="刷新目录"
+              disabled={loading}
+              onClick={() => setRevision((r) => r + 1)}
+            >
+              <RefreshCw size={14} className={loading ? 'storage-spin' : undefined} aria-hidden="true" />
+            </UIButton>
+          </Tooltip>
+
+          {onOpenStorageAdmin ? (
+            <Tooltip content="存储设备、备份策略与镜像站设置">
+              <UIButton
+                size="icon-sm"
+                variant="ghost"
+                aria-label="存储设置"
+                onClick={() => onOpenStorageAdmin('volumes')}
               >
-                <List size={14} aria-hidden="true" />
-              </button>
+                <SlidersHorizontal size={14} aria-hidden="true" />
+              </UIButton>
             </Tooltip>
-            <Tooltip content="图标网格视图">
-              <button
-                type="button"
-                aria-label="网格视图"
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => setViewMode('grid')}
-              >
-                <LayoutGrid size={14} aria-hidden="true" />
-              </button>
-            </Tooltip>
-          </div>
+          ) : null}
 
           {volume.writable ? (
             <>
-              <Button
+              <UIButton
                 size="sm"
-                variant="default"
+                variant="outline"
                 disabled={busy}
                 onClick={() => {
                   setFolderError(null)
@@ -1135,63 +1122,62 @@ export function StorageExplorerView({
                 }}
               >
                 <FolderPlus size={14} aria-hidden="true" />新建文件夹
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busy}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={14} aria-hidden="true" />上传文件
-              </Button>
+              </UIButton>
               <Tooltip content="上传整个文件夹（自动保留子目录结构）">
-                <Button
+                <UIButton
                   size="sm"
-                  variant="default"
+                  variant="outline"
                   disabled={busy}
                   aria-label="上传文件夹"
                   onClick={() => folderInputRef.current?.click()}
                 >
                   <CloudUpload size={14} aria-hidden="true" />传文件夹
-                </Button>
+                </UIButton>
               </Tooltip>
-            </>
-          ) : null}
-
-          <Tooltip content="查看 WebDAV 挂载地址与命令行连接方式">
-            <Button size="sm" variant="quiet" onClick={() => setWebdavOpen(true)}>
-              <Link2 size={14} aria-hidden="true" />挂载与访问
-            </Button>
-          </Tooltip>
-
-          <Tooltip content="刷新当前目录">
-            <Button
-              size="sm"
-              variant="quiet"
-              className="icon-button"
-              aria-label="刷新目录"
-              disabled={loading}
-              onClick={() => setRevision((r) => r + 1)}
-            >
-              <RefreshCw size={15} className={loading ? 'storage-spin' : undefined} aria-hidden="true" />
-            </Button>
-          </Tooltip>
-
-          {onOpenStorageAdmin ? (
-            <Tooltip content="存储设备、备份策略与镜像站设置">
-              <Button
+              <UIButton
                 size="sm"
-                variant="quiet"
-                className="icon-button"
-                aria-label="存储设置"
-                onClick={() => onOpenStorageAdmin('volumes')}
+                variant="default"
+                disabled={busy}
+                onClick={() => fileInputRef.current?.click()}
               >
-                <SlidersHorizontal size={15} aria-hidden="true" />
-              </Button>
-            </Tooltip>
+                <Upload size={14} aria-hidden="true" />上传文件
+              </UIButton>
+            </>
           ) : null}
         </div>
       </header>
+
+      {/* Bar 2: Unified 44px CommandBar */}
+      <div className="storage-explorer-commandbar">
+        <div className="storage-explorer-commandbar-left">
+          <SearchInput
+            ariaLabel="筛选当前目录文件"
+            placeholder="筛选文件名…"
+            className="w-56 max-w-full"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onClear={() => setSearchQuery('')}
+          />
+        </div>
+        <div className="storage-explorer-commandbar-right">
+          <Tabs
+            className="w-fit"
+            value={viewMode}
+            onValueChange={(next) => setViewMode(next as 'list' | 'grid')}
+          >
+            <TabsList className="w-fit" size="sm" aria-label="视图模式">
+              <TabsTrigger value="list" aria-label="列表视图">
+                <List size={13} aria-hidden="true" />
+                <span>列表</span>
+              </TabsTrigger>
+              <TabsTrigger value="grid" aria-label="网格视图">
+                <LayoutGrid size={13} aria-hidden="true" />
+                <span>网格</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+      </div>
 
       {error ? (
         <div className="storage-explorer-feedback">
@@ -1216,17 +1202,17 @@ export function StorageExplorerView({
                   {searchQuery.trim()
                     ? '尝试更改筛选关键词，或清空搜索查看全部内容。'
                     : volume.writable
-                      ? '将文件或整个文件夹直接拖到此处即可高速流式上传，也支持通过 WebDAV 映射为本地盘读写。'
+                      ? '拖入文件或文件夹即可上传，也支持通过 WebDAV 挂载访问。'
                       : '此空间当前没有文件。'}
                 </p>
                 {volume.writable && !searchQuery.trim() ? (
                   <div className="storage-empty-actions">
-                    <Button size="sm" variant="primary" onClick={() => fileInputRef.current?.click()}>
+                    <UIButton size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
                       <Upload size={14} aria-hidden="true" />上传文件
-                    </Button>
-                    <Button
+                    </UIButton>
+                    <UIButton
                       size="sm"
-                      variant="default"
+                      variant="outline"
                       onClick={() => {
                         setFolderError(null)
                         setNewFolderName('')
@@ -1234,7 +1220,7 @@ export function StorageExplorerView({
                       }}
                     >
                       <FolderPlus size={14} aria-hidden="true" />新建文件夹
-                    </Button>
+                    </UIButton>
                   </div>
                 ) : null}
               </div>

@@ -165,8 +165,8 @@ describe('Phase 3 Scripts module', () => {
 
     // 1. Create personal inline script
     fireEvent.click(rail.getByRole('button', { name: '新建个人脚本' }))
-    fireEvent.change(screen.getByLabelText(/脚本名称/), { target: { value: '每日汇总' } })
-    fireEvent.click(screen.getByRole('button', { name: '创建脚本' }))
+    fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: '每日汇总' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建' }))
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -181,13 +181,13 @@ describe('Phase 3 Scripts module', () => {
     // 2. Create project repo CI/CD script with branch & cancel_previous
     fireEvent.click(rail.getByRole('button', { name: '在项目 核心服务 新建脚本' }))
     const dialog = within(screen.getByRole('dialog'))
-    fireEvent.change(dialog.getByLabelText(/脚本名称/), { target: { value: '主干构建' } })
-    fireEvent.click(dialog.getByRole('button', { name: /执行模式/ }))
-    fireEvent.click(screen.getByRole('option', { name: /项目代码仓库 CI\/CD/ }))
+    fireEvent.change(dialog.getByLabelText(/^名称/), { target: { value: '主干构建' } })
+    fireEvent.click(dialog.getByRole('button', { name: /运行方式/ }))
+    fireEvent.click(screen.getByRole('option', { name: /在代码仓库中运行/ }))
     fireEvent.change(dialog.getByLabelText(/默认分支/), { target: { value: 'release' } })
-    fireEvent.click(dialog.getByRole('button', { name: /并发策略/ }))
-    fireEvent.click(screen.getByRole('option', { name: /取消旧任务只跑最新/ }))
-    fireEvent.click(dialog.getByRole('button', { name: '创建脚本' }))
+    fireEvent.click(dialog.getByRole('button', { name: /重复触发时/ }))
+    fireEvent.click(screen.getByRole('option', { name: /停掉旧任务，只跑最新/ }))
+    fireEvent.click(dialog.getByRole('button', { name: '创建' }))
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -258,15 +258,15 @@ describe('Phase 3 Scripts module', () => {
     expect(secretValInput.placeholder).toContain('已加密保存')
 
     // Change concurrency policy to cancel_previous
-    fireEvent.click(screen.getByRole('button', { name: /并发策略/ }))
-    fireEvent.click(screen.getByRole('option', { name: /取消旧任务只跑最新/ }))
+    fireEvent.click(screen.getByRole('button', { name: /重复触发时/ }))
+    fireEvent.click(screen.getByRole('option', { name: /停掉旧任务，只跑最新/ }))
 
     // Bind onFailureSourceId to project Event Source
-    fireEvent.click(screen.getByRole('button', { name: /失败时触发事件源/ }))
+    fireEvent.click(screen.getByRole('button', { name: /失败时通知/ }))
     fireEvent.click(await screen.findByRole('option', { name: /CI 失败告警/ }))
 
     // Enable Cron and click preset
-    fireEvent.click(screen.getByRole('switch', { name: '启用定时执行' }))
+    fireEvent.click(screen.getByRole('switch', { name: '开启定时' }))
     fireEvent.click(screen.getByRole('button', { name: /每天 09:00/ }))
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -355,9 +355,9 @@ describe('Phase 3 Scripts module', () => {
     await screen.findByRole('heading', { level: 1, name: 'CI 单元测试' })
 
     // Open Run modal, enter sample JSON input, and start run
-    fireEvent.click(screen.getByRole('button', { name: /试运行/ }))
-    fireEvent.change(screen.getByLabelText(/测试 JSON 输入/), { target: { value: '{"dryRun": true}' } })
-    fireEvent.click(screen.getByRole('button', { name: '立即运行' }))
+    fireEvent.click(screen.getByRole('button', { name: '运行' }))
+    fireEvent.change(screen.getByLabelText(/传入参数/), { target: { value: '{"dryRun": true}' } })
+    fireEvent.click(screen.getByRole('button', { name: '开始运行' }))
 
     await waitFor(() => {
       expect(runSpy).toHaveBeenCalledWith('scr_ci_1', expect.objectContaining({
@@ -377,11 +377,11 @@ describe('Phase 3 Scripts module', () => {
     expect(logsSpy.mock.calls.some(([id, seq]) => id === 'srun_42' && seq === 1)).toBe(true)
 
     // Open in workspace split pane callback
-    fireEvent.click(screen.getByRole('button', { name: /在工作区分屏打开/ }))
+    fireEvent.click(screen.getByRole('button', { name: /分屏查看/ }))
     expect(onOpenInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'srun_42' }))
 
     // Cancel running script
-    fireEvent.click(screen.getByRole('button', { name: '取消运行' }))
+    fireEvent.click(screen.getByRole('button', { name: '停止运行' }))
     await waitFor(() => {
       expect(cancelSpy).toHaveBeenCalledWith('srun_42')
     })
@@ -503,7 +503,7 @@ describe('Phase 3 Scripts module', () => {
     fireEvent.click(await rail.findByRole('button', { name: 'CI 单元测试' }))
     await screen.findByRole('heading', { level: 1, name: 'CI 单元测试' })
 
-    const timeoutInput = screen.getByLabelText('超时时间（秒）') as HTMLInputElement
+    const timeoutInput = screen.getByLabelText('超时限制（秒）') as HTMLInputElement
     expect(timeoutInput.min).toBe('1')
     expect(timeoutInput.max).toBe('86400')
 

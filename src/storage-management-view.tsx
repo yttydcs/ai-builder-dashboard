@@ -3,11 +3,12 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   ExternalLink,
   FolderOpen,
   FolderSymlink,
-  FolderTree,
   Globe,
   HardDrive,
   Layers,
@@ -57,7 +58,8 @@ import {
 } from './storage-modals'
 import { useToast } from './toast'
 import type { Machine } from './types'
-import { Button, ConfirmDialog, Notice, Tooltip } from './ui'
+import { ConfirmDialog, Notice, Tooltip } from './ui'
+import { Badge, UIButton } from '@/components/ui'
 import { errorMessage } from './use-platform'
 import './storage-workbench.css'
 
@@ -99,6 +101,7 @@ export function StorageManagementView({
   const isSiteAdmin = Boolean(overview?.isSiteAdmin)
   const [scope, setScope] = useState<StorageScope>('personal')
   const [tab, setTab] = useState<StorageManagementTab>(initialTab)
+  const [implsExpanded, setImplsExpanded] = useState(true)
   const [drivers, setDrivers] = useState<StorageDriverDescriptor[]>([])
   const [testingDeviceId, setTestingDeviceId] = useState<string | null>(null)
   const [syncingPolicyId, setSyncingPolicyId] = useState<string | null>(null)
@@ -265,29 +268,29 @@ export function StorageManagementView({
   function renderPrimaryCta() {
     if (tab === 'devices') {
       return (
-        <Button size="sm" variant="primary" onClick={() => setDeviceModal({ open: true })}>
+        <UIButton size="sm" variant="default" onClick={() => setDeviceModal({ open: true })}>
           <Plus size={14} aria-hidden="true" />添加存储设备
-        </Button>
+        </UIButton>
       )
     }
     if (tab === 'policies') {
       return (
-        <Button size="sm" variant="primary" onClick={() => setPolicyModal({ open: true })}>
+        <UIButton size="sm" variant="default" onClick={() => setPolicyModal({ open: true })}>
           <Plus size={14} aria-hidden="true" />新建存储策略
-        </Button>
+        </UIButton>
       )
     }
     if (tab === 'volumes') {
       return (
-        <Button size="sm" variant="primary" onClick={() => setVolumeModal({ open: true })}>
+        <UIButton size="sm" variant="default" onClick={() => setVolumeModal({ open: true })}>
           <Plus size={14} aria-hidden="true" />{scope === 'personal' ? '新建私人存储卷' : '新建全局存储卷'}
-        </Button>
+        </UIButton>
       )
     }
     return (
-      <Button size="sm" variant="primary" disabled={!allVolumes.length} onClick={() => setMirrorModal({ open: true })}>
+      <UIButton size="sm" variant="default" disabled={!allVolumes.length} onClick={() => setMirrorModal({ open: true })}>
         <Plus size={14} aria-hidden="true" />发布镜像目录
-      </Button>
+      </UIButton>
     )
   }
 
@@ -298,126 +301,98 @@ export function StorageManagementView({
     { id: 'webdav', label: 'WebDAV / Alist 网盘', desc: 'NAS、Alist、OpenList、Nextcloud' },
   ]
 
-  const tabs: { id: StorageManagementTab; label: string; count: number; shortDesc: string }[] = [
-    { id: 'devices', label: '存储设备', count: scopedDevices.length, shortDesc: '接入硬盘与云网盘' },
-    { id: 'policies', label: '存储与备份策略', count: scopedPolicies.length, shortDesc: '扩容汇聚与多副本' },
-    { id: 'volumes', label: '空间卷与目录', count: scopedVolumes.length, shortDesc: '虚拟/原生盘与挂载' },
-    { id: 'mirrors', label: '镜像下载站', count: scopedMirrors.length, shortDesc: 'HTTP 公开/受控分发' },
+  const tabs: { id: StorageManagementTab; label: string }[] = [
+    { id: 'devices', label: '存储设备' },
+    { id: 'policies', label: '存储与备份策略' },
+    { id: 'volumes', label: '空间卷与目录' },
+    { id: 'mirrors', label: '镜像下载站' },
   ]
 
   return (
     <div className="storage-mgmt">
-      {/* Centered Full-Bleed Header */}
+      {/* Bar 1: Unified 52px PageHeader */}
       <header className="storage-mgmt-header">
         <div className="storage-mgmt-header-left">
           {onOpenDrawer ? (
-            <Button
-              variant="quiet"
-              className="icon-button module-context-toggle"
+            <UIButton
+              variant="ghost"
+              size="icon-sm"
+              className="module-context-toggle"
               aria-label="打开信息导航"
               onClick={onOpenDrawer}
             >
-              <Menu size={18} aria-hidden="true" />
-            </Button>
+              <Menu size={16} aria-hidden="true" />
+            </UIButton>
           ) : null}
           <h1>存储与镜像管理</h1>
         </div>
         <div className="storage-mgmt-header-actions">
           <Tooltip content="刷新存储设备与同步状态">
-            <Button
-              size="sm"
-              variant="quiet"
-              className="icon-button"
+            <UIButton
+              size="icon-sm"
+              variant="ghost"
               aria-label="刷新存储概览"
               disabled={loading}
               onClick={onRefreshOverview}
             >
-              <RefreshCw size={15} className={loading ? 'storage-spin' : undefined} aria-hidden="true" />
-            </Button>
+              <RefreshCw size={14} className={loading ? 'storage-spin' : undefined} aria-hidden="true" />
+            </UIButton>
           </Tooltip>
           {renderPrimaryCta()}
         </div>
       </header>
 
-      {/* Site Admin Scope Switcher */}
-      {isSiteAdmin ? (
-        <div className="storage-mgmt-scope-bar">
+      {/* Bar 2: Unified 44px CommandBar (Tabs on left + Site Admin scope switch on right) */}
+      <div className="storage-mgmt-commandbar">
+        <div className="storage-mgmt-tabs" role="tablist" aria-label="存储架构分层">
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}
+            >
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {isSiteAdmin ? (
           <div className="storage-scope-switch" role="group" aria-label="存储管理视角">
             <button
               type="button"
               aria-pressed={scope === 'personal'}
               onClick={() => setScope('personal')}
             >
-              <UserRound size={14} aria-hidden="true" />我的私人存储
+              <UserRound size={13} aria-hidden="true" />我的私人存储
             </button>
             <button
               type="button"
               aria-pressed={scope === 'global'}
               onClick={() => setScope('global')}
             >
-              <Shield size={14} aria-hidden="true" />全局存储管理 · 网站管理员
+              <Shield size={13} aria-hidden="true" />全局存储管理
             </button>
           </div>
-          <p className="storage-scope-caption">
-            {scope === 'personal'
-              ? '使用你自己的 Node 节点或个人网盘创建仅自己可见的私有空间。'
-              : '管理全站共享存储池、Google 30TB / MinIO 备份策略，并为每位注册用户自动分配个人空间。'}
-          </p>
-        </div>
-      ) : null}
-
-      {/* Centered Tabs Bar */}
-      <div className="storage-mgmt-tabs" role="tablist" aria-label="存储架构分层">
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            onClick={() => setTab(item.id)}
-          >
-            <span>{item.label}</span>
-            <span className="storage-tab-count">{item.count}</span>
-          </button>
-        ))}
+        ) : null}
       </div>
 
-      {/* Scrollable Centered Body */}
+      {/* Scrollable Warm-Grey Canvas */}
       <div className="storage-mgmt-scroll">
         <div className="storage-mgmt-inner">
           {error ? (
             <Notice tone="error">
               <span>{error}</span>
-              <Button size="sm" variant="quiet" onClick={onRefreshOverview}>重新加载</Button>
+              <UIButton size="sm" variant="ghost" onClick={onRefreshOverview}>重新加载</UIButton>
             </Notice>
           ) : null}
-
-          {/* Visual 4-Layer Architecture Flow Strip */}
-          <nav className="storage-arch-flow" aria-label="四层存储架构导览">
-            {tabs.map((step, index) => (
-              <button
-                key={step.id}
-                type="button"
-                className={`storage-arch-step${tab === step.id ? ' is-active' : ''}`}
-                onClick={() => setTab(step.id)}
-              >
-                <span className="storage-arch-num">{index + 1}</span>
-                <span className="storage-arch-copy">
-                  <strong>{step.label}</strong>
-                  <span>{step.shortDesc}</span>
-                </span>
-              </button>
-            ))}
-          </nav>
 
           {/* TAB 1: DEVICES */}
           {tab === 'devices' ? (
             <section className="storage-section" aria-label="存储设备列表">
               <div className="storage-section-head">
-                <div>
-                  <h2>{scope === 'global' ? '全局存储设备池' : '我的私人存储设备'}</h2>
-                  <p>接入本地 Node 硬盘、Google Drive 30TB 网盘、MinIO / S3 对象存储或 WebDAV 服务。</p>
-                </div>
+                <h2>{scope === 'global' ? '全局存储设备池' : '我的私人存储设备'}</h2>
               </div>
 
               {scopedDevices.length === 0 ? (
@@ -497,37 +472,35 @@ export function StorageManagementView({
 
                         <div className="storage-card-footer">
                           <div className="storage-chip-row">
-                            {dev.isSystemDefault ? <span className="storage-pill is-accent">系统默认</span> : null}
+                            {dev.isSystemDefault ? <Badge variant="secondary">系统默认</Badge> : null}
                             {Object.values(dev.secretSet).some(Boolean) ? (
-                              <span className="storage-pill"><ShieldCheck size={11} aria-hidden="true" />凭据已加密</span>
+                              <Badge variant="secondary"><ShieldCheck size={11} aria-hidden="true" />凭据已加密</Badge>
                             ) : null}
                           </div>
                           <div className="storage-card-actions">
-                            <Button
+                            <UIButton
                               size="sm"
-                              variant="quiet"
+                              variant="ghost"
                               disabled={testing}
                               onClick={() => void handleTestDevice(dev)}
                             >
                               <PlugZap size={13} className={testing ? 'storage-spin' : undefined} aria-hidden="true" />
                               {testing ? '测试中…' : '测试连接'}
-                            </Button>
+                            </UIButton>
                             <Tooltip content="编辑设备配置">
-                              <Button
-                                size="sm"
-                                variant="quiet"
-                                className="icon-button"
+                              <UIButton
+                                size="icon-sm"
+                                variant="ghost"
                                 aria-label={`编辑 ${dev.name}`}
                                 onClick={() => setDeviceModal({ open: true, device: dev })}
                               >
                                 <Pencil size={14} aria-hidden="true" />
-                              </Button>
+                              </UIButton>
                             </Tooltip>
                             <Tooltip content={dev.isSystemDefault ? '系统默认存储设备不可删除' : '删除设备'}>
-                              <Button
-                                size="sm"
-                                variant="quiet"
-                                className="icon-button"
+                              <UIButton
+                                size="icon-sm"
+                                variant="ghost"
                                 aria-label={`删除 ${dev.name}`}
                                 disabled={Boolean(dev.isSystemDefault)}
                                 onClick={() => {
@@ -536,7 +509,7 @@ export function StorageManagementView({
                                 }}
                               >
                                 <Trash2 size={14} aria-hidden="true" />
-                              </Button>
+                              </UIButton>
                             </Tooltip>
                           </div>
                         </div>
@@ -552,31 +525,23 @@ export function StorageManagementView({
           {tab === 'policies' ? (
             <section className="storage-section" aria-label="存储与备份策略列表">
               <div className="storage-section-head">
-                <div>
-                  <h2>{scope === 'global' ? '全局存储与备份策略' : '我的存储与备份策略'}</h2>
-                  <p>将多台设备合并扩容，或配置「本地盘实时落盘 + Google 30TB 后台异步备份」等高可靠规则。</p>
-                </div>
+                <h2>{scope === 'global' ? '全局存储与备份策略' : '我的存储与备份策略'}</h2>
               </div>
 
               {scopedPolicies.length === 0 ? (
-                <div className="storage-card">
-                  <div className="storage-card-title">
-                    <h3>暂无存储策略</h3>
-                    <p className="storage-card-desc">
-                      {scopedDevices.length === 0
-                        ? '请先在「存储设备」页添加至少一台设备，再创建存储与备份策略。'
-                        : '创建一条存储策略来决定文件写入哪台设备以及需要保留几份副本。'}
-                    </p>
-                  </div>
-                  <div className="storage-chip-row">
-                    {scopedDevices.length === 0 ? (
-                      <Button size="sm" variant="primary" onClick={() => setTab('devices')}>前往添加存储设备</Button>
-                    ) : (
-                      <Button size="sm" variant="primary" onClick={() => setPolicyModal({ open: true })}>
-                        <Plus size={14} aria-hidden="true" />新建存储策略
-                      </Button>
-                    )}
-                  </div>
+                <div className="storage-empty-panel">
+                  <span className="storage-empty-panel-icon">
+                    <Layers size={18} aria-hidden="true" />
+                  </span>
+                  <h3>暂无存储策略</h3>
+                  <p>
+                    {scopedDevices.length === 0
+                      ? '请先在「存储设备」页添加至少一台设备，再创建存储与备份策略。'
+                      : '创建一条存储策略来决定文件写入哪台设备以及需要保留几份副本。'}
+                  </p>
+                  {scopedDevices.length === 0 ? (
+                    <UIButton size="sm" variant="outline" onClick={() => setTab('devices')}>前往添加存储设备</UIButton>
+                  ) : null}
                 </div>
               ) : (
                 <div className="storage-card-grid">
@@ -660,31 +625,29 @@ export function StorageManagementView({
                           )}
 
                           <div className="storage-card-actions">
-                            <Button
+                            <UIButton
                               size="sm"
-                              variant="quiet"
+                              variant="ghost"
                               disabled={syncing}
                               onClick={() => void handleSyncPolicy(policy)}
                             >
                               <RefreshCw size={13} className={syncing ? 'storage-spin' : undefined} aria-hidden="true" />
                               {syncing ? '巡检中…' : '立即巡检同步'}
-                            </Button>
+                            </UIButton>
                             <Tooltip content="编辑存储策略">
-                              <Button
-                                size="sm"
-                                variant="quiet"
-                                className="icon-button"
+                              <UIButton
+                                size="icon-sm"
+                                variant="ghost"
                                 aria-label={`编辑策略 ${policy.name}`}
                                 onClick={() => setPolicyModal({ open: true, policy })}
                               >
                                 <Pencil size={14} aria-hidden="true" />
-                              </Button>
+                              </UIButton>
                             </Tooltip>
                             <Tooltip content={policy.isSystemDefault ? '系统默认策略不可删除' : '删除策略'}>
-                              <Button
-                                size="sm"
-                                variant="quiet"
-                                className="icon-button"
+                              <UIButton
+                                size="icon-sm"
+                                variant="ghost"
                                 aria-label={`删除策略 ${policy.name}`}
                                 disabled={Boolean(policy.isSystemDefault)}
                                 onClick={() => {
@@ -693,7 +656,7 @@ export function StorageManagementView({
                                 }}
                               >
                                 <Trash2 size={14} aria-hidden="true" />
-                              </Button>
+                              </UIButton>
                             </Tooltip>
                           </div>
                         </div>
@@ -714,36 +677,28 @@ export function StorageManagementView({
                     <h3>全站根存储与用户个人空间自动分配</h3>
                     <p>
                       平台自动为每位注册用户在全局根空间的 <code>/users/</code> 下创建隔离个人空间，并为每个协作项目在 <code>/projects/</code> 下创建项目共享空间。
-                      你可以直接打开全局根空间查看或投递文件。
                     </p>
                   </div>
                   {globalRootVolume ? (
-                    <Button size="sm" variant="primary" onClick={() => onOpenVolume(globalRootVolume.id)}>
+                    <UIButton size="sm" variant="outline" onClick={() => onOpenVolume(globalRootVolume.id)}>
                       <FolderOpen size={14} aria-hidden="true" />浏览全局根空间
-                    </Button>
+                    </UIButton>
                   ) : null}
                 </div>
               ) : null}
 
               <section className="storage-section" aria-label="空间卷列表">
                 <div className="storage-section-head">
-                  <div>
-                    <h2>{scope === 'global' ? '全局与项目空间卷' : '我的可用空间卷'}</h2>
-                    <p>每个空间卷在左侧「文件」中显示为独立网盘，同时支持独立 WebDAV 盘符与子目录挂载。</p>
-                  </div>
+                  <h2>{scope === 'global' ? '全局与项目空间卷' : '我的可用空间卷'}</h2>
                 </div>
 
                 {scopedVolumes.length === 0 ? (
-                  <div className="storage-card">
-                    <div className="storage-card-title">
-                      <h3>暂无空间卷</h3>
-                      <p className="storage-card-desc">基于存储策略创建你的专属私人存储卷，支持虚拟多盘扩容或原生硬盘直通。</p>
-                    </div>
-                    <div>
-                      <Button size="sm" variant="primary" onClick={() => setVolumeModal({ open: true })}>
-                        <Plus size={14} aria-hidden="true" />新建存储卷
-                      </Button>
-                    </div>
+                  <div className="storage-empty-panel">
+                    <span className="storage-empty-panel-icon">
+                      <HardDrive size={18} aria-hidden="true" />
+                    </span>
+                    <h3>暂无空间卷</h3>
+                    <p>基于存储策略创建你的专属私人存储卷，支持虚拟多盘扩容或原生硬盘直通。</p>
                   </div>
                 ) : (
                   <div className="storage-card-grid">
@@ -815,25 +770,24 @@ export function StorageManagementView({
                           ) : null}
 
                           <div className="storage-card-footer">
-                            <Button size="sm" variant="default" onClick={() => onOpenVolume(vol.id)}>
+                            <UIButton size="sm" variant="outline" onClick={() => onOpenVolume(vol.id)}>
                               <FolderOpen size={14} aria-hidden="true" />打开浏览
-                            </Button>
+                            </UIButton>
                             <div className="storage-card-actions">
                               {editable ? (
-                                <Button
+                                <UIButton
                                   size="sm"
-                                  variant="quiet"
+                                  variant="ghost"
                                   onClick={() => setVolumeModal({ open: true, volume: vol })}
                                 >
                                   <Pencil size={13} aria-hidden="true" />编辑与挂载
-                                </Button>
+                                </UIButton>
                               ) : null}
                               {removable ? (
                                 <Tooltip content="删除此私人存储卷">
-                                  <Button
-                                    size="sm"
-                                    variant="quiet"
-                                    className="icon-button"
+                                  <UIButton
+                                    size="icon-sm"
+                                    variant="ghost"
                                     aria-label={`删除存储卷 ${vol.name}`}
                                     onClick={() => {
                                       setDeleteError(null)
@@ -841,7 +795,7 @@ export function StorageManagementView({
                                     }}
                                   >
                                     <Trash2 size={14} aria-hidden="true" />
-                                  </Button>
+                                  </UIButton>
                                 </Tooltip>
                               ) : null}
                             </div>
@@ -853,25 +807,30 @@ export function StorageManagementView({
                 )}
               </section>
 
-              {/* Secondary Progressive Disclosure: Underlying Directory Implementations */}
-              <details className="storage-advanced-disclosure" open={scopedImpls.length > 0}>
-                <summary>
-                  <FolderTree size={14} aria-hidden="true" />
-                  <span>底层目录实现管理（{scopedImpls.length} 个 · 高级配置）</span>
-                </summary>
-                <div className="storage-advanced-body">
-                  <div className="storage-section-head">
-                    <p>目录实现定义了文件是采用「平台虚拟目录」还是「原生目录直通」存放在存储策略上，并可作为子目录挂载到多个空间卷。</p>
-                    <Button
-                      size="sm"
-                      variant="default"
-                      disabled={scopedPolicies.length === 0}
-                      onClick={() => setImplModal({ open: true })}
-                    >
-                      <Plus size={14} aria-hidden="true" />新建目录实现
-                    </Button>
-                  </div>
-                  {scopedImpls.length > 0 ? (
+              {/* Flat Section (Zero Card-in-Card): Underlying Directory Implementations */}
+              <section className="storage-section" aria-label="底层目录实现">
+                <div className="storage-section-head">
+                  <button
+                    type="button"
+                    className="storage-section-toggle"
+                    aria-expanded={implsExpanded}
+                    onClick={() => setImplsExpanded((v) => !v)}
+                  >
+                    {implsExpanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+                    <span>底层目录实现（高级）</span>
+                  </button>
+                  <UIButton
+                    size="sm"
+                    variant="outline"
+                    disabled={scopedPolicies.length === 0}
+                    onClick={() => setImplModal({ open: true })}
+                  >
+                    <Plus size={14} aria-hidden="true" />新建目录实现
+                  </UIButton>
+                </div>
+
+                {implsExpanded ? (
+                  scopedImpls.length > 0 ? (
                     <div className="storage-card-grid">
                       {scopedImpls.map((impl) => {
                         const pol = policyById.get(impl.policyId)
@@ -884,28 +843,26 @@ export function StorageManagementView({
                                   {DIR_MODE_META[impl.dirMode].label} · 绑定策略：{pol?.name ?? '未知策略'}
                                 </p>
                               </div>
-                              {impl.isSystemDefault ? <span className="storage-pill is-accent">系统默认</span> : null}
+                              {impl.isSystemDefault ? <Badge variant="secondary">系统默认</Badge> : null}
                             </div>
                             {impl.description ? <p className="storage-card-desc">{impl.description}</p> : null}
                             <div className="storage-card-footer">
-                              <span className="storage-pill">{DIR_MODE_META[impl.dirMode].shortLabel}</span>
+                              <Badge variant="secondary">{DIR_MODE_META[impl.dirMode].shortLabel}</Badge>
                               <div className="storage-card-actions">
                                 <Tooltip content="编辑目录实现">
-                                  <Button
-                                    size="sm"
-                                    variant="quiet"
-                                    className="icon-button"
+                                  <UIButton
+                                    size="icon-sm"
+                                    variant="ghost"
                                     aria-label={`编辑目录实现 ${impl.name}`}
                                     onClick={() => setImplModal({ open: true, implementation: impl })}
                                   >
                                     <Pencil size={14} aria-hidden="true" />
-                                  </Button>
+                                  </UIButton>
                                 </Tooltip>
                                 <Tooltip content={impl.isSystemDefault ? '系统默认实现不可删除' : '删除目录实现'}>
-                                  <Button
-                                    size="sm"
-                                    variant="quiet"
-                                    className="icon-button"
+                                  <UIButton
+                                    size="icon-sm"
+                                    variant="ghost"
                                     aria-label={`删除目录实现 ${impl.name}`}
                                     disabled={Boolean(impl.isSystemDefault)}
                                     onClick={() => {
@@ -914,7 +871,7 @@ export function StorageManagementView({
                                     }}
                                   >
                                     <Trash2 size={14} aria-hidden="true" />
-                                  </Button>
+                                  </UIButton>
                                 </Tooltip>
                               </div>
                             </div>
@@ -923,10 +880,12 @@ export function StorageManagementView({
                       })}
                     </div>
                   ) : (
-                    <p className="storage-card-subtitle">暂无独立目录实现。</p>
-                  )}
-                </div>
-              </details>
+                    <div className="storage-empty-panel">
+                      <p>暂无独立目录实现。</p>
+                    </div>
+                  )
+                ) : null}
+              </section>
             </>
           ) : null}
 
@@ -934,25 +893,18 @@ export function StorageManagementView({
           {tab === 'mirrors' ? (
             <section className="storage-section" aria-label="HTTP 镜像下载站列表">
               <div className="storage-section-head">
-                <div>
-                  <h2>HTTP 镜像下载站</h2>
-                  <p>将任意存储目录发布为支持目录索引、断点续传与 .sha256 自动校验的高速 HTTP 下载镜像站。</p>
-                </div>
+                <h2>镜像下载站</h2>
               </div>
 
               {scopedMirrors.length === 0 ? (
-                <div className="storage-card">
-                  <div className="storage-card-title">
-                    <h3>尚未发布任何镜像下载站</h3>
-                    <p className="storage-card-desc">
-                      你可以点击右上角「发布镜像目录」，或在文件浏览器中右键任意文件夹选择「发布至镜像站」。
-                    </p>
-                  </div>
-                  <div>
-                    <Button size="sm" variant="primary" disabled={!allVolumes.length} onClick={() => setMirrorModal({ open: true })}>
-                      <Plus size={14} aria-hidden="true" />发布第一个镜像站
-                    </Button>
-                  </div>
+                <div className="storage-empty-panel">
+                  <span className="storage-empty-panel-icon">
+                    <Globe size={18} aria-hidden="true" />
+                  </span>
+                  <h3>尚未发布任何镜像下载站</h3>
+                  <p>
+                    点击右上角「发布镜像目录」，或在文件浏览器中右键任意文件夹选择「发布至镜像站」。
+                  </p>
                 </div>
               ) : (
                 <div className="storage-card-grid">
@@ -1012,21 +964,19 @@ export function StorageManagementView({
                               <ExternalLink size={13} aria-hidden="true" />打开镜像站
                             </a>
                             <Tooltip content="编辑镜像站">
-                              <Button
-                                size="sm"
-                                variant="quiet"
-                                className="icon-button"
+                              <UIButton
+                                size="icon-sm"
+                                variant="ghost"
                                 aria-label={`编辑镜像站 ${mirror.title}`}
                                 onClick={() => setMirrorModal({ open: true, mirror })}
                               >
                                 <Pencil size={14} aria-hidden="true" />
-                              </Button>
+                              </UIButton>
                             </Tooltip>
                             <Tooltip content="删除镜像站">
-                              <Button
-                                size="sm"
-                                variant="quiet"
-                                className="icon-button"
+                              <UIButton
+                                size="icon-sm"
+                                variant="ghost"
                                 aria-label={`删除镜像站 ${mirror.title}`}
                                 onClick={() => {
                                   setDeleteError(null)
@@ -1034,7 +984,7 @@ export function StorageManagementView({
                                 }}
                               >
                                 <Trash2 size={14} aria-hidden="true" />
-                              </Button>
+                              </UIButton>
                             </Tooltip>
                           </div>
                         </div>

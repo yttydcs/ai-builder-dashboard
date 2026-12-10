@@ -323,7 +323,7 @@ describe('ProjectView RBAC, modals, ConfirmDialogs, and bug fixes', () => {
     expect(screen.getByRole('tab', { name: '概览' }).getAttribute('aria-selected')).toBe('true')
     expect(screen.queryByText(/受信任的远程执行伙伴/)).toBeNull()
     expect(screen.queryByText(/不伪装操作系统级文件隔离/)).toBeNull()
-    expect(screen.getAllByRole('button', { name: '查看说明' }).length).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByRole('button', { name: '查看说明' })).toBeNull()
     expect((screen.getByRole('button', { name: '移除目录 /srv/repo' }) as HTMLButtonElement).disabled).toBe(true)
 
     // Bind directory modal allows clearing locCwd freely (no snap-back deadlock)
@@ -345,11 +345,10 @@ describe('ProjectView RBAC, modals, ConfirmDialogs, and bug fixes', () => {
     }))
     await screen.findByText('已绑定执行目录')
 
-    // Switch to 成员 tab for member help tooltip & invitation modal
+    // Switch to 成员 tab & open invitation modal
     fireEvent.click(screen.getByRole('tab', { name: '成员' }))
     const memberSection = screen.getByRole('region', { name: '项目成员' })
-    fireEvent.click(within(memberSection).getByRole('button', { name: '查看说明' }))
-    expect((await screen.findByRole('tooltip')).textContent).toContain('受信任的远程执行伙伴')
+    expect(within(memberSection).queryByRole('button', { name: '查看说明' })).toBeNull()
 
     // Invite modal shows .success-line + .token-field and copies with Toast
     fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }))
@@ -1763,9 +1762,8 @@ describe('Repository-first project configuration and zero-location creation', ()
     expect(screen.getByRole('region', { name: '执行目录绑定' })).toBeTruthy()
     const memSection = screen.getByRole('region', { name: '关联记忆库' })
 
-    // FieldHelpTooltip opens on click
-    fireEvent.click(within(repoSection).getByRole('button', { name: '查看说明' }))
-    expect((await screen.findByRole('tooltip')).textContent).toContain('单仓库或多子仓')
+    // Design System v2: no decorative ? FieldHelpTooltip buttons on section headers
+    expect(within(repoSection).queryByRole('button', { name: '查看说明' })).toBeNull()
 
     // Click default project memory library -> jumps to MemoryWorkspace project scope
     fireEvent.click(within(memSection).getByRole('button', { name: /核心仓库.*默认/ }))

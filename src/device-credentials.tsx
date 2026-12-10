@@ -237,19 +237,23 @@ function DeviceCredentialsContent({ api, active, credentialId, disabled = false,
   const secretRequired = !editor.selectedId || originalType.current !== editor.draft.type
 
   return (
-    <section className="profile-subsection" aria-label="设备连接凭据">
-      <h2>连接凭据</h2>
-      <div className="profile-list-tools">
-        <SelectControl
-          label="关联凭据"
-          placeholder="不关联"
-          value={credentialId ?? ''}
-          disabled={disabled || editor.busy || editor.listLoading}
-          options={[{ value: '', label: '不关联' }, ...editor.entries.map(entry => ({ value: entry.id, label: entry.name }))]}
-          onChange={onSelect}
-        />
-        <Button variant="quiet" size="sm" disabled={disabled || editor.busy} onClick={openManageModal}>管理</Button>
-        <Button variant="quiet" size="sm" disabled={disabled || editor.busy} onClick={openNewModal}>新建凭据</Button>
+    <section className="machine-section profile-credentials-section" aria-label="设备连接凭据">
+      <div className="machine-section-head">
+        <h2>连接凭据</h2>
+      </div>
+      <div className="machine-card-panel profile-credentials-card">
+        <div className="profile-list-tools">
+          <SelectControl
+            label="关联凭据"
+            placeholder="不关联"
+            value={credentialId ?? ''}
+            disabled={disabled || editor.busy || editor.listLoading}
+            options={[{ value: '', label: '不关联' }, ...editor.entries.map(entry => ({ value: entry.id, label: entry.name }))]}
+            onChange={onSelect}
+          />
+          <Button variant="default" size="sm" disabled={disabled || editor.busy} onClick={openManageModal}>管理</Button>
+          <Button variant="default" size="sm" disabled={disabled || editor.busy} onClick={openNewModal}>新建凭据</Button>
+        </div>
       </div>
 
       {modalOpen && active ? (

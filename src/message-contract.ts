@@ -8,9 +8,9 @@ export const eventSeverities = ['warning', 'error', 'critical'] as const
 export type EventSeverity = (typeof eventSeverities)[number]
 
 export const eventSeverityLabels: Record<EventSeverity, string> = {
-  warning: '预警 Warning',
-  error: '故障 Error',
-  critical: '致命 Critical',
+  warning: '预警',
+  error: '故障',
+  critical: '严重',
 }
 
 export const eventSourceKinds = ['custom', 'channel', 'system'] as const
@@ -205,10 +205,10 @@ export const channelProviderLabels: Record<ChannelProvider, string> = {
 }
 
 export const channelProviderDescriptions: Record<ChannelProvider, string> = {
-  webhook: '接收外部系统 Webhook 回调，或向外推送 HTTP JSON 通知',
-  feishu: '支持飞书长连接 Stream 接收消息与群机器人 Webhook 推送',
-  dingtalk: '支持钉钉 Stream 模式免公网接入与群机器人通知推送',
-  email: '通过 IMAP 监听收件箱入站消息，并通过 SMTP 自动发信',
+  webhook: '接收外部 Webhook 回调，或向外发送 HTTP 通知',
+  feishu: '通过飞书机器人收发消息，支持卡片审批与长连接',
+  dingtalk: '通过钉钉机器人收发消息，支持长连接免公网接入',
+  email: '通过邮箱自动收取来信，并发送邮件通知',
 }
 
 export type ChannelConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'error' | 'idle'
@@ -354,12 +354,12 @@ export const routeEmitterModes = ['stream', 'change', 'schedule', 'batch', 'life
 export type RouteEmitterMode = (typeof routeEmitterModes)[number]
 
 export const routeEmitterModeLabels: Record<RouteEmitterMode, string> = {
-  stream: '实时流 (stream)',
-  lifecycle: '生命周期 (lifecycle)',
-  change: '数据变更 (change)',
-  schedule: '定时触发 (schedule)',
-  batch: '批量展开 (batch)',
-  inbound: '外部入站 (inbound)',
+  stream: '实时流',
+  lifecycle: '状态变化',
+  change: '数据变更',
+  schedule: '定时触发',
+  batch: '批量展开',
+  inbound: '外部接入',
 }
 
 export const routeTargetKinds = ['in_app', 'channel', 'resident_agent', 'session', 'script', 'table'] as const
