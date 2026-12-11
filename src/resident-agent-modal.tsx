@@ -1,35 +1,59 @@
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Bot, GitFork, RefreshCw, Shield, Wrench } from 'lucide-react'
+import { Bot, CornerLeftUp, Folder, FolderOpen, GitBranch, GitFork, RefreshCw, Shield, Wrench } from 'lucide-react'
+import {
+  Badge,
+  Checkbox,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+  UIButton,
+} from '@/components/ui'
 import type { DeviceProfile } from './device-resource-contract'
 import { deviceTypeLabels } from './device-resource-contract'
 import { DeviceIcon } from './device-icon'
+import {
+  DutyModeEditor,
+  normalizeDutyModeForEditor,
+  sanitizeDutyModeForSubmit,
+} from './duty-mode-editor'
 import { FormField, SwitchControl } from './form-controls'
-import { SelectControl } from './select-control'
-import type { ChoiceOption } from './select-control'
-import { HarnessIcon } from './harness-icon'
 import { harnessLabel } from './harness-label'
+import type { MessageChannel } from './message-contract'
+import type { ScriptSummary } from './script-contract'
 import type {
+  CaseDryRunInput,
+  CaseDryRunResult,
   CreateResidentAgentInput,
+  DutyMode,
+  InspectResult,
   Machine,
+  Model,
+  NativeConfigOption,
   ProjectBoundDeviceMode,
   ResidentAgent,
   ResidentAgentRoleKind,
   ResidentAgentScope,
   UpdateResidentAgentInput,
+  WorkspaceProbeResponse,
 } from './types'
 import { residentAgentRoleKindLabels, residentAgentRoleKinds } from './types'
-import { Button, Modal, Notice } from './ui'
+import { Button, Modal, Notice, SegmentedControl } from './ui'
 import { errorMessage } from './use-platform'
 import './resident-agents.css'
 
 const AUTO_OPTION = '__auto__'
 const ROOT_PARENT_OPTION = '__root__'
+const CUSTOM_MODEL_OPTION = '__custom_model__'
 
-export const RESIDENT_DEVICE_MODE_OPTIONS: ChoiceOption<ProjectBoundDeviceMode>[] = [
-  { value: 'read_only', label: '只读查日志 (read_only)' },
-  { value: 'ask', label: '需确认 (ask)' },
-  { value: 'allow', label: '允许自动执行 (allow)' },
+export const RESIDENT_DEVICE_MODE_OPTIONS: ReadonlyArray<{ value: ProjectBoundDeviceMode; label: string }> = [
+  { value: 'read_only', label: '只读查日志' },
+  { value: 'ask', label: '需确认' },
+  { value: 'allow', label: '允许自动执行' },
 ]
 
 export function ResidentRoleIcon({ roleKind, size = 14 }: { roleKind: ResidentAgentRoleKind; size?: number }) {
@@ -131,6 +155,26 @@ function scopeLabel(scope: ResidentAgentScope, projectName?: string): string {
   return '个人常驻管家'
 }
 
+function parentPathOf(current: string, roots: readonly string[], os?: string): string | null {
+  const trimmed = current.trim()
+  if (!trimmed) return null
+  const isWin = os?.toLowerCase().includes('win') || /^[a-zA-Z]:[\\/]/.test(trimmed)
+  const sep = isWin ? '\\' : '/'
+  const normalized = trimmed.replace(/[\\/]+$/, '')
+  if (roots.some((root) => root.replace(/[\\/]+$/, '').toLowerCase() === normalized.toLowerCase())) {
+    return ''
+  }
+  const idx = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
+  if (idx <= 0) return ''
+  const parent = normalized.slice(0, idx)
+  if (isWin && /^[a-zA-Z]:$/.test(parent)) return `${parent}${sep}`
+  return parent
+}
+
+export type ResidentAgentSubmitOptions = {
+  rolloverAfterSave?: boolean
+}
+
 type ModalProps = {
   scope: ResidentAgentScope
   projectId?: string
@@ -140,13 +184,29 @@ type ModalProps = {
   siblingAgents: readonly ResidentAgent[]
   machines: readonly Machine[]
   devices?: readonly DeviceProfile[]
+  scripts?: readonly ScriptSummary[]
+  channels?: readonly MessageChannel[]
   defaultMachineId?: string
   defaultHarnessId?: string
   defaultModelId?: string
+  defaultCwd?: string
+  onInspectCatalog?: (
+    machineId: string,
+    harnessId: string,
+    cwd: string,
+    signal?: AbortSignal,
+  ) => Promise<InspectResult>
+  onProbeWorkspace?: (
+    machineId: string,
+    input?: { cwd?: string; projectId?: string },
+    signal?: AbortSignal,
+  ) => Promise<WorkspaceProbeResponse>
+  onDryRunCases?: (input: CaseDryRunInput) => Promise<CaseDryRunResult>
   onClose: () => void
   onSubmit: (
     payload: CreateResidentAgentInput | UpdateResidentAgentInput,
     editingId?: string,
+    options?: ResidentAgentSubmitOptions,
   ) => Promise<void>
 }
 
@@ -159,9 +219,15 @@ export function ResidentAgentModal({
   siblingAgents,
   machines,
   devices = [],
+  scripts = [],
+  channels = [],
   defaultMachineId = '',
   defaultHarnessId = '',
   defaultModelId = '',
+  defaultCwd = '',
+  onInspectCatalog,
+  onProbeWorkspace,
+  onDryRunCases,
   onClose,
   onSubmit,
 }: ModalProps) {
@@ -169,7 +235,7 @@ export function ResidentAgentModal({
   const isEdit = Boolean(editingAgent)
 
   const [name, setName] = useState(editingAgent?.name ?? '')
-  const [roleKind, setRoleKind] = useState<ResidentAgentRoleKind>(editingAgent?.roleKind ?? 'router')
+  const [roleKind, setRoleKind] = useState<ResidentAgentRoleKind>(editingAgent?.roleKind ?? 'healer')
   const [parentAgentId, setParentAgentId] = useState(editingAgent?.parentAgentId ?? initialParentAgentId)
   const [description, setDescription] = useState(editingAgent?.description ?? '')
   const [instructions, setInstructions] = useState(editingAgent?.instructions ?? '')
@@ -177,10 +243,15 @@ export function ResidentAgentModal({
   const [cwd, setCwd] = useState(editingAgent?.cwd ?? '')
   const [harnessId, setHarnessId] = useState(editingAgent?.harnessId ?? (isEdit ? '' : defaultHarnessId))
   const [modelId, setModelId] = useState(editingAgent?.modelId ?? (isEdit ? '' : defaultModelId))
+  const [customModelInputOpen, setCustomModelInputOpen] = useState(false)
+  const [configOptions, setConfigOptions] = useState<Record<string, string>>(() => ({
+    ...(editingAgent?.configOptions ?? {}),
+  }))
   const [defaultWorktree, setDefaultWorktree] = useState(Boolean(editingAgent?.defaultWorktree))
   const [enabled, setEnabled] = useState(editingAgent ? editingAgent.enabled : true)
   const [sortOrder, setSortOrder] = useState(String(editingAgent?.sortOrder ?? 0))
   const [openSession, setOpenSession] = useState(!isEdit)
+  const [rolloverAfterSave, setRolloverAfterSave] = useState(false)
   const [boundModes, setBoundModes] = useState<Record<string, ProjectBoundDeviceMode>>(() => {
     const initial: Record<string, ProjectBoundDeviceMode> = {}
     for (const entry of editingAgent?.boundDevices ?? []) {
@@ -188,16 +259,131 @@ export function ResidentAgentModal({
     }
     return initial
   })
+  const [dutyMode, setDutyMode] = useState<DutyMode>(() =>
+    normalizeDutyModeForEditor(editingAgent?.mode, scope, projectId),
+  )
+
+  // Catalog probing for discovered models + thinking configOptions
+  const [catalogModels, setCatalogModels] = useState<Model[]>([])
+  const [catalogTopOptions, setCatalogTopOptions] = useState<NativeConfigOption[]>([])
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const inspectRef = useRef(onInspectCatalog)
+  inspectRef.current = onInspectCatalog
+
+  // Workspace directory browser state
+  const [dirBrowserOpen, setDirBrowserOpen] = useState(false)
+  const [browseCwd, setBrowseCwd] = useState('')
+  const [probeData, setProbeData] = useState<WorkspaceProbeResponse | null>(null)
+  const [probeLoading, setProbeLoading] = useState(false)
+  const [probeError, setProbeError] = useState<string | null>(null)
+  const probeRef = useRef(onProbeWorkspace)
+  probeRef.current = onProbeWorkspace
+
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const selectedMachine = useMemo(
+    () => machines.find((m) => m.id === machineId),
+    [machines, machineId],
+  )
+  const selectedMachineId = selectedMachine?.id ?? ''
+  const selectedMachineOnline = Boolean(selectedMachine && selectedMachine.online && !selectedMachine.revoked)
+
+  // Determine effective machine + harness for probing catalog models using primitive dependencies
+  const hasInspectCatalog = Boolean(onInspectCatalog)
+  const candidateMachine = selectedMachineOnline
+    ? selectedMachine
+    : machines.find((m) => m.online && !m.revoked)
+  const catalogMachineId = hasInspectCatalog && candidateMachine ? candidateMachine.id : ''
+  const catalogHarnessId = hasInspectCatalog && candidateMachine
+    ? (harnessId
+        ? (candidateMachine.harnesses.find((h) => h.id === harnessId && h.available)?.id ?? '')
+        : (candidateMachine.harnesses.find((h) => h.available)?.id ?? ''))
+    : ''
+  const catalogCwd = hasInspectCatalog && candidateMachine
+    ? (cwd.trim() || defaultCwd || candidateMachine.roots[0] || '')
+    : ''
+
+  useEffect(() => {
+    const inspect = inspectRef.current
+    if (!hasInspectCatalog || !inspect || !catalogMachineId || !catalogHarnessId || !catalogCwd) {
+      setCatalogModels([])
+      setCatalogTopOptions([])
+      setCatalogLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    setCatalogLoading(true)
+    void inspect(catalogMachineId, catalogHarnessId, catalogCwd, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setCatalogModels((res.models ?? []).filter((m) => !m.hidden))
+          setCatalogTopOptions(res.configOptions ?? [])
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setCatalogModels([])
+          setCatalogTopOptions([])
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCatalogLoading(false)
+      })
+    return () => controller.abort()
+  }, [hasInspectCatalog, catalogMachineId, catalogHarnessId, catalogCwd])
+
+  // Directory browser probe effect using primitive machine ID dependency
+  useEffect(() => {
+    const probe = probeRef.current
+    if (!dirBrowserOpen || !probe || !selectedMachineId || !selectedMachineOnline) {
+      return
+    }
+    const controller = new AbortController()
+    setProbeLoading(true)
+    setProbeError(null)
+    void probe(
+      selectedMachineId,
+      { ...(browseCwd ? { cwd: browseCwd } : {}), ...(projectId ? { projectId } : {}) },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setProbeData(res)
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) {
+          setProbeData(null)
+          setProbeError(errorMessage(caught))
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setProbeLoading(false)
+      })
+    return () => controller.abort()
+  }, [dirBrowserOpen, selectedMachineId, selectedMachineOnline, browseCwd, projectId])
+
+  const activeConfigOptions = useMemo<NativeConfigOption[]>(() => {
+    const matchedModel = modelId ? catalogModels.find((m) => m.id === modelId) : catalogModels.find((m) => m.isDefault)
+    const list = matchedModel?.configOptions?.length ? matchedModel.configOptions : catalogTopOptions
+    return list.filter((opt) => opt.options.length > 0)
+  }, [catalogModels, catalogTopOptions, modelId])
+
+  const runtimeEnvChanged = useMemo(() => {
+    if (!isEdit || !editingAgent?.activeSessionId) return false
+    return (
+      (machineId || '') !== (editingAgent.machineId ?? '') ||
+      cwd.trim() !== (editingAgent.cwd ?? '') ||
+      (harnessId || '') !== (editingAgent.harnessId ?? '')
+    )
+  }, [isEdit, editingAgent, machineId, cwd, harnessId])
 
   const flatSiblings = useMemo(() => flattenResidentAgentTree(buildResidentAgentTree(siblingAgents)), [siblingAgents])
   const blockedParentIds = useMemo(
     () => (editingAgent ? collectDescendantIds(editingAgent.id, siblingAgents) : new Set<string>()),
     [editingAgent, siblingAgents],
   )
-  const parentOptions = useMemo<ChoiceOption<string>[]>(() => {
-    const opts: ChoiceOption<string>[] = [{ value: ROOT_PARENT_OPTION, label: '顶级常驻节点（无上级）' }]
+  const parentOptions = useMemo(() => {
+    const opts: Array<{ value: string; label: string }> = [{ value: ROOT_PARENT_OPTION, label: '独立常驻职责（无上级）' }]
     for (const node of flatSiblings) {
       if (blockedParentIds.has(node.agent.id)) continue
       if (node.depth >= 4) continue
@@ -205,44 +391,40 @@ export function ResidentAgentModal({
       opts.push({
         value: node.agent.id,
         label: `${indent}${node.agent.name}`,
-        description: residentAgentRoleKindLabels[node.agent.roleKind],
       })
     }
     return opts
   }, [flatSiblings, blockedParentIds])
 
-  const machineOptions = useMemo<ChoiceOption<string>[]>(() => [
-    { value: AUTO_OPTION, label: '自动选择可用机器' },
-    ...machines.map((m) => ({
-      value: m.id,
-      label: m.name,
-      description: m.online && !m.revoked ? `${m.os}/${m.arch}` : '离线',
-    })),
-  ], [machines])
+  const showParentField = Boolean(parentAgentId || editingAgent?.parentAgentId || initialParentAgentId)
 
-  const harnessOptions = useMemo<ChoiceOption<string>[]>(() => {
-    const seen = new Map<string, { id: string; label: string }>()
-    const selectedMachine = machines.find((m) => m.id === machineId)
+  const harnessItems = useMemo(() => {
+    const seen = new Map<string, string>()
     const sourceMachines = selectedMachine ? [selectedMachine] : machines
     for (const machine of sourceMachines) {
       for (const h of machine.harnesses) {
         if (!seen.has(h.id)) {
-          seen.set(h.id, { id: h.id, label: harnessLabel(h, machine.harnesses) })
+          seen.set(h.id, harnessLabel(h, machine.harnesses))
         }
       }
     }
     if (harnessId && !seen.has(harnessId)) {
-      seen.set(harnessId, { id: harnessId, label: harnessId })
+      seen.set(harnessId, harnessId)
     }
-    return [
-      { value: AUTO_OPTION, label: '自动选择默认 Harness' },
-      ...[...seen.values()].map((item) => ({
-        value: item.id,
-        label: item.label,
-        icon: <HarnessIcon harness={{ id: item.id }} size={13} />,
-      })),
-    ]
-  }, [machines, machineId, harnessId])
+    return [...seen.entries()].map(([id, label]) => ({ id, label }))
+  }, [machines, selectedMachine, harnessId])
+
+  const modelItems = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const m of catalogModels) {
+      seen.set(m.id, m.name || m.id)
+    }
+    const trimmed = modelId.trim()
+    if (trimmed && !seen.has(trimmed)) {
+      seen.set(trimmed, trimmed)
+    }
+    return [...seen.entries()].map(([id, label]) => ({ id, label }))
+  }, [catalogModels, modelId])
 
   // Combine user's own devices with any previously bound device entries so edits never drop unknown IDs silently.
   const deviceRows = useMemo(() => {
@@ -285,12 +467,24 @@ export function ResidentAgentModal({
     if (busy) return
     const trimmedName = name.trim()
     if (!trimmedName) {
-      setError('请填写常驻智能体名称。')
+      setError('请填写常驻职责名称。')
       return
     }
     const parsedSort = Math.trunc(Number(sortOrder) || 0)
     const clampedSort = Math.max(-1000000, Math.min(1000000, parsedSort))
     const boundDevices = Object.entries(boundModes).map(([deviceId, mode]) => ({ deviceId, mode }))
+    const cleanedConfigOptions: Record<string, string> = {}
+    for (const [key, val] of Object.entries(configOptions)) {
+      if (key.trim() && val.trim()) cleanedConfigOptions[key.trim()] = val.trim()
+    }
+    const hasConfigOptions = Object.keys(cleanedConfigOptions).length > 0
+
+    let modePayload: DutyMode | null | undefined
+    if (dutyMode.enabled) {
+      modePayload = sanitizeDutyModeForSubmit(dutyMode, scope, projectId)
+    } else if (isEdit && editingAgent?.mode) {
+      modePayload = { ...sanitizeDutyModeForSubmit(dutyMode, scope, projectId), enabled: false }
+    }
 
     setBusy(true)
     setError(null)
@@ -308,10 +502,14 @@ export function ResidentAgentModal({
           cwd: cwd.trim(),
           harnessId: harnessId || '',
           modelId: modelId.trim(),
+          ...(hasConfigOptions ? { configOptions: cleanedConfigOptions } : {}),
           defaultWorktree,
           boundDevices,
+          ...(modePayload !== undefined ? { mode: modePayload } : {}),
         }
-        await onSubmit(patch, editingAgent.id)
+        await onSubmit(patch, editingAgent.id, {
+          rolloverAfterSave: runtimeEnvChanged && rolloverAfterSave,
+        })
       } else {
         const input: CreateResidentAgentInput = {
           scope,
@@ -327,8 +525,10 @@ export function ResidentAgentModal({
           ...(cwd.trim() ? { cwd: cwd.trim() } : {}),
           ...(harnessId ? { harnessId } : {}),
           ...(modelId.trim() ? { modelId: modelId.trim() } : {}),
+          ...(hasConfigOptions ? { configOptions: cleanedConfigOptions } : {}),
           defaultWorktree,
           ...(boundDevices.length > 0 ? { boundDevices } : {}),
+          ...(modePayload !== undefined ? { mode: modePayload } : {}),
           openSession,
         }
         await onSubmit(input)
@@ -341,9 +541,13 @@ export function ResidentAgentModal({
     }
   }
 
+  const effectiveRoots = probeData?.roots?.length ? probeData.roots : (selectedMachine?.roots ?? [])
+  const currentBrowseDir = probeData?.currentCwd || browseCwd
+  const parentDir = currentBrowseDir ? parentPathOf(currentBrowseDir, effectiveRoots, selectedMachine?.os) : null
+
   return (
     <Modal
-      title={isEdit ? `编辑常驻智能体 · ${editingAgent?.name ?? ''}` : `新建常驻智能体 · ${scopeLabel(scope, projectName)}`}
+      title={isEdit ? `常驻职责配置 · ${editingAgent?.name ?? ''}` : `新建常驻职责 · ${scopeLabel(scope, projectName)}`}
       wide
       close={onClose}
       preventClose={busy}
@@ -351,14 +555,20 @@ export function ResidentAgentModal({
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
 
-        <div className="resident-modal-grid">
+        <div className={showParentField ? 'resident-modal-grid' : undefined}>
           <FormField label="名称" htmlFor={`${formId}-name`} required>
-            <input
+            <Input
               id={`${formId}-name`}
               autoFocus
               required
               maxLength={80}
-              placeholder={scope === 'personal' ? '例如：我的个人运维管家' : scope === 'system' ? '例如：平台集群守护' : '例如：项目总 Router'}
+              placeholder={
+                scope === 'personal'
+                  ? '例如：个人运维管家'
+                  : scope === 'system'
+                    ? '例如：平台集群守护'
+                    : '例如：项目故障诊断'
+              }
               value={name}
               disabled={busy}
               onChange={(event) => {
@@ -368,105 +578,320 @@ export function ResidentAgentModal({
             />
           </FormField>
 
-          <FormField label="上级常驻节点">
-            <SelectControl
-              label="上级常驻节点"
-              value={parentAgentId || ROOT_PARENT_OPTION}
-              options={parentOptions}
-              disabled={busy}
-              onChange={(val) => setParentAgentId(val === ROOT_PARENT_OPTION ? '' : val)}
-            />
-          </FormField>
+          {showParentField ? (
+            <FormField label="上级常驻节点">
+              <Select
+                value={parentAgentId || ROOT_PARENT_OPTION}
+                disabled={busy}
+                onValueChange={(val) => setParentAgentId(val === ROOT_PARENT_OPTION ? '' : val)}
+              >
+                <SelectTrigger aria-label="上级常驻节点">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {parentOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormField>
+          ) : null}
         </div>
 
-        <FormField label="职责角色" required>
-          <div className="segment-control" role="group" aria-label="职责角色">
-            {residentAgentRoleKinds.map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                className={roleKind === kind ? 'is-active' : undefined}
-                aria-pressed={roleKind === kind}
-                disabled={busy}
-                onClick={() => setRoleKind(kind)}
-              >
-                <ResidentRoleIcon roleKind={kind} size={13} />
-                <span>{residentAgentRoleKindLabels[kind]}</span>
-              </button>
-            ))}
-          </div>
+        <FormField label="职责定位" required>
+          <SegmentedControl<ResidentAgentRoleKind>
+            ariaLabel="职责定位"
+            value={roleKind}
+            options={residentAgentRoleKinds.map((kind) => ({
+              value: kind,
+              label: residentAgentRoleKindLabels[kind],
+              icon: <ResidentRoleIcon roleKind={kind} size={13} />,
+              disabled: busy,
+            }))}
+            onChange={setRoleKind}
+          />
         </FormField>
 
         <FormField label="简短说明" htmlFor={`${formId}-desc`}>
-          <input
+          <Input
             id={`${formId}-desc`}
             maxLength={200}
-            placeholder="可选，简述该常驻节点负责的模块或告警范围"
+            placeholder="可选，简述该常驻职责负责的范围或值班目标"
             value={description}
             disabled={busy}
             onChange={(event) => setDescription(event.target.value)}
           />
         </FormField>
 
-        <FormField
-          label="角色指令（首回合自动注入）"
-          htmlFor={`${formId}-instructions`}
-          hint="描述该节点的路由分发规则、排障边界或常用 CLI 约定（如 aib event route --key ... / aib session start --worktree）"
-        >
-          <textarea
+        <FormField label="职责说明（首回合自动注入）" htmlFor={`${formId}-instructions`}>
+          <Textarea
             id={`${formId}-instructions`}
-            className="table-drawer-textarea"
             rows={3}
-            placeholder="例如：收到故障告警后先排查只读日志；若需修改代码，使用 aib session start --worktree 启动隔离 Worker。"
+            placeholder="例如：收到故障告警后先排查只读日志并输出根因摘要；如需改代码，在隔离工作区完成验证后再提交确认。"
             value={instructions}
             disabled={busy}
             onChange={(event) => setInstructions(event.target.value)}
           />
+          <span className="field-hint">说明该职责的诊断边界、代码修改规范或交接要求</span>
         </FormField>
 
         <div className="resident-modal-grid">
           <FormField label="优先机器">
-            <SelectControl
-              label="优先机器"
+            <Select
               value={machineId || AUTO_OPTION}
-              options={machineOptions}
               disabled={busy}
-              onChange={(val) => setMachineId(val === AUTO_OPTION ? '' : val)}
-            />
+              onValueChange={(val) => {
+                const next = val === AUTO_OPTION ? '' : val
+                setMachineId(next)
+                setDirBrowserOpen(false)
+                setBrowseCwd('')
+                setProbeData(null)
+              }}
+            >
+              <SelectTrigger aria-label="优先机器">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={AUTO_OPTION}>自动选择可用机器</SelectItem>
+                {machines.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    {m.name}{m.online && !m.revoked ? '' : '（离线）'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </FormField>
-          <FormField label="Harness">
-            <SelectControl
-              label="Harness"
+
+          <FormField label="执行引擎">
+            <Select
               value={harnessId || AUTO_OPTION}
-              options={harnessOptions}
               disabled={busy}
-              onChange={(val) => setHarnessId(val === AUTO_OPTION ? '' : val)}
-            />
+              onValueChange={(val) => setHarnessId(val === AUTO_OPTION ? '' : val)}
+            >
+              <SelectTrigger aria-label="执行引擎">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={AUTO_OPTION}>自动选择默认引擎</SelectItem>
+                {harnessItems.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </FormField>
+
           <FormField label="工作目录（可选）" htmlFor={`${formId}-cwd`}>
-            <input
-              id={`${formId}-cwd`}
-              className="mono"
-              placeholder="留空则继承默认工作目录"
-              value={cwd}
-              disabled={busy}
-              onChange={(event) => setCwd(event.target.value)}
-            />
+            <div className="resident-cwd-row">
+              <Input
+                id={`${formId}-cwd`}
+                className="mono"
+                placeholder="留空则继承默认工作目录"
+                value={cwd}
+                disabled={busy}
+                onChange={(event) => setCwd(event.target.value)}
+              />
+              {onProbeWorkspace && selectedMachineOnline ? (
+                <UIButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  aria-expanded={dirBrowserOpen}
+                  onClick={() => {
+                    setDirBrowserOpen((open) => {
+                      const next = !open
+                      if (next && cwd.trim()) setBrowseCwd(cwd.trim())
+                      return next
+                    })
+                  }}
+                >
+                  <FolderOpen size={13} />
+                  {dirBrowserOpen ? '收起目录' : '浏览目录'}
+                </UIButton>
+              ) : null}
+            </div>
           </FormField>
-          <FormField label="优先模型（可选）" htmlFor={`${formId}-model`}>
-            <input
-              id={`${formId}-model`}
-              placeholder="留空使用 Harness 默认模型"
-              value={modelId}
-              disabled={busy}
-              onChange={(event) => setModelId(event.target.value)}
-            />
+
+          <FormField label="优先模型（可选）">
+            <div className="resident-model-picker">
+              <Select
+                value={customModelInputOpen ? CUSTOM_MODEL_OPTION : (modelId.trim() || AUTO_OPTION)}
+                disabled={busy}
+                onValueChange={(val) => {
+                  if (val === AUTO_OPTION) {
+                    setCustomModelInputOpen(false)
+                    setModelId('')
+                  } else if (val === CUSTOM_MODEL_OPTION) {
+                    setCustomModelInputOpen(true)
+                  } else {
+                    setCustomModelInputOpen(false)
+                    setModelId(val)
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="优先模型">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={AUTO_OPTION}>使用默认模型</SelectItem>
+                  {modelItems.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={CUSTOM_MODEL_OPTION}>手动输入其他模型…</SelectItem>
+                </SelectContent>
+              </Select>
+              {customModelInputOpen ? (
+                <Input
+                  aria-label="自定义模型名称"
+                  className="mono"
+                  placeholder="输入模型标识，留空则使用默认模型"
+                  value={modelId}
+                  disabled={busy}
+                  onChange={(event) => setModelId(event.target.value)}
+                />
+              ) : null}
+              {catalogLoading ? <span className="field-hint">正在获取已发现模型…</span> : null}
+            </div>
           </FormField>
         </div>
 
+        {dirBrowserOpen && selectedMachineOnline && onProbeWorkspace ? (
+          <div className="resident-dir-browser" aria-label="目录选择器">
+            <div className="resident-dir-toolbar">
+              <span className="resident-dir-path mono">
+                <Folder size={13} aria-hidden="true" />
+                <span>{currentBrowseDir || '允许根目录'}</span>
+              </span>
+              <div className="resident-dir-actions">
+                {browseCwd ? (
+                  <UIButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={probeLoading}
+                    onClick={() => setBrowseCwd(parentDir ?? '')}
+                  >
+                    <CornerLeftUp size={13} />上级
+                  </UIButton>
+                ) : null}
+                {currentBrowseDir ? (
+                  <UIButton
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setCwd(currentBrowseDir)
+                      setDirBrowserOpen(false)
+                    }}
+                  >
+                    选用当前目录
+                  </UIButton>
+                ) : null}
+              </div>
+            </div>
+            {probeError ? <Notice tone="error">{probeError}</Notice> : null}
+            {probeLoading ? (
+              <p className="muted-note">正在读取目录…</p>
+            ) : probeData && probeData.entries.length > 0 ? (
+              <div className="resident-dir-list">
+                {probeData.entries.map((entry) => (
+                  <div key={entry.path} className="resident-dir-item">
+                    <button
+                      type="button"
+                      className="resident-dir-enter"
+                      onClick={() => setBrowseCwd(entry.path)}
+                    >
+                      <Folder size={13} aria-hidden="true" />
+                      <span className="resident-dir-name">{entry.name}</span>
+                      {entry.isGitRepo ? (
+                        <Badge variant="secondary">
+                          <GitBranch size={10} aria-hidden="true" />
+                          {entry.gitBranch || 'Git'}
+                        </Badge>
+                      ) : null}
+                    </button>
+                    <UIButton
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setCwd(entry.path)
+                        setDirBrowserOpen(false)
+                      }}
+                    >
+                      选择
+                    </UIButton>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="muted-note">当前目录下没有更多子目录。</p>
+            )}
+          </div>
+        ) : null}
+
+        {activeConfigOptions.length > 0 ? (
+          <div className="resident-modal-grid">
+            {activeConfigOptions.map((opt) => {
+              const selectedVal = configOptions[opt.id] || AUTO_OPTION
+              return (
+                <FormField key={opt.id} label={opt.name || '思考强度'}>
+                  <Select
+                    value={selectedVal}
+                    disabled={busy}
+                    onValueChange={(nextVal) => {
+                      setConfigOptions((prev) => {
+                        const copy = { ...prev }
+                        if (nextVal === AUTO_OPTION) delete copy[opt.id]
+                        else copy[opt.id] = nextVal
+                        return copy
+                      })
+                    }}
+                  >
+                    <SelectTrigger aria-label={opt.name || '思考强度'}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={AUTO_OPTION}>跟随默认档位</SelectItem>
+                      {opt.options.map((choice) => (
+                        <SelectItem key={choice.value} value={choice.value}>
+                          {choice.name || choice.value}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormField>
+              )
+            })}
+          </div>
+        ) : null}
+
+        {runtimeEnvChanged ? (
+          <div className="resident-rollover-prompt">
+            <Notice tone="info">
+              已修改优先机器、工作目录或执行引擎；现有活跃会话仍运行在旧环境中。
+            </Notice>
+            <label className="duty-checkbox-label" htmlFor={`${formId}-rollover-after-save`}>
+              <Checkbox
+                id={`${formId}-rollover-after-save`}
+                checked={rolloverAfterSave}
+                disabled={busy}
+                onCheckedChange={(checked) => setRolloverAfterSave(checked === true)}
+              />
+              <span>保存后立即换新上下文生效</span>
+            </label>
+          </div>
+        ) : null}
+
         <div className="resident-modal-grid">
-          <FormField label="排序权重" htmlFor={`${formId}-sort`} hint="数字越小越靠前，同级按权重升序排列">
-            <input
+          <FormField label="排序权重" htmlFor={`${formId}-sort`}>
+            <Input
               id={`${formId}-sort`}
               type="number"
               min={-1000000}
@@ -475,6 +900,7 @@ export function ResidentAgentModal({
               disabled={busy}
               onChange={(event) => setSortOrder(event.target.value)}
             />
+            <span className="field-hint">数字越小越靠前</span>
           </FormField>
           <div className="resident-modal-switches">
             <SwitchControl
@@ -489,7 +915,7 @@ export function ResidentAgentModal({
               disabled={busy}
               onChange={(event) => setDefaultWorktree(event.target.checked)}
             >
-              默认 Worktree 隔离
+              默认工作区隔离
             </SwitchControl>
             {!isEdit ? (
               <SwitchControl
@@ -503,28 +929,40 @@ export function ResidentAgentModal({
           </div>
         </div>
 
+        <DutyModeEditor
+          scope={scope}
+          projectId={projectId}
+          agentId={editingAgent?.id}
+          value={dutyMode}
+          disabled={busy}
+          machines={machines}
+          scripts={scripts}
+          channels={channels}
+          onChange={setDutyMode}
+          onDryRun={onDryRunCases}
+        />
+
         {showDevicesSection ? (
-          <FormField
-            label="挂载远程连接设备（boundDevices）"
-            hint={
-              scope === 'personal'
-                ? '勾选你名下的 SSH / Kubernetes / HTTP 设备并指定权限档位，该管家将直接具备对应访问能力。'
-                : '可选，为该常驻节点直接挂载你名下的远程连接设备。'
-            }
-          >
+          <FormField label="挂载远程连接设备">
+            <span className="field-hint">
+              {scope === 'personal'
+                ? '勾选你名下的远程设备并指定权限档位，该常驻职责将直接具备对应访问能力。'
+                : '可选，为该常驻职责直接挂载你名下的远程连接设备（自动诊断任务将受限于只读边界）。'}
+            </span>
             {deviceRows.length > 0 ? (
               <div className="resident-device-list" role="group" aria-label="挂载远程连接设备">
                 {deviceRows.map((device) => {
                   const isBound = device.id in boundModes
                   const mode = boundModes[device.id] ?? 'ask'
+                  const checkboxId = `${formId}-dev-${device.id}`
                   return (
                     <div key={device.id} className={`resident-device-row${isBound ? ' is-bound' : ''}`}>
-                      <label className="resident-device-check">
-                        <input
-                          type="checkbox"
+                      <label className="resident-device-check" htmlFor={checkboxId}>
+                        <Checkbox
+                          id={checkboxId}
                           checked={isBound}
                           disabled={busy}
-                          onChange={(event) => toggleDeviceBinding(device.id, event.target.checked)}
+                          onCheckedChange={(state) => toggleDeviceBinding(device.id, state === true)}
                         />
                         {device.type ? <DeviceIcon type={device.type} size={14} /> : null}
                         <span className="resident-device-info">
@@ -536,16 +974,24 @@ export function ResidentAgentModal({
                       </label>
                       {isBound ? (
                         <div className="resident-device-mode">
-                          <SelectControl
-                            compact
-                            label={`${device.name} 权限档位`}
+                          <Select
                             value={mode}
-                            options={RESIDENT_DEVICE_MODE_OPTIONS}
                             disabled={busy}
-                            onChange={(nextMode) =>
-                              setBoundModes((prev) => ({ ...prev, [device.id]: nextMode }))
+                            onValueChange={(nextMode) =>
+                              setBoundModes((prev) => ({ ...prev, [device.id]: nextMode as ProjectBoundDeviceMode }))
                             }
-                          />
+                          >
+                            <SelectTrigger size="sm" aria-label={`${device.name} 权限档位`}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {RESIDENT_DEVICE_MODE_OPTIONS.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
                       ) : null}
                     </div>
@@ -553,7 +999,7 @@ export function ResidentAgentModal({
                 })}
               </div>
             ) : (
-              <p className="muted-note">暂无名下远程设备，可先在「设备」模块添加 SSH / Kubernetes / HTTP 连接。</p>
+              <p className="muted-note">暂无名下远程设备，可先在「设备」模块添加远程连接。</p>
             )}
           </FormField>
         ) : null}
@@ -561,7 +1007,7 @@ export function ResidentAgentModal({
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
           <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
-            {busy ? '保存中…' : isEdit ? '保存配置' : '创建常驻节点'}
+            {busy ? '保存中…' : isEdit ? '保存配置' : '创建常驻职责'}
           </Button>
         </div>
       </form>
@@ -599,27 +1045,27 @@ export function RolloverResidentAgentModal({
   }
 
   return (
-    <Modal title={`换新上下文（换页交接）· ${agent.name}`} close={onClose} preventClose={busy}>
+    <Modal title={`换新上下文 · ${agent.name}`} close={onClose} preventClose={busy}>
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <Notice tone="info">
-          将开启第 {agent.epoch + 1} 代新会话并自动迁移排队消息、外部会话关联与在途子任务监听，所有消息路由绑定保持不变。
+          将开启第 {agent.epoch + 1} 代新会话并自动迁移排队消息与在途任务关联，所有路由与值班设置保持不变。
         </Notice>
-        <FormField label="交接备注（可选）" htmlFor={noteId} hint="会随上下文摘要注入新接班会话的首回合">
-          <textarea
+        <FormField label="交接备注（可选）" htmlFor={noteId}>
+          <Textarea
             id={noteId}
-            className="table-drawer-textarea"
             rows={3}
             placeholder="例如：优先继续跟进昨天的构建队列超时问题"
             value={note}
             disabled={busy}
             onChange={(event) => setNote(event.target.value)}
           />
+          <span className="field-hint">会随上下文摘要注入新接班会话的首回合</span>
         </FormField>
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
           <Button type="submit" variant="primary" disabled={busy}>
-            <RefreshCw size={13} />{busy ? '交接中…' : '确认换页交接'}
+            <RefreshCw size={13} />{busy ? '交接中…' : '确认换新上下文'}
           </Button>
         </div>
       </form>

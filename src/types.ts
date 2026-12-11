@@ -407,6 +407,9 @@ export type Session = {
   residentScope?: ResidentAgentScope
   queuedInboxCount?: number
   circuitBroken?: boolean
+  caseId?: string
+  caseAttempt?: number
+  caseRole?: 'worker' | 'reviewer'
   parentSessionId?: string
   delegationDepth?: number
   routedCrossMachine?: boolean
@@ -611,6 +614,276 @@ export type ResidentAgentBoundDevice = {
   namespace?: string
 }
 
+export const dutyProtocols = ['incident-recovery/v1', 'software-change/v1', 'batch-anomaly/v1'] as const
+export type DutyProtocol = (typeof dutyProtocols)[number]
+
+export const dutyProtocolLabels: Record<DutyProtocol, string> = {
+  'incident-recovery/v1': '故障诊断',
+  'software-change/v1': '代码变更',
+  'batch-anomaly/v1': '批次异常',
+}
+
+export const dutyAutonomyLevels = ['L0', 'L1', 'L2'] as const
+export type DutyAutonomyLevel = (typeof dutyAutonomyLevels)[number]
+
+export const dutyAutonomyLevelLabels: Record<DutyAutonomyLevel, string> = {
+  L0: '仅输出诊断与建议',
+  L1: '验证通过后人工确认',
+  L2: '观察期无异常自动关闭',
+}
+
+export const dutyIntakeSourceKinds = [
+  'project_health',
+  'system_health',
+  'machine',
+  'device',
+  'script',
+  'event_source',
+] as const
+export type DutyIntakeSourceKind = (typeof dutyIntakeSourceKinds)[number]
+
+export const dutyIntakeSourceKindLabels: Record<DutyIntakeSourceKind, string> = {
+  project_health: '项目健康异常',
+  system_health: '系统健康异常',
+  machine: '机器状态',
+  device: '远程设备异常',
+  script: '托管脚本',
+  event_source: '自定义事件源',
+}
+
+export type DutyIntakeRule = {
+  sourceKind: DutyIntakeSourceKind
+  sourceRef?: string
+  eventTypes?: string[]
+  severities?: import('./message-contract').EventSeverity[]
+}
+
+export type DutyIdentityConfig = {
+  activeKeyTemplate?: string
+  coalesceSeconds?: number
+  reopenWindowSeconds?: number
+}
+
+export type DutyExecutionConfig = {
+  snapshotScriptId?: string
+  maxAttempts?: number
+  wakeBudgetPerHour?: number
+  attemptLeaseSeconds?: number
+  fallbackChannelId?: string
+  fallbackTimeoutSeconds?: number
+}
+
+export type DutyAcceptanceConfig = {
+  verifyScriptId?: string
+  gateCommand?: string
+  judgePaths?: string[]
+  reviewerHarnessId?: string
+  reviewerModelId?: string
+  maxReviewRounds?: number
+  operationalEnvelope?: string
+  observeSeconds?: number
+  autonomyLevel?: DutyAutonomyLevel
+}
+
+export type DutyMode = {
+  enabled: boolean
+  protocol: DutyProtocol
+  objective?: string
+  intake?: DutyIntakeRule[]
+  identity?: DutyIdentityConfig
+  execution?: DutyExecutionConfig
+  acceptance?: DutyAcceptanceConfig
+}
+
+export const caseStatuses = [
+  'open',
+  'ready',
+  'running',
+  'verifying',
+  'observing',
+  'awaiting_accept',
+  'waiting_human',
+  'paused',
+  'closed',
+] as const
+export type CaseStatus = (typeof caseStatuses)[number]
+
+export const caseStatusLabels: Record<CaseStatus, string> = {
+  open: '待处理',
+  ready: '待调度',
+  running: '执行中',
+  verifying: '验证中',
+  observing: '观察中',
+  awaiting_accept: '待验收',
+  waiting_human: '待确认',
+  paused: '已暂停',
+  closed: '已关闭',
+}
+
+export const casePhases = [
+  'snapshot',
+  'diagnose',
+  'contract',
+  'implement',
+  'gates',
+  'review',
+  'verify',
+  'deliver',
+  'observe',
+  'done',
+] as const
+export type CasePhase = (typeof casePhases)[number]
+
+export const casePhaseLabels: Record<CasePhase, string> = {
+  snapshot: '现场快照',
+  diagnose: '根因诊断',
+  contract: '边界确认',
+  implement: '方案实现',
+  gates: '门禁校验',
+  review: '独立审查',
+  verify: '验收探测',
+  deliver: '待交付',
+  observe: '观察期',
+  done: '已完成',
+}
+
+export const caseOriginKinds = ['signal', 'session', 'frontdesk'] as const
+export type CaseOriginKind = (typeof caseOriginKinds)[number]
+
+export type CaseFinding = {
+  category: string
+  claim: string
+  reproduction?: string
+  effectiveStatus?: 'blocking' | 'advisory'
+  downgradeReason?: string
+}
+
+export type CaseReport = {
+  outcome?: string
+  summary?: string
+  candidateBranch?: string
+  candidateCommit?: string
+  modifiedFiles?: string[]
+  evidence?: Record<string, unknown>
+  judgeModified?: boolean
+  blockingFindings?: CaseFinding[]
+  advisoryFindings?: CaseFinding[]
+}
+
+export type Case = {
+  id: string
+  scope: ResidentAgentScope
+  projectId?: string
+  ownerId: string
+  agentId?: string
+  modeVersion: number
+  protocol: DutyProtocol
+  activeKey: string
+  title: string
+  summary?: string
+  status: CaseStatus
+  phase: CasePhase | string
+  severity?: import('./message-contract').EventSeverity | ''
+  occurrences: number
+  firstSeenAt: string
+  lastSeenAt: string
+  nextWakeAt?: string | null
+  originKind: CaseOriginKind
+  originRef?: string
+  originSequence?: number
+  baseCommit?: string
+  candidateBranch?: string
+  candidateCommit?: string
+  snapshotRunId?: string
+  verifyRunId?: string
+  latestSessionId?: string
+  latestReport?: CaseReport
+  attemptSeq: number
+  reviewRound: number
+  fallbackSentAt?: string | null
+  observeUntil?: string | null
+  reopenCount: number
+  version: number
+  createdAt: string
+  updatedAt: string
+  resolvedAt?: string | null
+  closedAt?: string | null
+}
+
+export type CaseLink = {
+  kind: string
+  ref: string
+  scope: ResidentAgentScope
+  projectId?: string
+  ownerId?: string
+  caseId: string
+  createdAt: string
+}
+
+export type CaseDetailResponse = {
+  case: Case
+  links: CaseLink[]
+  timeline: import('./message-contract').PlatformEvent[]
+}
+
+export type CaseDryRunInput = {
+  scope: ResidentAgentScope
+  projectId?: string
+  agentId?: string
+  sinceHours?: number
+  mode: DutyMode
+}
+
+export type CaseDryRunSample = {
+  activeKey: string
+  title: string
+  occurrences: number
+  estimatedWakes: number
+  severity?: import('./message-contract').EventSeverity | ''
+}
+
+export type CaseDryRunResult = {
+  sinceHours: number
+  scannedEvents: number
+  matchedEvents: number
+  casesCreated: number
+  mergedOccurrences: number
+  estimatedWakes: number
+  humanInterrupts: number
+  sampleCases: CaseDryRunSample[]
+}
+
+export type ListCasesParams = {
+  scope?: ResidentAgentScope
+  projectId?: string
+  agentId?: string
+  originSessionId?: string
+  status?: CaseStatus | string
+  limit?: number
+}
+
+export type HandoffCaseInput = {
+  sessionId: string
+  upToSequence?: number
+  agentId?: string
+  protocol?: DutyProtocol
+  title: string
+  objective?: string
+  gateCommand?: string
+  judgePaths?: string[]
+  reviewerHarnessId?: string
+  autonomyLevel?: DutyAutonomyLevel
+  requireContractApproval?: boolean
+}
+
+export type CaseDecisionAction = 'accept' | 'reject' | 'supplement' | 'pause' | 'resume' | 'close'
+
+export type DecideCaseInput = {
+  action: CaseDecisionAction
+  note?: string
+  expectedVersion?: number
+}
+
 export type ResidentAgent = {
   id: string
   scope: ResidentAgentScope
@@ -630,6 +903,10 @@ export type ResidentAgent = {
   configOptions?: Record<string, string>
   defaultWorktree?: boolean
   boundDevices?: ResidentAgentBoundDevice[]
+  mode?: DutyMode | null
+  modeVersion?: number
+  openCaseCount?: number
+  waitingHumanCaseCount?: number
   epoch: number
   activeSessionId?: string
   activeSessionStatus?: string
@@ -656,6 +933,7 @@ export type CreateResidentAgentInput = {
   configOptions?: Record<string, string>
   defaultWorktree?: boolean
   boundDevices?: Array<{ deviceId: string; mode: ProjectBoundDeviceMode }>
+  mode?: DutyMode | null
   openSession?: boolean
 }
 
@@ -674,6 +952,7 @@ export type UpdateResidentAgentInput = {
   configOptions?: Record<string, string>
   defaultWorktree?: boolean
   boundDevices?: Array<{ deviceId: string; mode: ProjectBoundDeviceMode }>
+  mode?: DutyMode | null
 }
 
 export type RolloverResidentAgentInput = {

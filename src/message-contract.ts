@@ -169,7 +169,7 @@ export type EventDelivery = {
   id: string
   eventId: string
   subscriptionId: string
-  targetKind: EventTargetKind | RouteTargetKind
+  targetKind: EventTargetKind | DeliveryTargetKind
   targetId: string
   targetName?: string
   status: EventDeliveryStatus
@@ -374,6 +374,14 @@ export const routeTargetKindLabels: Record<RouteTargetKind, string> = {
   table: '写入数据表格',
 }
 
+export const deliveryTargetKinds = [...routeTargetKinds, 'case'] as const
+export type DeliveryTargetKind = (typeof deliveryTargetKinds)[number]
+
+export const deliveryTargetKindLabels: Record<DeliveryTargetKind, string> = {
+  ...routeTargetKindLabels,
+  case: '事项',
+}
+
 export type RouteConsumeMode = 'any' | 'all'
 export type RouteTimeoutAction = 'keep_waiting' | 'escalate' | 'deny' | 'cancel_turn'
 
@@ -434,6 +442,8 @@ export type MessageRoute = {
   enabled: boolean
   policy: RoutePolicy
   version: number
+  managedByAgentId?: string
+  managedModeVersion?: number
   sources: MessageRouteSource[]
   targets: MessageRouteTarget[]
   createdAt: string
@@ -999,6 +1009,13 @@ function parseRouteTargetKind(value: unknown): RouteTargetKind {
   throw new MessageContractError(`不支持的目标类型：${raw}`)
 }
 
+function parseDeliveryTargetKind(value: unknown): DeliveryTargetKind {
+  const raw = asString(value, '目标类型').trim().toLowerCase()
+  if (raw === 'datatable' || raw === 'data_table') return 'table'
+  if ((deliveryTargetKinds as readonly string[]).includes(raw)) return raw as DeliveryTargetKind
+  throw new MessageContractError(`不支持的目标类型：${raw}`)
+}
+
 export function parseEventDelivery(value: unknown): EventDelivery {
   const data = asObject(value, '事件投递记录')
   const rawStatus = asString(data.status ?? 'pending', '投递状态').trim().toLowerCase()
@@ -1011,7 +1028,7 @@ export function parseEventDelivery(value: unknown): EventDelivery {
     id: asIdentifier(data.id, '投递 ID'),
     eventId: asIdentifier(data.eventId, '事件 ID'),
     subscriptionId: asOptionalString(data.subscriptionId, '订阅 ID') ?? '',
-    targetKind: parseRouteTargetKind(data.targetKind ?? 'session'),
+    targetKind: parseDeliveryTargetKind(data.targetKind ?? 'session'),
     targetId: asIdentifier(data.targetId, '目标 ID'),
     ...(asOptionalString(data.targetName, '目标名称') ? { targetName: asOptionalString(data.targetName, '目标名称') } : {}),
     status,
@@ -1260,6 +1277,11 @@ export function parseMessageRoute(value: unknown): MessageRoute {
   const targets = data.targets === undefined || data.targets === null
     ? []
     : asArray(data.targets, '路由目标列表').map(parseMessageRouteTarget)
+  const managedByAgentId = asOptionalString(data.managedByAgentId, '托管常驻节点 ID')
+  const managedModeVersion =
+    typeof data.managedModeVersion === 'number' && Number.isFinite(data.managedModeVersion) && data.managedModeVersion > 0
+      ? Math.trunc(data.managedModeVersion)
+      : undefined
   return {
     id: asIdentifier(data.id, '路由 ID'),
     scope,
@@ -1271,6 +1293,8 @@ export function parseMessageRoute(value: unknown): MessageRoute {
     enabled: data.enabled === undefined ? true : Boolean(data.enabled),
     policy: parseRoutePolicy(data.policy),
     version: data.version === undefined ? 1 : asNumber(data.version, '版本'),
+    ...(managedByAgentId ? { managedByAgentId } : {}),
+    ...(managedModeVersion !== undefined ? { managedModeVersion } : {}),
     sources,
     targets,
     createdAt: asOptionalString(data.createdAt, '创建时间') ?? '',

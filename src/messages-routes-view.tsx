@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { FormField } from './form-controls'
-import { Input, Switch, Tabs, TabsList, TabsTrigger, UIButton } from '@/components/ui'
+import { Badge, Input, Switch, Tabs, TabsList, TabsTrigger, UIButton } from '@/components/ui'
 import type {
   EventFilterConfig,
   EventSeverity,
@@ -652,9 +652,18 @@ export function MessagesRoutesView({
     }
   }, [selectedRoute, draft, sources, channels, scripts, projects, sessions, tables, machines, residentAgents, devices, currentUserId])
 
+  const isManagedRoute = Boolean(selectedRoute?.managedByAgentId)
+  const managedOwnerAgent = useMemo(
+    () => (selectedRoute?.managedByAgentId ? residentAgents.find((a) => a.id === selectedRoute.managedByAgentId) : undefined),
+    [residentAgents, selectedRoute?.managedByAgentId],
+  )
+  const managedReadOnlyHint = managedOwnerAgent
+    ? `该路由由常驻职责「${managedOwnerAgent.name}」自动托管，请前往其职责配置中调整`
+    : '该路由由常驻自动值班职责托管，请前往对应职责配置中调整'
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (saving) return
+    if (saving || isManagedRoute) return
     if (!draft.name.trim()) {
       setFormError('请填写路由名称。')
       return
@@ -690,7 +699,7 @@ export function MessagesRoutesView({
   }
 
   async function handleDelete() {
-    if (!selectedRoute || deleting) return
+    if (!selectedRoute || deleting || isManagedRoute) return
     setDeleting(true)
     try {
       await api.deleteMessageRoute(selectedRoute.id)
@@ -775,12 +784,13 @@ export function MessagesRoutesView({
         <div className="section-title-group">
           <h2>{selectedRoute ? `路由规则 · ${selectedRoute.name}` : '新建消息路由'}</h2>
           {selectedRoute ? <DeliveryClassBadge deliveryClass={draft.deliveryClass} /> : null}
+          {isManagedRoute ? <Badge variant="secondary">职责自动托管</Badge> : null}
         </div>
         <div className="messages-toolbar-actions">
-          <label className="msg-inline-switch">
+          <label className="msg-inline-switch" title={isManagedRoute ? managedReadOnlyHint : undefined}>
             <Switch
               checked={draft.enabled}
-              disabled={saving}
+              disabled={saving || isManagedRoute}
               onCheckedChange={(checked) => setDraft((cur) => ({ ...cur, enabled: checked }))}
             />
             <span>{draft.enabled ? '已启用' : '已停用'}</span>
@@ -791,14 +801,20 @@ export function MessagesRoutesView({
               size="icon-sm"
               className="text-muted-foreground hover:text-destructive"
               aria-label={`删除路由 ${selectedRoute.name}`}
-              title="删除路由"
-              disabled={saving}
+              title={isManagedRoute ? managedReadOnlyHint : '删除路由'}
+              disabled={saving || isManagedRoute}
               onClick={() => setDeleteConfirmOpen(true)}
             >
               <Trash2 size={14} />
             </UIButton>
           ) : null}
-          <UIButton type="submit" variant="default" size="sm" disabled={saving}>
+          <UIButton
+            type="submit"
+            variant="default"
+            size="sm"
+            title={isManagedRoute ? managedReadOnlyHint : undefined}
+            disabled={saving || isManagedRoute}
+          >
             <Save size={13} />
             {saving ? '保存中…' : selectedRoute ? '保存路由' : '创建路由'}
           </UIButton>
@@ -806,6 +822,12 @@ export function MessagesRoutesView({
       </div>
 
       <div className="messages-card msg-route-editor">
+      {isManagedRoute ? (
+        <Notice tone="info">
+          {managedReadOnlyHint}。自动托管路由为只读，无法在此直接修改或删除。
+        </Notice>
+      ) : null}
+      <fieldset disabled={isManagedRoute} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
 
       {formError ? <Notice tone="error">{formError}</Notice> : null}
 
@@ -1380,6 +1402,7 @@ export function MessagesRoutesView({
           </div>
         </div>
       </div>
+      </fieldset>
       </div>
     </form>
   )
@@ -1411,6 +1434,7 @@ export function MessagesRoutesView({
           ) : null}
           <h1>{selectedRoute ? selectedRoute.name : '消息路由'}</h1>
           {selectedRoute ? <DeliveryClassBadge deliveryClass={selectedRoute.deliveryClass} /> : null}
+          {isManagedRoute ? <Badge variant="secondary">职责自动托管</Badge> : null}
         </div>
         <div className="messages-toolbar-actions">
           <UIButton
@@ -1495,6 +1519,7 @@ export function MessagesRoutesView({
                               <StatusDot tone={route.enabled ? 'online' : 'idle'} label={route.enabled ? '已启用' : '已停用'} />
                               <strong>{route.name}</strong>
                               <DeliveryClassBadge deliveryClass={route.deliveryClass} />
+                              {route.managedByAgentId ? <Badge variant="secondary">职责自动托管</Badge> : null}
                             </div>
                             <span className="flat-row-sub">
                               {formatScopeBadge(route.scope, route.projectId, projectNames)} · {route.sources.length} 源 → {route.targets.length} 目标
@@ -1502,7 +1527,7 @@ export function MessagesRoutesView({
                               {route.policy.cooldownSeconds ? ` · 冷却 ${route.policy.cooldownSeconds}s` : ''}
                             </span>
                           </div>
-                          <span className="text-xs text-muted-foreground">编辑</span>
+                          <span className="text-xs text-muted-foreground">{route.managedByAgentId ? '查看' : '编辑'}</span>
                         </button>
                       ))}
                     </div>

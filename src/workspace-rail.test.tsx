@@ -750,9 +750,9 @@ describe('workspace resource rail accessibility, permanent search and navigation
     fireEvent.click(routerBtn)
     expect(onOpenResidentAgent).toHaveBeenCalledWith(agents[2], undefined)
 
-    // Action menu exposes child creation and rollover
+    // Action menu exposes rollover
     fireEvent.click(screen.getByRole('button', { name: '项目总 Router 操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '换新上下文（换页交接）' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '换新上下文' }))
     expect(onRolloverResidentAgent).toHaveBeenCalledWith(agents[2])
 
     // 2. Site admin sees 系统守护 at top with system guardian node

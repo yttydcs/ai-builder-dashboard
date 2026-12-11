@@ -1,4 +1,17 @@
-import { machineUpdateStates, nodeSelfUpdateModes, nodeUpdateChannels, nodeUpdateRolloutModes, residentAgentRoleKinds, residentAgentScopes, sessionStatuses } from './types'
+import {
+  caseOriginKinds,
+  caseStatuses,
+  dutyAutonomyLevels,
+  dutyIntakeSourceKinds,
+  dutyProtocols,
+  machineUpdateStates,
+  nodeSelfUpdateModes,
+  nodeUpdateChannels,
+  nodeUpdateRolloutModes,
+  residentAgentRoleKinds,
+  residentAgentScopes,
+  sessionStatuses,
+} from './types'
 import { NativeAccountContractError, parseNativeAccountInspection } from './native-account-contract'
 import { authTransactionId, openAuthSync } from './auth-sync'
 import { parseAssetResponse, parseAssets, parseConfigurationDetail, parseConfigurationResponse, parseConfigurations, parseResourceDeleted, ResourceContractError } from './resource-contract'
@@ -104,6 +117,7 @@ import type {
 } from './memory-contract'
 import { parseSyncOperation } from './resource-sync-contract'
 import {
+  eventSeverities,
   MessageContractError,
   parseChannelSendRecord,
   parseEmailActionConfirmResult,
@@ -138,6 +152,7 @@ import type {
   EmailActionPreview,
   EmitEventInput,
   EventDelivery,
+  EventSeverity,
   EventSource,
   EventSourcePermissions,
   EventSubscription,
@@ -232,7 +247,7 @@ import type {
   WorkspaceDiffResponse,
   WorkspaceMergeBackResult,
 } from './workspace-contract'
-import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { AccountInput, AuthResponse, AuthStatus, Capabilities, Case, CaseDetailResponse, CaseDryRunInput, CaseDryRunResult, CaseDryRunSample, CaseFinding, CaseLink, CaseReport, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, DecideCaseInput, DutyAcceptanceConfig, DutyExecutionConfig, DutyIdentityConfig, DutyIntakeRule, DutyMode, GitDiffFile, GitDiffResponse, HandoffCaseInput, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, ListCasesParams, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -700,6 +715,11 @@ export function parseSession(value: unknown): Session {
   const residentEpoch = data.residentEpoch === undefined || data.residentEpoch === null ? undefined : number(data.residentEpoch, '常驻智能体代次')
   const residentScope = data.residentScope === undefined || data.residentScope === null || data.residentScope === '' ? undefined : oneOf(data.residentScope, residentAgentScopes, '常驻智能体作用域')
   const queuedInboxCount = data.queuedInboxCount === undefined ? undefined : number(data.queuedInboxCount, '排队消息数')
+  const caseId = nonEmptyOptionalString(data.caseId, '关联事项 ID')
+  const caseAttempt = data.caseAttempt === undefined || data.caseAttempt === null ? undefined : number(data.caseAttempt, '事项尝试轮次')
+  const caseRole = data.caseRole === undefined || data.caseRole === null || data.caseRole === ''
+    ? undefined
+    : oneOf(data.caseRole, ['worker', 'reviewer'] as const, '事项执行角色')
   const delegationDepth = data.delegationDepth === undefined ? undefined : number(data.delegationDepth, '委派深度')
   const sharedAccess = data.sharedAccess === undefined || data.sharedAccess === null ? undefined : parseSharedAccess(data.sharedAccess)
   const handoffUpToSequence = data.handoffUpToSequence === undefined || data.handoffUpToSequence === null ? undefined : number(data.handoffUpToSequence, '交接截断序号')
@@ -714,7 +734,7 @@ export function parseSession(value: unknown): Session {
     : oneOf(data.workspaceKind, workspaceKinds, '工作区类型')
   const workspaceOriginPath = nonEmptyOptionalString(data.workspaceOriginPath, '工作区派生源路径')
   const workspaceBranch = nonEmptyOptionalString(data.workspaceBranch, '工作区分支')
-  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(handoffUpToSequence === undefined ? {} : { handoffUpToSequence }), ...(handoffMode === undefined ? {} : { handoffMode }), ...(contextUsage === undefined ? {} : { contextUsage }), ...(workspaceId ? { workspaceId } : {}), ...(workspaceName ? { workspaceName } : {}), ...(workspaceKind ? { workspaceKind } : {}), ...(workspaceOriginPath ? { workspaceOriginPath } : {}), ...(workspaceBranch ? { workspaceBranch } : {}), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
+  return { id: string(data.id, '会话 ID'), ownerId: optionalString(data.ownerId, '会话所属账户'), ownerName: optionalString(data.ownerName, '会话所属账户名称'), ...(data.shared === undefined ? {} : { shared: boolean(data.shared, '共享状态') }), ...(sharedAccess === undefined ? {} : { sharedAccess }), projectId: optionalString(data.projectId, '会话项目'), modelId: optionalString(data.modelId, '会话模型'), ...(data.configState === undefined ? {} : { configState: oneOf(data.configState, ['confirmed', 'unknown'] as const, '原生配置状态') }), ...(data.configOptions === undefined ? {} : { configOptions: Object.fromEntries(Object.entries(object(data.configOptions, '已确认设置')).map(([key, value]) => [key, string(value, '原生设置值')])) }), machineId: string(data.machineId, '机器 ID'), harnessId: string(data.harnessId, 'Harness ID'), cwd: string(data.cwd, '工作目录'), title: string(data.title, '会话标题'), status: data.status as Session['status'], nativeSessionId: optionalString(data.nativeSessionId, '原生会话 ID'), capabilities: parseCapabilities(data.capabilities), createdAt: string(data.createdAt, '创建时间'), updatedAt: string(data.updatedAt, '更新时间'), archivedAt: optionalString(data.archivedAt, '归档时间'), ...(data.hibernated === undefined ? {} : { hibernated: boolean(data.hibernated, '休眠状态') }), ...(data.platformArchived === undefined ? {} : { platformArchived: boolean(data.platformArchived, '平台归档状态') }), archiveUpdatedAt: optionalString(data.archiveUpdatedAt, '归档更新时间'), lastResultSequence, ...(role === undefined ? {} : { role }), ...(residentAgentId === undefined ? {} : { residentAgentId }), ...(residentEpoch === undefined ? {} : { residentEpoch }), ...(residentScope === undefined ? {} : { residentScope }), ...(queuedInboxCount === undefined ? {} : { queuedInboxCount }), ...(data.circuitBroken === undefined ? {} : { circuitBroken: boolean(data.circuitBroken, '熔断状态') }), ...(caseId ? { caseId } : {}), ...(caseAttempt === undefined ? {} : { caseAttempt }), ...(caseRole === undefined ? {} : { caseRole }), parentSessionId: optionalString(data.parentSessionId, '父会话 ID'), ...(delegationDepth === undefined ? {} : { delegationDepth }), ...(data.routedCrossMachine === undefined ? {} : { routedCrossMachine: boolean(data.routedCrossMachine, '跨机路由状态') }), handoffFromSessionId: optionalString(data.handoffFromSessionId, '交接源会话 ID'), ...(handoffUpToSequence === undefined ? {} : { handoffUpToSequence }), ...(handoffMode === undefined ? {} : { handoffMode }), ...(contextUsage === undefined ? {} : { contextUsage }), ...(workspaceId ? { workspaceId } : {}), ...(workspaceName ? { workspaceName } : {}), ...(workspaceKind ? { workspaceKind } : {}), ...(workspaceOriginPath ? { workspaceOriginPath } : {}), ...(workspaceBranch ? { workspaceBranch } : {}), ...(data.worktree === undefined ? {} : { worktree: boolean(data.worktree, 'Worktree 隔离') }), worktreeBranch: optionalString(data.worktreeBranch, 'Worktree 分支'), ...(data.autoApprove === undefined ? {} : { autoApprove: boolean(data.autoApprove, '跳过审批') }), error: optionalString(data.error, '会话错误') }
 }
 function parsePublicShareSession(value: unknown): Session {
   const data = object(value, '公开分享会话')
@@ -850,6 +870,272 @@ function parseResidentBoundDevice(value: unknown): ResidentAgentBoundDevice {
     ...(nonEmptyOptionalString(data.namespace, '设备命名空间') ? { namespace: nonEmptyOptionalString(data.namespace, '设备命名空间') } : {}),
   }
 }
+function optionalNonNegativeInt(value: unknown, label: string): number | undefined {
+  if (value === undefined || value === null) return undefined
+  const num = number(value, label)
+  if (!Number.isSafeInteger(num) || num < 0) throw new ApiError(`Controller 返回的${label}数值不正确。`, 0, 'INVALID_RESPONSE')
+  return num
+}
+
+function parseDutyIntakeRule(value: unknown): DutyIntakeRule {
+  const data = object(value, '值班受理规则')
+  const sourceKind = oneOf(data.sourceKind, dutyIntakeSourceKinds, '值班信号源类型')
+  const sourceRef = nonEmptyOptionalString(data.sourceRef, '信号源标识')
+  const eventTypes = data.eventTypes === undefined || data.eventTypes === null
+    ? undefined
+    : array(data.eventTypes, '事件类型列表').map((entry) => string(entry, '事件类型').trim()).filter(Boolean)
+  const severities = data.severities === undefined || data.severities === null
+    ? undefined
+    : array(data.severities, '严重度列表').map((entry) => oneOf(entry, eventSeverities, '事件严重度'))
+  return {
+    sourceKind,
+    ...(sourceRef ? { sourceRef } : {}),
+    ...(eventTypes && eventTypes.length > 0 ? { eventTypes } : {}),
+    ...(severities && severities.length > 0 ? { severities } : {}),
+  }
+}
+
+export function parseDutyMode(value: unknown): DutyMode {
+  const data = object(value, '自动值班配置')
+  const protocol = oneOf(data.protocol, dutyProtocols, '值班工作协议')
+  const objective = data.objective === undefined || data.objective === null ? undefined : string(data.objective, '值班目标')
+  const intake = data.intake === undefined || data.intake === null
+    ? undefined
+    : array(data.intake, '受理规则列表').map(parseDutyIntakeRule)
+  let identity: DutyIdentityConfig | undefined
+  if (data.identity !== undefined && data.identity !== null) {
+    const idObj = object(data.identity, '归并规则')
+    const activeKeyTemplate = nonEmptyOptionalString(idObj.activeKeyTemplate, '归并键模板')
+    const coalesceSeconds = optionalNonNegativeInt(idObj.coalesceSeconds, '合并等待窗口')
+    const reopenWindowSeconds = optionalNonNegativeInt(idObj.reopenWindowSeconds, '重开观察时长')
+    identity = {
+      ...(activeKeyTemplate ? { activeKeyTemplate } : {}),
+      ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
+      ...(reopenWindowSeconds === undefined ? {} : { reopenWindowSeconds }),
+    }
+  }
+  let execution: DutyExecutionConfig | undefined
+  if (data.execution !== undefined && data.execution !== null) {
+    const execObj = object(data.execution, '执行与兜底配置')
+    const snapshotScriptId = nonEmptyOptionalString(execObj.snapshotScriptId, '前置现场快照脚本')
+    const maxAttempts = optionalNonNegativeInt(execObj.maxAttempts, '尝试上限')
+    const wakeBudgetPerHour = optionalNonNegativeInt(execObj.wakeBudgetPerHour, '每小时唤醒上限')
+    const attemptLeaseSeconds = optionalNonNegativeInt(execObj.attemptLeaseSeconds, '单轮租约时长')
+    const fallbackChannelId = nonEmptyOptionalString(execObj.fallbackChannelId, '超时直通告警渠道')
+    const fallbackTimeoutSeconds = optionalNonNegativeInt(execObj.fallbackTimeoutSeconds, '直通告警超时时间')
+    execution = {
+      ...(snapshotScriptId ? { snapshotScriptId } : {}),
+      ...(maxAttempts === undefined ? {} : { maxAttempts }),
+      ...(wakeBudgetPerHour === undefined ? {} : { wakeBudgetPerHour }),
+      ...(attemptLeaseSeconds === undefined ? {} : { attemptLeaseSeconds }),
+      ...(fallbackChannelId ? { fallbackChannelId } : {}),
+      ...(fallbackTimeoutSeconds === undefined ? {} : { fallbackTimeoutSeconds }),
+    }
+  }
+  let acceptance: DutyAcceptanceConfig | undefined
+  if (data.acceptance !== undefined && data.acceptance !== null) {
+    const accObj = object(data.acceptance, '验收与审查配置')
+    const verifyScriptId = nonEmptyOptionalString(accObj.verifyScriptId, '验收探测脚本')
+    const gateCommand = nonEmptyOptionalString(accObj.gateCommand, '门禁校验命令')
+    const judgePaths = accObj.judgePaths === undefined || accObj.judgePaths === null
+      ? undefined
+      : array(accObj.judgePaths, '受保护测试路径').map((entry) => string(entry, '路径模式').trim()).filter(Boolean)
+    const reviewerHarnessId = nonEmptyOptionalString(accObj.reviewerHarnessId, '审查执行引擎')
+    const reviewerModelId = nonEmptyOptionalString(accObj.reviewerModelId, '审查模型')
+    const maxReviewRounds = optionalNonNegativeInt(accObj.maxReviewRounds, '最大复审轮数')
+    const operationalEnvelope = accObj.operationalEnvelope === undefined || accObj.operationalEnvelope === null
+      ? undefined
+      : string(accObj.operationalEnvelope, '运行边界与约束')
+    const observeSeconds = optionalNonNegativeInt(accObj.observeSeconds, '完成后观察时长')
+    const autonomyLevel = accObj.autonomyLevel === undefined || accObj.autonomyLevel === null || accObj.autonomyLevel === ''
+      ? undefined
+      : oneOf(accObj.autonomyLevel, dutyAutonomyLevels, '执行策略')
+    acceptance = {
+      ...(verifyScriptId ? { verifyScriptId } : {}),
+      ...(gateCommand ? { gateCommand } : {}),
+      ...(judgePaths && judgePaths.length > 0 ? { judgePaths } : {}),
+      ...(reviewerHarnessId ? { reviewerHarnessId } : {}),
+      ...(reviewerModelId ? { reviewerModelId } : {}),
+      ...(maxReviewRounds === undefined ? {} : { maxReviewRounds }),
+      ...(operationalEnvelope ? { operationalEnvelope } : {}),
+      ...(observeSeconds === undefined ? {} : { observeSeconds }),
+      ...(autonomyLevel ? { autonomyLevel } : {}),
+    }
+  }
+  return {
+    enabled: boolean(data.enabled, '自动值班开关'),
+    protocol,
+    ...(objective ? { objective } : {}),
+    ...(intake && intake.length > 0 ? { intake } : {}),
+    ...(identity && Object.keys(identity).length > 0 ? { identity } : {}),
+    ...(execution && Object.keys(execution).length > 0 ? { execution } : {}),
+    ...(acceptance && Object.keys(acceptance).length > 0 ? { acceptance } : {}),
+  }
+}
+
+function parseCaseFinding(value: unknown): CaseFinding {
+  const data = object(value, '审查结论条目')
+  const reproduction = nonEmptyOptionalString(data.reproduction, '复现依据')
+  const rawEffective = nonEmptyOptionalString(data.effectiveStatus, '结论分级')
+  const effectiveStatus = rawEffective === 'blocking' || rawEffective === 'advisory' ? rawEffective : undefined
+  const downgradeReason = nonEmptyOptionalString(data.downgradeReason, '过滤原因')
+  return {
+    category: optionalString(data.category, '问题分类') ?? '',
+    claim: optionalString(data.claim, '问题描述') ?? '',
+    ...(reproduction ? { reproduction } : {}),
+    ...(effectiveStatus ? { effectiveStatus } : {}),
+    ...(downgradeReason ? { downgradeReason } : {}),
+  }
+}
+
+function parseCaseReport(value: unknown): CaseReport | undefined {
+  if (value === undefined || value === null) return undefined
+  const data = object(value, '事项结论报告')
+  if (Object.keys(data).length === 0) return undefined
+  const outcome = nonEmptyOptionalString(data.outcome, '结论状态')
+  const summary = data.summary === undefined || data.summary === null ? undefined : string(data.summary, '结论摘要')
+  const candidateBranch = nonEmptyOptionalString(data.candidateBranch, '候选分支')
+  const candidateCommit = nonEmptyOptionalString(data.candidateCommit, '候选提交')
+  const modifiedFiles = data.modifiedFiles === undefined || data.modifiedFiles === null
+    ? undefined
+    : array(data.modifiedFiles, '变更文件列表').map((item) => string(item, '文件路径'))
+  const evidence = data.evidence === undefined || data.evidence === null
+    ? undefined
+    : object(data.evidence, '证据详情')
+  const blockingFindings = data.blockingFindings === undefined || data.blockingFindings === null
+    ? undefined
+    : array(data.blockingFindings, '阻断问题').map(parseCaseFinding)
+  const advisoryFindings = data.advisoryFindings === undefined || data.advisoryFindings === null
+    ? undefined
+    : array(data.advisoryFindings, '参考建议').map(parseCaseFinding)
+  return {
+    ...(outcome ? { outcome } : {}),
+    ...(summary ? { summary } : {}),
+    ...(candidateBranch ? { candidateBranch } : {}),
+    ...(candidateCommit ? { candidateCommit } : {}),
+    ...(modifiedFiles && modifiedFiles.length > 0 ? { modifiedFiles } : {}),
+    ...(evidence && Object.keys(evidence).length > 0 ? { evidence } : {}),
+    ...(data.judgeModified === undefined ? {} : { judgeModified: boolean(data.judgeModified, '受保护测试被修改标记') }),
+    ...(blockingFindings ? { blockingFindings } : {}),
+    ...(advisoryFindings ? { advisoryFindings } : {}),
+  }
+}
+
+export function parseCase(value: unknown): Case {
+  const data = object(value, '事项')
+  const scope = oneOf(data.scope, residentAgentScopes, '事项范围')
+  const protocol = oneOf(data.protocol, dutyProtocols, '事项工作协议')
+  const status = oneOf(data.status, caseStatuses, '事项状态')
+  const originKind = data.originKind === undefined || data.originKind === null || data.originKind === ''
+    ? 'signal'
+    : oneOf(data.originKind, caseOriginKinds, '事项来源类型')
+  const rawSeverity = data.severity === undefined || data.severity === null ? '' : string(data.severity, '事项严重度').trim().toLowerCase()
+  const severity: EventSeverity | '' | undefined = rawSeverity === ''
+    ? ''
+    : (eventSeverities as readonly string[]).includes(rawSeverity)
+      ? (rawSeverity as EventSeverity)
+      : undefined
+  const projectId = nonEmptyOptionalString(data.projectId, '项目 ID')
+  const agentId = nonEmptyOptionalString(data.agentId, '值班节点 ID')
+  const summary = data.summary === undefined || data.summary === null ? undefined : string(data.summary, '事项摘要')
+  const originRef = nonEmptyOptionalString(data.originRef, '来源引用')
+  const originSequence = optionalNonNegativeInt(data.originSequence, '来源序号')
+  const baseCommit = nonEmptyOptionalString(data.baseCommit, '基准提交')
+  const candidateBranch = nonEmptyOptionalString(data.candidateBranch, '候选分支')
+  const candidateCommit = nonEmptyOptionalString(data.candidateCommit, '候选提交')
+  const snapshotRunId = nonEmptyOptionalString(data.snapshotRunId, '快照运行 ID')
+  const verifyRunId = nonEmptyOptionalString(data.verifyRunId, '验收运行 ID')
+  const latestSessionId = nonEmptyOptionalString(data.latestSessionId, '最近执行会话 ID')
+  const latestReport = parseCaseReport(data.latestReport)
+  return {
+    id: identifier(data.id, '事项 ID'),
+    scope,
+    ...(projectId ? { projectId } : {}),
+    ownerId: optionalString(data.ownerId, '所有者 ID') ?? '',
+    ...(agentId ? { agentId } : {}),
+    modeVersion: optionalNonNegativeInt(data.modeVersion, '值班配置版本') ?? 0,
+    protocol,
+    activeKey: optionalString(data.activeKey, '归并键') ?? '',
+    title: string(data.title, '事项标题'),
+    ...(summary ? { summary } : {}),
+    status,
+    phase: optionalString(data.phase, '事项阶段') ?? 'done',
+    ...(severity !== undefined ? { severity } : {}),
+    occurrences: optionalNonNegativeInt(data.occurrences, '累计发生次数') ?? 1,
+    firstSeenAt: optionalString(data.firstSeenAt, '首次发生时间') ?? '',
+    lastSeenAt: optionalString(data.lastSeenAt, '最近发生时间') ?? '',
+    nextWakeAt: data.nextWakeAt === null ? null : nonEmptyOptionalString(data.nextWakeAt, '下次唤醒时间'),
+    originKind,
+    ...(originRef ? { originRef } : {}),
+    ...(originSequence === undefined ? {} : { originSequence }),
+    ...(baseCommit ? { baseCommit } : {}),
+    ...(candidateBranch ? { candidateBranch } : {}),
+    ...(candidateCommit ? { candidateCommit } : {}),
+    ...(snapshotRunId ? { snapshotRunId } : {}),
+    ...(verifyRunId ? { verifyRunId } : {}),
+    ...(latestSessionId ? { latestSessionId } : {}),
+    ...(latestReport ? { latestReport } : {}),
+    attemptSeq: optionalNonNegativeInt(data.attemptSeq, '尝试轮次') ?? 0,
+    reviewRound: optionalNonNegativeInt(data.reviewRound, '审查轮次') ?? 0,
+    fallbackSentAt: data.fallbackSentAt === null ? null : nonEmptyOptionalString(data.fallbackSentAt, '直通告警时间'),
+    observeUntil: data.observeUntil === null ? null : nonEmptyOptionalString(data.observeUntil, '观察截止时间'),
+    reopenCount: optionalNonNegativeInt(data.reopenCount, '重开次数') ?? 0,
+    version: optionalNonNegativeInt(data.version, '事项版本') ?? 1,
+    createdAt: optionalString(data.createdAt, '创建时间') ?? '',
+    updatedAt: optionalString(data.updatedAt, '更新时间') ?? '',
+    resolvedAt: data.resolvedAt === null ? null : nonEmptyOptionalString(data.resolvedAt, '解决时间'),
+    closedAt: data.closedAt === null ? null : nonEmptyOptionalString(data.closedAt, '关闭时间'),
+  }
+}
+
+export function parseCaseLink(value: unknown): CaseLink {
+  const data = object(value, '事项关联')
+  const scope = oneOf(data.scope, residentAgentScopes, '关联范围')
+  const projectId = nonEmptyOptionalString(data.projectId, '项目 ID')
+  const ownerId = nonEmptyOptionalString(data.ownerId, '所有者 ID')
+  return {
+    kind: string(data.kind, '关联类型'),
+    ref: string(data.ref, '关联引用'),
+    scope,
+    ...(projectId ? { projectId } : {}),
+    ...(ownerId ? { ownerId } : {}),
+    caseId: identifier(data.caseId, '事项 ID'),
+    createdAt: optionalString(data.createdAt, '创建时间') ?? '',
+  }
+}
+
+export function parseCaseDryRunResult(value: unknown): CaseDryRunResult {
+  const data = object(value, '历史试跑结果')
+  const sampleCases: CaseDryRunSample[] = data.sampleCases === undefined || data.sampleCases === null
+    ? []
+    : array(data.sampleCases, '样例事项列表').map((entry) => {
+        const item = object(entry, '样例事项')
+        const rawSeverity = item.severity === undefined || item.severity === null ? '' : string(item.severity, '样例严重度').trim().toLowerCase()
+        const severity: EventSeverity | '' | undefined = rawSeverity === ''
+          ? ''
+          : (eventSeverities as readonly string[]).includes(rawSeverity)
+            ? (rawSeverity as EventSeverity)
+            : undefined
+        return {
+          activeKey: optionalString(item.activeKey, '归并键') ?? '',
+          title: string(item.title, '样例标题'),
+          occurrences: optionalNonNegativeInt(item.occurrences, '累计发生次数') ?? 1,
+          estimatedWakes: optionalNonNegativeInt(item.estimatedWakes, '预计唤醒次数') ?? 0,
+          ...(severity !== undefined ? { severity } : {}),
+        }
+      })
+  return {
+    sinceHours: optionalNonNegativeInt(data.sinceHours, '回看时长') ?? 168,
+    scannedEvents: optionalNonNegativeInt(data.scannedEvents, '扫描事件数') ?? 0,
+    matchedEvents: optionalNonNegativeInt(data.matchedEvents, '命中事件数') ?? 0,
+    casesCreated: optionalNonNegativeInt(data.casesCreated, '预计归并事项数') ?? 0,
+    mergedOccurrences: optionalNonNegativeInt(data.mergedOccurrences, '合并去重次数') ?? 0,
+    estimatedWakes: optionalNonNegativeInt(data.estimatedWakes, '预计唤醒上界') ?? 0,
+    humanInterrupts: optionalNonNegativeInt(data.humanInterrupts, '预计人工确认次数') ?? 0,
+    sampleCases,
+  }
+}
+
 export function parseResidentAgent(value: unknown): ResidentAgent {
   const data = object(value, '常驻智能体')
   const scope = oneOf(data.scope, residentAgentScopes, '常驻智能体范围')
@@ -870,6 +1156,10 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
   const boundDevices = data.boundDevices === undefined || data.boundDevices === null
     ? undefined
     : array(data.boundDevices, '绑定设备列表').map(parseResidentBoundDevice)
+  const mode = data.mode === undefined || data.mode === null ? undefined : parseDutyMode(data.mode)
+  const modeVersion = optionalNonNegativeInt(data.modeVersion, '值班配置版本')
+  const openCaseCount = optionalNonNegativeInt(data.openCaseCount, '进行中事项数')
+  const waitingHumanCaseCount = optionalNonNegativeInt(data.waitingHumanCaseCount, '待确认事项数')
   const activeSessionId = nonEmptyOptionalString(data.activeSessionId, '活跃会话 ID')
   const activeSessionStatus = nonEmptyOptionalString(data.activeSessionStatus, '活跃会话状态')
   return {
@@ -891,6 +1181,10 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
     ...(configOptions && Object.keys(configOptions).length > 0 ? { configOptions } : {}),
     ...(data.defaultWorktree === undefined ? {} : { defaultWorktree: boolean(data.defaultWorktree, '默认 Worktree 隔离') }),
     ...(boundDevices && boundDevices.length > 0 ? { boundDevices } : {}),
+    ...(mode ? { mode } : {}),
+    ...(modeVersion === undefined ? {} : { modeVersion }),
+    ...(openCaseCount === undefined ? {} : { openCaseCount }),
+    ...(waitingHumanCaseCount === undefined ? {} : { waitingHumanCaseCount }),
     epoch: data.epoch === undefined || data.epoch === null ? 1 : number(data.epoch, '代次'),
     ...(activeSessionId ? { activeSessionId } : {}),
     ...(activeSessionStatus ? { activeSessionStatus } : {}),
@@ -3733,6 +4027,59 @@ export class PlatformApi {
     return this.request(`/resident-agents/${encodeURIComponent(id)}/delete`, { archiveSession }, signal, (value) => {
       const data = object(value, '移除常驻智能体结果')
       return { ok: data.ok === undefined ? true : boolean(data.ok, '移除状态') }
+    })
+  }
+  async dryRunCases(input: CaseDryRunInput, signal?: AbortSignal): Promise<CaseDryRunResult> {
+    return this.request('/cases/dry-run', input, signal, parseCaseDryRunResult)
+  }
+  async listCases(params: ListCasesParams = {}, signal?: AbortSignal): Promise<{ cases: Case[] }> {
+    const query = new URLSearchParams()
+    if (params.scope) query.set('scope', params.scope)
+    if (params.projectId) query.set('projectId', params.projectId)
+    if (params.agentId) query.set('agentId', params.agentId)
+    if (params.originSessionId) query.set('originSessionId', params.originSessionId)
+    if (params.status) query.set('status', params.status)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request(`/cases${suffix}`, undefined, signal, (value) => {
+      const data = object(value, '事项列表')
+      const raw = data.cases ?? []
+      return { cases: raw === null ? [] : array(raw, '事项列表').map(parseCase) }
+    })
+  }
+  async getCase(id: string, signal?: AbortSignal): Promise<CaseDetailResponse> {
+    return this.request(`/cases/${encodeURIComponent(id)}`, undefined, signal, (value) => {
+      const data = object(value, '事项详情')
+      const linksRaw = data.links ?? []
+      const timelineRaw = data.timeline ?? []
+      return {
+        case: parseCase(data.case ?? data),
+        links: linksRaw === null ? [] : array(linksRaw, '事项关联列表').map(parseCaseLink),
+        timeline: timelineRaw === null
+          ? []
+          : this.messageContract(() => array(timelineRaw, '事项时间线').map(parsePlatformEvent)),
+      }
+    })
+  }
+  async handoffCase(input: HandoffCaseInput, signal?: AbortSignal): Promise<{ case: Case }> {
+    return this.request('/cases/handoff', input, signal, (value) => {
+      const data = object(value, '转后台处理结果')
+      return { case: parseCase(data.case ?? data) }
+    })
+  }
+  async decideCase(id: string, input: DecideCaseInput, signal?: AbortSignal): Promise<{ case: Case }> {
+    return this.request(`/cases/${encodeURIComponent(id)}/decide`, input, signal, (value) => {
+      const data = object(value, '事项决策结果')
+      return { case: parseCase(data.case ?? data) }
+    })
+  }
+  async takeoverCase(id: string, signal?: AbortSignal): Promise<{ case: Case; session: Session }> {
+    return this.request(`/cases/${encodeURIComponent(id)}/takeover`, {}, signal, (value) => {
+      const data = object(value, '人工接管结果')
+      return {
+        case: parseCase(data.case),
+        session: parseSession(data.session),
+      }
     })
   }
   private async ok(path: string): Promise<void> { return this.request(path, {}, undefined, (value) => { if (object(value, '操作结果').ok !== true) throw new ApiError('服务未确认操作。', 0, 'INVALID_RESPONSE') }) }

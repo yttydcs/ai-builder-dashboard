@@ -189,8 +189,10 @@ export function WorkspaceRail({
     return `${session.title} ${session.harnessId} ${harnessName} ${harnessDisplay} ${session.cwd} ${projectName}`.toLowerCase().includes(query)
   }
 
-  const activeSessions = sessions.filter((session) => !session.archivedAt)
-  const archivedSessions = sessions.filter((session) => Boolean(session.archivedAt))
+  const selectedSessionId = selected?.kind === 'session' ? selected.sessionId : undefined
+  const isVisibleRegularSession = (session: Session) => !session.caseId || session.id === selectedSessionId
+  const activeSessions = sessions.filter((session) => !session.archivedAt && isVisibleRegularSession(session))
+  const archivedSessions = sessions.filter((session) => Boolean(session.archivedAt) && isVisibleRegularSession(session))
 
   const isSiteAdmin = Boolean(user?.isSiteAdmin)
   const systemAgents = !isLegacy && isSiteAdmin ? residentAgents.filter((agent) => agent.scope === 'system') : []
@@ -423,7 +425,7 @@ export function WorkspaceRail({
     }
   }
 
-  function residentAgentMenuItems(agent: ResidentAgent, depth: number): ActionMenuItem[] {
+  function residentAgentMenuItems(agent: ResidentAgent): ActionMenuItem[] {
     const canManage = canManageResidentAgent(agent)
     const canOpen = Boolean(onOpenResidentAgent || agent.activeSessionId)
     const openItems: ActionMenuItem[] = canOpen
@@ -445,29 +447,19 @@ export function WorkspaceRail({
     const manageItems: ActionMenuItem[] = !canManage
       ? []
       : [
-          ...(onCreateResidentAgent
-            ? [{
-                id: 'add-child',
-                label: depth >= 4 ? '新建下级常驻节点（已达最大层级）' : '新建下级常驻节点',
-                icon: <Plus size={13} />,
-                dividerBefore: openItems.length > 0,
-                disabled: depth >= 4,
-                onSelect: () => onCreateResidentAgent({ scope: agent.scope, projectId: agent.projectId, parentAgentId: agent.id }),
-              }]
-            : []),
           ...(onEditResidentAgent
             ? [{
                 id: 'edit',
-                label: '编辑角色与配置',
+                label: '配置职责与值班',
                 icon: <Pencil size={13} />,
-                dividerBefore: openItems.length > 0 && !onCreateResidentAgent,
+                dividerBefore: openItems.length > 0,
                 onSelect: () => onEditResidentAgent(agent),
               }]
             : []),
           ...(onRolloverResidentAgent
             ? [{
                 id: 'rollover',
-                label: '换新上下文（换页交接）',
+                label: '换新上下文',
                 icon: <RefreshCw size={13} />,
                 onSelect: () => onRolloverResidentAgent(agent),
               }]
@@ -483,7 +475,7 @@ export function WorkspaceRail({
           ...(onDeleteResidentAgent
             ? [{
                 id: 'delete',
-                label: '移除常驻槽位',
+                label: '移除常驻职责',
                 icon: <Trash2 size={13} />,
                 danger: true,
                 dividerBefore: true,
@@ -523,19 +515,24 @@ export function WorkspaceRail({
         : agent.activeSessionStatus === 'hibernated',
     )
     const descId = `${statusId}-${keyPrefix}-agent-${encodeURIComponent(agent.id)}`
-    const menuItems = residentAgentMenuItems(agent, node.depth)
-    const statusSummary = isHibernated
-      ? '休眠'
-      : activeSession
-        ? statusNames[activeSession.status]
-        : agent.activeSessionStatus && agent.activeSessionStatus in statusNames
-          ? statusNames[agent.activeSessionStatus as keyof typeof statusNames]
-          : '待命'
+    const menuItems = residentAgentMenuItems(agent)
+    const isCircuitBroken = Boolean(agent.circuitBroken || activeSession?.circuitBroken)
+    const hasWaitingHuman = (agent.waitingHumanCaseCount ?? 0) > 0
+    const statusSummary = isCircuitBroken
+      ? '已熔断'
+      : isHibernated
+        ? '休眠'
+        : activeSession
+          ? statusNames[activeSession.status]
+          : agent.activeSessionStatus && agent.activeSessionStatus in statusNames
+            ? statusNames[agent.activeSessionStatus as keyof typeof statusNames]
+            : '待命'
     const tooltipParts = [
       agent.name,
       residentAgentRoleKindLabels[agent.roleKind],
       `第 ${effectiveEpoch} 代`,
       agent.enabled ? statusSummary : '已暂停自动唤醒',
+      hasWaitingHuman ? '有待确认事项' : null,
       agent.description,
     ].filter(Boolean)
 
@@ -560,15 +557,23 @@ export function WorkspaceRail({
         meta={
           <>
             {activeSession ? <SessionActivity status={activeSession.status} unread={unread} tooltip={false} /> : null}
-            <span className={`resident-role-tag is-${agent.roleKind}`} aria-hidden="true">
-              {residentAgentRoleKindShortLabels[agent.roleKind]}
-            </span>
-            {agent.enabled && isHibernated ? (
+            {isCircuitBroken ? (
+              <span className="resident-alert-tag is-broken">已熔断</span>
+            ) : null}
+            {hasWaitingHuman ? (
+              <span className="resident-alert-tag is-waiting">待确认</span>
+            ) : null}
+            {!isCircuitBroken && !hasWaitingHuman ? (
+              <span className={`resident-role-tag is-${agent.roleKind}`} aria-hidden="true">
+                {residentAgentRoleKindShortLabels[agent.roleKind]}
+              </span>
+            ) : null}
+            {agent.enabled && isHibernated && !isCircuitBroken ? (
               <span className="resident-hibernated-tag" aria-hidden="true">休眠</span>
             ) : null}
             {!agent.enabled ? <span className="resident-paused-tag" aria-hidden="true">已暂停</span> : null}
             <span className="sr-only" id={descId}>
-              {residentAgentRoleKindLabels[agent.roleKind]} · {agent.enabled ? `状态：${statusSummary}` : '已暂停'}{unread ? ' · 有未读结果' : ''}
+              {residentAgentRoleKindLabels[agent.roleKind]} · {agent.enabled ? `状态：${statusSummary}` : '已暂停'}{hasWaitingHuman ? ' · 有待确认事项' : ''}{unread ? ' · 有未读结果' : ''}
             </span>
           </>
         }
@@ -949,7 +954,6 @@ export function WorkspaceRail({
                   expanded={hasQuery ? true : !foldedResidentGroups.has('system')}
                   expandToggleDisabled={hasQuery}
                   onToggle={systemAgentTree.length > 0 ? () => toggleResidentGroup('system') : undefined}
-                  meta={systemAgents.length > 0 ? <span className="nav-tree-count">{systemAgents.length}</span> : undefined}
                   actions={
                     onCreateResidentAgent ? (
                       <Button
@@ -980,7 +984,6 @@ export function WorkspaceRail({
                   expanded={hasQuery ? true : !foldedResidentGroups.has('personal')}
                   expandToggleDisabled={hasQuery}
                   onToggle={personalAgentTree.length > 0 ? () => toggleResidentGroup('personal') : undefined}
-                  meta={personalAgents.length > 0 ? <span className="nav-tree-count">{personalAgents.length}</span> : undefined}
                   actions={
                     onCreateResidentAgent ? (
                       <Button

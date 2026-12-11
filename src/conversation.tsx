@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
-import type { ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
+import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
+import type { Case, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
+import { CaseHandoffInlineCard } from './case-handoff-modal'
 import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
 import type { DeviceType } from './device-resource-contract'
@@ -1392,6 +1393,7 @@ function AssistantMessageActions({
   sequence,
   onBranch,
   onHandoff,
+  onHandoffCase,
   onSaveMemory,
   disabled = false,
 }: {
@@ -1399,6 +1401,7 @@ function AssistantMessageActions({
   sequence: number
   onBranch?: (sequence: number, text: string) => void
   onHandoff?: (sequence: number) => void
+  onHandoffCase?: (sequence: number, text: string) => void
   onSaveMemory?: (text: string) => void
   disabled?: boolean
 }) {
@@ -1463,6 +1466,19 @@ function AssistantMessageActions({
           </button>
         </Tooltip>
       ) : null}
+      {onHandoffCase ? (
+        <Tooltip content="转后台处理（独立事项异步推进）">
+          <button
+            type="button"
+            className="message-action-btn"
+            aria-label="转后台处理"
+            disabled={disabled}
+            onClick={() => onHandoffCase(sequence, text)}
+          >
+            <Briefcase size={13} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      ) : null}
       {onSaveMemory ? (
         <Tooltip content="将此回复存为记忆">
           <button
@@ -1490,6 +1506,10 @@ type ConversationProps = {
   onOpenSession?: (sessionId: string, placement?: 'right' | 'focused') => void
   onAnswerChildPermission?: (childSessionId: string, requestId: string, optionId: string) => Promise<boolean>
   onHandoff?: (options?: string | HandoffTriggerOptions) => void
+  onHandoffCase?: (options?: { upToSequence?: number; initialObjective?: string }) => void
+  sessionCases?: readonly Case[]
+  onInspectCase?: (caseId: string, initialCase?: Case | null) => void
+  onTakeoverCase?: (caseId: string) => Promise<void>
   onBranchSession?: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
   onLoadDiff?: (signal: AbortSignal) => Promise<GitDiffResponse>
   onLoadChildDiff?: (childSessionId: string, signal: AbortSignal) => Promise<GitDiffResponse>
@@ -1596,6 +1616,10 @@ function ConversationInner({
   onOpenSession,
   onAnswerChildPermission,
   onHandoff,
+  onHandoffCase,
+  sessionCases,
+  onInspectCase,
+  onTakeoverCase,
   onBranchSession,
   onLoadDiff,
   onLoadChildDiff,
@@ -2276,6 +2300,20 @@ function ConversationInner({
             </Button>
           ) : null}
           {onSaveMemory ? <Button variant="quiet" onClick={() => onSaveMemory()}><BookmarkPlus size={15} />存为记忆</Button> : null}
+          {!readOnly && !session.archivedAt && onHandoffCase ? (
+            <Button
+              variant="quiet"
+              size="sm"
+              className="conversation-handoff-case-btn"
+              aria-label="转后台处理"
+              title="将当前对话转为后台事项异步推进"
+              disabled={effectiveBusy}
+              onClick={() => onHandoffCase()}
+            >
+              <Briefcase size={14} />
+              <span>转后台处理</span>
+            </Button>
+          ) : null}
           {!readOnly && !session.archivedAt && onHandoff ? (
             <Button
               variant="quiet"
@@ -2408,6 +2446,20 @@ function ConversationInner({
               return wrapAnchor(<ToolCallCard item={item} sessionStatus={session.status} />)
             }
             if (item.role === 'notice') {
+              if (item.event.type === 'notice' && item.event.data?.kind === 'case_handoff') {
+                const noticeCaseId = typeof item.event.data.caseId === 'string' ? item.event.data.caseId : ''
+                const liveCase = noticeCaseId ? (sessionCases ?? []).find((c) => c.id === noticeCaseId) ?? null : null
+                return wrapAnchor(
+                  <CaseHandoffInlineCard
+                    text={item.text}
+                    data={item.event.data}
+                    liveCase={liveCase}
+                    onViewCase={onInspectCase}
+                    onSupplementCase={onInspectCase}
+                    onTakeoverCase={onTakeoverCase}
+                  />,
+                )
+              }
               if (item.event.type === 'notice' && item.event.data?.kind === 'account_failover') {
                 return wrapAnchor(<AccountFailoverNotice text={item.text} data={item.event.data} />)
               }
@@ -2533,6 +2585,7 @@ function ConversationInner({
             const replyCutoffSequence = seqEnd > 0 ? seqEnd : item.event.sequence
             const canBranchReply = Boolean(!readOnly && !session.archivedAt && onBranchSession && replyCutoffSequence > 0)
             const canHandoffReply = Boolean(!readOnly && !session.archivedAt && onHandoff && replyCutoffSequence > 0)
+            const canHandoffCaseReply = Boolean(!readOnly && !session.archivedAt && onHandoffCase && replyCutoffSequence > 0)
             const canSaveReplyMemory = Boolean(onSaveMemory)
             const handoffLabelPrefix = handoffFrom?.mode === 'branch' ? '分支自' : '承接自'
             const handoffSeqSuffix = handoffFrom?.upToSequence ? ` · #${handoffFrom.upToSequence}` : ''
@@ -2587,6 +2640,7 @@ function ConversationInner({
                         disabled={effectiveBusy}
                         onBranch={canBranchReply ? (seq, body) => setBranchTarget({ upToSequence: seq, previewText: body }) : undefined}
                         onHandoff={canHandoffReply ? (seq) => onHandoff?.({ upToSequence: seq }) : undefined}
+                        onHandoffCase={canHandoffCaseReply ? (seq, body) => onHandoffCase?.({ upToSequence: seq, initialObjective: body }) : undefined}
                         onSaveMemory={canSaveReplyMemory ? (body) => onSaveMemory?.(body) : undefined}
                       />
                     ) : null}

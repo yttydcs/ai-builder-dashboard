@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowUpRight, BookOpen, Check, ChevronRight, Clock, Cloud, Copy, CornerLeftUp, Cpu, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, KeyRound, Layers, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Sparkles, Terminal, Ticket, Trash2, UserMinus } from 'lucide-react'
-import type { CreatedInvitation, CreateProjectInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
-import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
+import type { Case, CaseDetailResponse, CreatedInvitation, CreateProjectInput, DecideCaseInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import { dutyProtocolLabels, residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
+import { CaseLedgerPanel } from './case-ledger-panel'
 import { buildResidentAgentTree, flattenResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
 import type { MemoryLibrary, MemoryScope, MemoryScopeInfo } from './memory-contract'
 import { scriptRuntimeLabels } from './script-contract'
@@ -96,6 +97,16 @@ type ProjectViewProps = {
   onToggleResidentAgentEnabled?: (agent: ResidentAgent, enabled: boolean) => void
   onDeleteResidentAgent?: (agent: ResidentAgent) => void
   onBootstrapResidentTeam?: () => Promise<void>
+  projectCases?: readonly Case[]
+  projectCasesLoading?: boolean
+  projectCasesError?: string | null
+  onRefreshCases?: () => void
+  onLoadCaseDetail?: (caseId: string, signal?: AbortSignal) => Promise<CaseDetailResponse>
+  onDecideCase?: (caseId: string, input: DecideCaseInput) => Promise<Case>
+  onTakeoverCase?: (caseId: string) => Promise<{ case: Case; session: Session }>
+  onOpenCaseSession?: (sessionId: string) => void
+  onOpenScriptRun?: (runId: string, title?: string) => void
+  onCaseUpdated?: (updated: Case) => void
 }
 
 type PendingConfirm =
@@ -216,15 +227,15 @@ const syncStatusLabels: Record<ProjectLocationSyncStatus, string> = {
 }
 
 const boundDeviceModeLabels: Record<ProjectBoundDeviceMode, string> = {
-  read_only: '只读 (read_only)',
-  ask: '需确认 (ask)',
-  allow: '允许执行 (allow)',
+  read_only: '只读',
+  ask: '需确认',
+  allow: '允许执行',
 }
 
 const boundDeviceModeOptions: ChoiceOption<ProjectBoundDeviceMode>[] = [
-  { value: 'read_only', label: '只读 (read_only)', description: '仅允许查询与读取只读日志，禁止执行变更命令' },
-  { value: 'ask', label: '需确认 (ask)', description: '只读直通，执行命令前在会话内人工确认（推荐）' },
-  { value: 'allow', label: '允许执行 (allow)', description: '免确认经 Remote Relay 执行（建议仅用于受控测试环境）' },
+  { value: 'read_only', label: '只读', description: '仅允许查询与读取只读日志，禁止执行变更命令' },
+  { value: 'ask', label: '需确认', description: '只读直通，执行命令前在会话内人工确认（推荐）' },
+  { value: 'allow', label: '允许执行', description: '免确认经 Remote Relay 执行（建议仅用于受控测试环境）' },
 ]
 
 function parentDirectoryPath(currentCwd: string, roots: readonly string[], os?: string): string | null {
@@ -457,6 +468,7 @@ function ProjectViewInner({
   showTitle = true,
   onRefresh,
   onStartChat,
+  onOpenSession,
   onOpenHarnesses,
   onAddLocation,
   onRemoveLocation,
@@ -491,6 +503,16 @@ function ProjectViewInner({
   onToggleResidentAgentEnabled,
   onDeleteResidentAgent,
   onBootstrapResidentTeam,
+  projectCases,
+  projectCasesLoading = false,
+  projectCasesError = null,
+  onRefreshCases,
+  onLoadCaseDetail,
+  onDecideCase,
+  onTakeoverCase,
+  onOpenCaseSession,
+  onOpenScriptRun,
+  onCaseUpdated,
 }: ProjectViewProps) {
   const toast = useToast()
   const effectiveProject: Project = detail?.project ? { ...detail.project, ...project } : project
@@ -1016,8 +1038,11 @@ function ProjectViewInner({
 
   const onInspectCatalogRef = useRef(onInspectCatalog)
   onInspectCatalogRef.current = onInspectCatalog
-  const catalogTarget = useMemo(() => {
-    if (!onInspectCatalog || !defaultHarnessId) return null
+  const hasInspectCatalog = Boolean(onInspectCatalog)
+  let catalogMachineId = ''
+  let catalogHarnessId = ''
+  let catalogCwd = ''
+  if (hasInspectCatalog && defaultHarnessId) {
     const candidateLocs = defaultMachineId
       ? locations.filter((loc) => loc.machineId === defaultMachineId)
       : locations
@@ -1026,19 +1051,23 @@ function ProjectViewInner({
       const machine = machines.find((item) => item.id === loc.machineId)
       if (!machine?.online || machine.revoked) continue
       const harness = machine.harnesses.find((item) => item.id === defaultHarnessId && item.available && item.capabilities.inspect)
-      if (harness) return { machineId: machine.id, harnessId: defaultHarnessId, cwd: loc.cwd }
+      if (harness) {
+        catalogMachineId = machine.id
+        catalogHarnessId = defaultHarnessId
+        catalogCwd = loc.cwd
+        break
+      }
     }
-    return null
-  }, [onInspectCatalog, defaultHarnessId, defaultMachineId, locations, machines])
+  }
 
   useEffect(() => {
     const inspectFn = onInspectCatalogRef.current
-    if (!inspectFn || !catalogTarget) {
+    if (!hasInspectCatalog || !inspectFn || !catalogMachineId || !catalogHarnessId || !catalogCwd) {
       setCatalogModels([])
       return
     }
     const controller = new AbortController()
-    void inspectFn(catalogTarget.machineId, catalogTarget.harnessId, catalogTarget.cwd, controller.signal)
+    void inspectFn(catalogMachineId, catalogHarnessId, catalogCwd, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
           setCatalogModels((res.models ?? []).filter((m) => !m.hidden))
@@ -1048,7 +1077,7 @@ function ProjectViewInner({
         if (!controller.signal.aborted) setCatalogModels([])
       })
     return () => controller.abort()
-  }, [catalogTarget])
+  }, [hasInspectCatalog, catalogMachineId, catalogHarnessId, catalogCwd])
 
   const defaultMachineOptions: ChoiceOption<string>[] = useMemo(() => [
     { value: AUTO_OPTION, label: '自动选择（按在线与能力）' },
@@ -2064,6 +2093,29 @@ function ProjectViewInner({
                 <p className="project-pane-subtitle">{effectiveProject.description.trim()}</p>
               ) : null}
 
+              {(projectCases !== undefined || onLoadCaseDetail || onRefreshCases) ? (
+                <CaseLedgerPanel
+                  cases={projectCases ?? []}
+                  loading={projectCasesLoading}
+                  error={projectCasesError}
+                  canDecide={canCreateSession}
+                  onRefresh={onRefreshCases}
+                  onLoadCaseDetail={onLoadCaseDetail}
+                  onDecideCase={onDecideCase}
+                  onTakeoverCase={onTakeoverCase}
+                  onOpenSession={(sessionId) => {
+                    if (onOpenCaseSession) {
+                      onOpenCaseSession(sessionId)
+                      return
+                    }
+                    const matched = sessions.find((s) => s.id === sessionId)
+                    if (matched) onOpenSession?.(matched)
+                  }}
+                  onOpenScriptRun={onOpenScriptRun}
+                  onCaseUpdated={onCaseUpdated}
+                />
+              ) : null}
+
               <section className="management-section" aria-label="代码仓库">
                 <div className="management-section-head">
                   <div className="section-title-group">
@@ -2488,10 +2540,10 @@ function ProjectViewInner({
               </section>
 
               {(residentAgents.length > 0 || (canManage && (onCreateResidentAgent || onBootstrapResidentTeam))) ? (
-                <section className="management-section" aria-label="常驻路由与自愈团队">
+                <section className="management-section" aria-label="值班职责">
                   <div className="management-section-head">
                     <div className="section-title-group">
-                      <h3>常驻路由与自愈团队</h3>
+                      <h3>值班职责</h3>
                     </div>
                     {canManage ? (
                       <div className="row-actions">
@@ -2514,12 +2566,16 @@ function ProjectViewInner({
                             }}
                           >
                             <Sparkles size={13} />
-                            {bootstrappingTeam ? '初始化中…' : hasResidentAgents ? '补齐标准路由组与路由' : '一键初始化标准路由组'}
+                            {bootstrappingTeam
+                              ? '初始化中…'
+                              : hasResidentAgents
+                                ? '补齐默认故障值班'
+                                : '一键开启故障值班'}
                           </Button>
                         ) : null}
                         {onCreateResidentAgent ? (
                           <Button variant="default" size="sm" onClick={() => onCreateResidentAgent()}>
-                            <Plus size={14} />新建常驻节点
+                            <Plus size={14} />新建常驻职责
                           </Button>
                         ) : null}
                       </div>
@@ -2527,7 +2583,7 @@ function ProjectViewInner({
                   </div>
                   {bootstrapTeamError ? <Notice tone="error">{bootstrapTeamError}</Notice> : null}
                   {flatResidentNodes.length > 0 ? (
-                    <div className="project-resident-list" role="list" aria-label="项目常驻智能体列表">
+                    <div className="project-resident-list" role="list" aria-label="项目值班职责列表">
                       {flatResidentNodes.map(({ agent, depth }) => (
                         <div
                           key={agent.id}
@@ -2540,15 +2596,23 @@ function ProjectViewInner({
                             <div className="project-resident-text">
                               <div className="project-resident-title">
                                 <strong>{agent.name}</strong>
-                                <span className={`resident-role-tag is-${agent.roleKind}`}>
-                                  {residentAgentRoleKindShortLabels[agent.roleKind]}
-                                </span>
-                                <span className="muted-tag">第 {agent.epoch} 代</span>
+                                {agent.circuitBroken ? (
+                                  <span className="resident-alert-tag is-broken">已熔断</span>
+                                ) : null}
+                                {(agent.waitingHumanCaseCount ?? 0) > 0 ? (
+                                  <span className="resident-alert-tag is-waiting">待确认</span>
+                                ) : null}
                                 {!agent.enabled ? <span className="resident-paused-tag">已暂停</span> : null}
                               </div>
                               <span className="project-resident-sub">
-                                {agent.description || residentAgentRoleKindLabels[agent.roleKind]}
-                                {agent.defaultWorktree ? ' · Worktree 隔离' : ''}
+                                {[
+                                  agent.description || residentAgentRoleKindLabels[agent.roleKind],
+                                  agent.mode?.enabled ? dutyProtocolLabels[agent.mode.protocol] : residentAgentRoleKindShortLabels[agent.roleKind],
+                                  `第 ${agent.epoch} 代`,
+                                  agent.defaultWorktree ? '工作区隔离' : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
                               </span>
                             </div>
                           </div>
@@ -2558,25 +2622,13 @@ function ProjectViewInner({
                                 对话
                               </Button>
                             ) : null}
-                            {canManage && onCreateResidentAgent && depth < 4 ? (
-                              <Button
-                                variant="quiet"
-                                size="sm"
-                                className="icon-button"
-                                aria-label={`为 ${agent.name} 新建下级常驻节点`}
-                                title="新建下级常驻节点"
-                                onClick={() => onCreateResidentAgent(agent.id)}
-                              >
-                                <Plus size={13} />
-                              </Button>
-                            ) : null}
                             {canManage && onEditResidentAgent ? (
                               <Button
                                 variant="quiet"
                                 size="sm"
                                 className="icon-button"
                                 aria-label={`编辑 ${agent.name}`}
-                                title="编辑角色与配置"
+                                title="配置值班职责"
                                 onClick={() => onEditResidentAgent(agent)}
                               >
                                 <Pencil size={13} />
@@ -2588,7 +2640,7 @@ function ProjectViewInner({
                                 size="sm"
                                 className="icon-button"
                                 aria-label={`为 ${agent.name} 换新上下文`}
-                                title="换新上下文（换页交接）"
+                                title="换新上下文"
                                 onClick={() => onRolloverResidentAgent(agent)}
                               >
                                 <RefreshCw size={13} />
@@ -2612,7 +2664,7 @@ function ProjectViewInner({
                                 size="sm"
                                 className="icon-button"
                                 aria-label={`移除 ${agent.name}`}
-                                title="移除常驻槽位"
+                                title="移除常驻职责"
                                 onClick={() => onDeleteResidentAgent(agent)}
                               >
                                 <Trash2 size={13} />
@@ -2624,7 +2676,7 @@ function ProjectViewInner({
                     </div>
                   ) : (
                     <div className="project-empty-card">
-                      <p className="muted-note">尚未配置常驻路由团队，可一键初始化标准路由组或手动新建节点。</p>
+                      <p className="muted-note">尚未配置值班职责，可开启默认故障值班，或按需新建常驻职责。</p>
                     </div>
                   )}
                 </section>

@@ -2,6 +2,7 @@ import {
   Activity,
   Bell,
   Bot,
+  Briefcase,
   FileCode2,
   FolderKanban,
   GitBranch,
@@ -20,6 +21,7 @@ import {
 import type {
   ChannelConnectionStatus,
   ChannelProvider,
+  DeliveryTargetKind,
   EventTargetKind,
   MessageChannel,
   MessageScope,
@@ -42,7 +44,7 @@ export function ProviderIcon({ provider, size = 15 }: { provider: ChannelProvide
   }
 }
 
-export function TargetIcon({ kind, size = 14 }: { kind: EventTargetKind | RouteTargetKind; size?: number }) {
+export function TargetIcon({ kind, size = 14 }: { kind: EventTargetKind | RouteTargetKind | DeliveryTargetKind; size?: number }) {
   switch (kind) {
     case 'in_app':
       return <Inbox size={size} aria-hidden="true" />
@@ -56,6 +58,8 @@ export function TargetIcon({ kind, size = 14 }: { kind: EventTargetKind | RouteT
       return <Table2 size={size} aria-hidden="true" />
     case 'channel':
       return <Send size={size} aria-hidden="true" />
+    case 'case':
+      return <Briefcase size={size} aria-hidden="true" />
   }
 }
 

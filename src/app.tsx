@@ -5,9 +5,12 @@ import { AppWindow, ArrowLeft, ArrowRight, ExternalLink, Layers, LayoutDashboard
 import { ApiError, ConversationStartError, PlatformApi, sessionAttachmentUrl } from './api'
 import type {
   AuthStatus,
+  Case,
   ComposerAttachmentItem,
   CreateResidentAgentInput,
   CreateWorkspaceInput,
+  DecideCaseInput,
+  HandoffCaseInput,
   Machine,
   MessageInput,
   MessageReference,
@@ -49,6 +52,9 @@ import { latestErrorSequence } from './session-state'
 import { AuthEntryPage } from './auth-page'
 import { Conversation, HandoffSessionModal, SaveMemoryDialog } from './conversation'
 import { parseEmailActionTokenFromLocation, parseMessageSelectionFromSearch } from './message-contract'
+import type { MessageChannel } from './message-contract'
+import { CaseDetailModal } from './case-ledger-panel'
+import { CaseHandoffModal, extractSessionCaseHandoffIds, sessionNeedsCaseRefresh } from './case-handoff-modal'
 import { SessionShareModal } from './session-share-modal'
 import {
   EmailActionRouteView,
@@ -72,6 +78,7 @@ import { Overview } from './overview'
 import { WorkspaceCanvas } from './workspace-canvas'
 import { WorkspaceRail } from './workspace-rail'
 import { ResidentAgentModal, RolloverResidentAgentModal } from './resident-agent-modal'
+import type { ResidentAgentSubmitOptions } from './resident-agent-modal'
 import { bootstrapProjectResidentTeam } from './resident-agent-bootstrap'
 import { useRemoteWorkspace } from './use-remote-workspace'
 import { RemoteDialogs } from './remote-settings'
@@ -240,6 +247,14 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [memoryPaneTitles, setMemoryPaneTitles] = useState<Record<string, string>>({})
   const [projectScriptsByProject, setProjectScriptsByProject] = useState<Record<string, ScriptSummary[]>>({})
   const [projectScriptsLoading, setProjectScriptsLoading] = useState<Record<string, boolean>>({})
+  const [projectCasesByProject, setProjectCasesByProject] = useState<Record<string, Case[]>>({})
+  const [projectCasesLoading, setProjectCasesLoading] = useState<Record<string, boolean>>({})
+  const [projectCasesError, setProjectCasesError] = useState<Record<string, string | null>>({})
+  const [sessionCasesBySession, setSessionCasesBySession] = useState<Record<string, Case[]>>({})
+  const [caseHandoffTarget, setCaseHandoffTarget] = useState<{ sessionId: string; upToSequence?: number; initialObjective?: string } | null>(null)
+  const [inspectCaseTarget, setInspectCaseTarget] = useState<{ caseId: string; initialCase?: Case | null } | null>(null)
+  const [dutyModalScripts, setDutyModalScripts] = useState<ScriptSummary[]>([])
+  const [dutyModalChannels, setDutyModalChannels] = useState<MessageChannel[]>([])
   const [memorySaveTarget, setMemorySaveTarget] = useState<{ sessionId: string; initialContent?: string; nonce: number } | null>(null)
   const memorySaveNonceRef = useRef(0)
   const [shareSessionId, setShareSessionId] = useState<string | null>(null)
@@ -900,6 +915,18 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setMemoryPaneTitles({})
     setProjectScriptsByProject({})
     setProjectScriptsLoading({})
+    setProjectCasesByProject({})
+    setProjectCasesLoading({})
+    setProjectCasesError({})
+    setSessionCasesBySession({})
+    loadedSessionCaseIdsRef.current.clear()
+    seenSessionNoticeCaseKeysRef.current.clear()
+    inFlightSessionCaseIdsRef.current.clear()
+    lastSessionCaseFetchAtRef.current.clear()
+    setCaseHandoffTarget(null)
+    setInspectCaseTarget(null)
+    setDutyModalScripts([])
+    setDutyModalChannels([])
     setMemorySaveTarget(null)
     setShareSessionId(null)
     setOptimisticShared({})
@@ -1599,6 +1626,161 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       })
   }, [api, authPhase])
 
+  const loadProjectCases = useCallback((projectId: string) => {
+    if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified) return
+    const expectedIdentity = api.identityKey
+    const signal = identityAbortRef.current.signal
+    setProjectCasesLoading((prev) => ({ ...prev, [projectId]: true }))
+    setProjectCasesError((prev) => ({ ...prev, [projectId]: null }))
+    void api.listCases({ scope: 'project', projectId, limit: 100 }, signal)
+      .then((res) => {
+        if (api.identityKey !== expectedIdentity || signal.aborted) return
+        setProjectCasesByProject((prev) => ({ ...prev, [projectId]: res.cases }))
+      })
+      .catch((caught) => {
+        if (api.identityKey !== expectedIdentity || signal.aborted) return
+        setProjectCasesError((prev) => ({ ...prev, [projectId]: errorMessage(caught) }))
+      })
+      .finally(() => {
+        if (api.identityKey === expectedIdentity && !signal.aborted) {
+          setProjectCasesLoading((prev) => ({ ...prev, [projectId]: false }))
+        }
+      })
+  }, [api, authPhase])
+
+  const loadProjectScriptsAndCases = useCallback((projectId: string) => {
+    loadProjectScripts(projectId)
+    loadProjectCases(projectId)
+  }, [loadProjectScripts, loadProjectCases])
+
+  const loadedSessionCaseIdsRef = useRef<Set<string>>(new Set())
+  const seenSessionNoticeCaseKeysRef = useRef<Set<string>>(new Set())
+  const inFlightSessionCaseIdsRef = useRef<Set<string>>(new Set())
+  const lastSessionCaseFetchAtRef = useRef<Map<string, number>>(new Map())
+
+  const loadSessionCases = useCallback((sessionId: string) => {
+    if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified) return
+    if (inFlightSessionCaseIdsRef.current.has(sessionId)) return
+    loadedSessionCaseIdsRef.current.add(sessionId)
+    inFlightSessionCaseIdsRef.current.add(sessionId)
+    lastSessionCaseFetchAtRef.current.set(sessionId, Date.now())
+    const expectedIdentity = api.identityKey
+    const signal = identityAbortRef.current.signal
+    void api.listCases({ originSessionId: sessionId, limit: 50 }, signal)
+      .then((res) => {
+        if (api.identityKey !== expectedIdentity || signal.aborted) return
+        setSessionCasesBySession((prev) => ({ ...prev, [sessionId]: res.cases }))
+      })
+      .catch(() => {
+        // Non-fatal if session has no cases or endpoint is unavailable.
+      })
+      .finally(() => {
+        inFlightSessionCaseIdsRef.current.delete(sessionId)
+      })
+  }, [api, authPhase])
+
+  const liveCaseSessionIds = useMemo(() => {
+    if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified || accountLocked) {
+      return [] as string[]
+    }
+    const ids: string[] = []
+    for (const sid of foregroundSessionIds) {
+      if (ids.includes(sid)) continue
+      if (sessionNeedsCaseRefresh(platform.eventsBySession[sid], sessionCasesBySession[sid])) {
+        ids.push(sid)
+      }
+    }
+    return ids
+  }, [
+    accountLocked,
+    api.accountVerified,
+    api.hasLegacyCredential,
+    authPhase,
+    foregroundSessionIds,
+    platform.eventsBySession,
+    sessionCasesBySession,
+  ])
+
+  const liveCaseSessionKey = liveCaseSessionIds.join('|')
+
+  useEffect(() => {
+    if (!liveCaseSessionKey) return
+    const ids = liveCaseSessionKey.split('|')
+    for (const sid of ids) {
+      const noticeIds = extractSessionCaseHandoffIds(platform.eventsBySession[sid])
+      let hasNewNotice = false
+      for (const cid of noticeIds) {
+        const key = `${sid}:${cid}`
+        if (!seenSessionNoticeCaseKeysRef.current.has(key)) {
+          seenSessionNoticeCaseKeysRef.current.add(key)
+          hasNewNotice = true
+        }
+      }
+      if (!loadedSessionCaseIdsRef.current.has(sid) || hasNewNotice) {
+        loadSessionCases(sid)
+      }
+    }
+  }, [liveCaseSessionKey, loadSessionCases, platform.eventsBySession])
+
+  useEffect(() => {
+    if (!liveCaseSessionKey) return
+    const ids = liveCaseSessionKey.split('|')
+    const refreshAll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      for (const sid of ids) loadSessionCases(sid)
+    }
+    const timer = window.setInterval(refreshAll, 4500)
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'hidden') refreshAll()
+    }
+    window.addEventListener('focus', refreshAll)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshAll)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [liveCaseSessionKey, loadSessionCases])
+
+  useEffect(() => {
+    if (!liveCaseSessionKey) return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    const ids = liveCaseSessionKey.split('|')
+    const now = Date.now()
+    for (const sid of ids) {
+      const last = lastSessionCaseFetchAtRef.current.get(sid) ?? 0
+      if (now - last >= 1000) {
+        loadSessionCases(sid)
+      }
+    }
+  }, [liveCaseSessionKey, loadSessionCases, platform.sessions])
+
+  useEffect(() => {
+    if (!residentAgentModal || authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified) {
+      setDutyModalScripts([])
+      setDutyModalChannels([])
+      return
+    }
+    const scope = residentAgentModal.mode === 'edit' ? residentAgentModal.agent.scope : residentAgentModal.scope
+    const targetProjectId = residentAgentModal.mode === 'edit' ? residentAgentModal.agent.projectId : residentAgentModal.projectId
+    const controller = new AbortController()
+    void api.scripts({ scope, ...(scope === 'project' && targetProjectId ? { projectId: targetProjectId } : {}) }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setDutyModalScripts(res.scripts)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDutyModalScripts([])
+      })
+    void api.channels({ scope, ...(scope === 'project' && targetProjectId ? { projectId: targetProjectId } : {}) }, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setDutyModalChannels(res.channels)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDutyModalChannels([])
+      })
+    return () => controller.abort()
+  }, [api, authPhase, residentAgentModal])
+
   // After user signs in from the email-action confirmation flow, automatically return to preview
   useEffect(() => {
     if (authPhase !== 'authenticated') return
@@ -2095,6 +2277,20 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
                   })
                 }
               } : undefined}
+              onHandoffCase={canControlSession(session) && !session.archivedAt && !api.hasLegacyCredential ? (caseOpts) => {
+                setCaseHandoffTarget({
+                  sessionId: session.id,
+                  upToSequence: caseOpts?.upToSequence,
+                  initialObjective: caseOpts?.initialObjective,
+                })
+              } : undefined}
+              sessionCases={sessionCasesBySession[session.id]}
+              onInspectCase={!api.hasLegacyCredential ? (caseId, initialCase) => {
+                setInspectCaseTarget({ caseId, initialCase })
+              } : undefined}
+              onTakeoverCase={canControlSession(session) && !api.hasLegacyCredential ? async (caseId) => {
+                await handleTakeoverCase(caseId)
+              } : undefined}
               onBranchSession={canControlSession(session) && !session.archivedAt ? handoffConversation : undefined}
               onLoadDiff={(signal) => api.getSessionDiff(session.id, signal)}
               onLoadChildDiff={(childSessionId, signal) => {
@@ -2556,11 +2752,25 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   async function handleSaveResidentAgent(
     payload: CreateResidentAgentInput | UpdateResidentAgentInput,
     editingId?: string,
+    options?: ResidentAgentSubmitOptions,
   ) {
     if (editingId) {
       const res = await api.updateResidentAgent(editingId, payload as UpdateResidentAgentInput)
       setResidentAgents((current) => current.map((item) => (item.id === res.agent.id ? res.agent : item)))
-      toast.success(`已更新常驻节点「${res.agent.name}」`)
+      if (options?.rolloverAfterSave) {
+        const rolled = await api.rolloverResidentAgent(
+          res.agent.id,
+          '运行环境配置已更新，自动换新上下文生效',
+          res.agent.epoch,
+        )
+        setResidentAgents((current) => current.map((item) => (item.id === rolled.agent.id ? rolled.agent : item)))
+        platform.updateSession(rolled.session)
+        void platform.refresh().catch(() => {})
+        open({ kind: 'session', sessionId: rolled.session.id })
+        toast.success(`已保存并换新上下文至第 ${rolled.agent.epoch} 代会话`)
+        return
+      }
+      toast.success(`已更新常驻职责「${res.agent.name}」`)
       return
     }
     const res = await api.createResidentAgent(payload as CreateResidentAgentInput)
@@ -2572,7 +2782,56 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     if (res.agent.scope === 'project' && res.agent.projectId) {
       void refreshProjects()
     }
-    toast.success(`已创建常驻节点「${res.agent.name}」`)
+    toast.success(`已创建常驻职责「${res.agent.name}」`)
+  }
+
+  function handleCaseUpdated(updated: Case) {
+    if (updated.projectId) {
+      setProjectCasesByProject((prev) => {
+        const list = prev[updated.projectId!] ?? []
+        const exists = list.some((item) => item.id === updated.id)
+        const next = exists
+          ? list.map((item) => (item.id === updated.id ? updated : item))
+          : [updated, ...list]
+        return { ...prev, [updated.projectId!]: next }
+      })
+    }
+    if (updated.originKind === 'session' && updated.originRef) {
+      setSessionCasesBySession((prev) => {
+        const list = prev[updated.originRef!] ?? []
+        const exists = list.some((item) => item.id === updated.id)
+        const next = exists
+          ? list.map((item) => (item.id === updated.id ? updated : item))
+          : [updated, ...list]
+        return { ...prev, [updated.originRef!]: next }
+      })
+    }
+    void refreshResidentAgents()
+  }
+
+  async function handleDecideCase(caseId: string, input: DecideCaseInput): Promise<Case> {
+    const res = await api.decideCase(caseId, input)
+    handleCaseUpdated(res.case)
+    return res.case
+  }
+
+  async function handleTakeoverCase(caseId: string): Promise<{ case: Case; session: Session }> {
+    const res = await api.takeoverCase(caseId)
+    handleCaseUpdated(res.case)
+    platform.updateSession(res.session)
+    void platform.refresh().catch(() => {})
+    open({ kind: 'session', sessionId: res.session.id })
+    toast.success(`已人工接管至会话「${res.session.title}」`)
+    return res
+  }
+
+  async function handleHandoffCaseSubmit(input: HandoffCaseInput): Promise<Case> {
+    const res = await api.handoffCase(input)
+    handleCaseUpdated(res.case)
+    loadSessionCases(input.sessionId)
+    void platform.refresh().catch(() => {})
+    toast.success(`已转为后台事项「${res.case.title}」`)
+    return res.case
   }
 
   async function handleToggleResidentAgentEnabled(agent: ResidentAgent, enabled: boolean) {
@@ -2627,15 +2886,10 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
       ...result.agents,
     ])
     void refreshProjects()
-    const summaryParts = [
-      result.createdAgents > 0 ? `新增 ${result.createdAgents} 个常驻节点` : null,
-      result.createdRoutes > 0 ? `新增 ${result.createdRoutes} 条默认路由` : null,
-      result.repairedRoutes > 0 ? `修复 ${result.repairedRoutes} 条失效路由` : null,
-    ].filter(Boolean)
     toast.success(
-      summaryParts.length > 0
-        ? `已就绪标准路由组（${summaryParts.join('、')}）`
-        : '标准路由组与默认消息路由已全部就绪',
+      result.createdAgents > 0
+        ? '已开启「项目故障诊断」值班职责'
+        : '默认故障诊断值班职责已就绪',
     )
   }
 
@@ -2823,7 +3077,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
           onLoadDevices={canManageProject(project.myRole) ? ensureOwnerDevices : undefined}
           onLoadAccountPools={project.myRole === 'owner' ? loadOwnerAccountPools : undefined}
           onLoadMemories={loadMemoryCatalog}
-          onLoadScripts={!api.hasLegacyCredential ? loadProjectScripts : undefined}
+          onLoadScripts={!api.hasLegacyCredential ? loadProjectScriptsAndCases : undefined}
         >
           <LazyBoundary fallback={<ModuleLoadingFallback />}>
           <ProjectView
@@ -2939,6 +3193,16 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             onToggleResidentAgentEnabled={!api.hasLegacyCredential ? (agent, enabled) => void handleToggleResidentAgentEnabled(agent, enabled) : undefined}
             onDeleteResidentAgent={!api.hasLegacyCredential ? (agent) => setDeleteAgentTarget(agent) : undefined}
             onBootstrapResidentTeam={!api.hasLegacyCredential ? () => handleBootstrapProjectResidentTeam(project.id) : undefined}
+            projectCases={!api.hasLegacyCredential ? (projectCasesByProject[project.id] ?? []) : undefined}
+            projectCasesLoading={Boolean(projectCasesLoading[project.id])}
+            projectCasesError={projectCasesError[project.id] ?? null}
+            onRefreshCases={!api.hasLegacyCredential ? () => loadProjectCases(project.id) : undefined}
+            onLoadCaseDetail={!api.hasLegacyCredential ? (caseId, signal) => api.getCase(caseId, signal) : undefined}
+            onDecideCase={!api.hasLegacyCredential ? handleDecideCase : undefined}
+            onTakeoverCase={!api.hasLegacyCredential ? handleTakeoverCase : undefined}
+            onOpenCaseSession={(sessionId) => open({ kind: 'session', sessionId })}
+            onOpenScriptRun={!api.hasLegacyCredential ? (runId, title) => open({ kind: 'script-run', runId, title }, 'right') : undefined}
+            onCaseUpdated={handleCaseUpdated}
           />
           </LazyBoundary>
         </ProjectLoader>
@@ -3606,6 +3870,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
         const scope = residentAgentModal.mode === 'edit' ? residentAgentModal.agent.scope : residentAgentModal.scope
         const targetProjectId = residentAgentModal.mode === 'edit' ? residentAgentModal.agent.projectId : residentAgentModal.projectId
         const targetProject = targetProjectId ? projects.find((item) => item.id === targetProjectId) : undefined
+        const targetProjectLocations = targetProjectId ? (projectDetails[targetProjectId]?.locations ?? []) : []
         const siblings = residentAgents.filter(
           (item) => item.scope === scope && (scope !== 'project' || item.projectId === targetProjectId),
         )
@@ -3619,14 +3884,57 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
             siblingAgents={siblings}
             machines={platform.machines}
             devices={ownerDevices}
+            scripts={dutyModalScripts}
+            channels={dutyModalChannels}
             defaultMachineId={targetProject?.defaultMachineId}
             defaultHarnessId={targetProject?.defaultHarnessId}
             defaultModelId={targetProject?.defaultModelId}
+            defaultCwd={targetProjectLocations[0]?.cwd}
+            onInspectCatalog={(targetMachineId, targetHarnessId, cwd, signal) =>
+              runInspect(
+                targetMachineId,
+                targetHarnessId,
+                { kind: 'catalog', cwd, ...(targetProjectId ? { projectId: targetProjectId } : {}) },
+                signal,
+              )
+            }
+            onProbeWorkspace={(targetMachineId, input, signal) =>
+              api.probeMachineWorkspace(targetMachineId, input, signal)
+            }
+            onDryRunCases={!api.hasLegacyCredential ? (input) => api.dryRunCases(input) : undefined}
             onClose={() => setResidentAgentModal(null)}
             onSubmit={handleSaveResidentAgent}
           />
         )
       })() : null}
+
+      {caseHandoffTarget ? (() => {
+        const sourceSession = allSessions.find((item) => item.id === caseHandoffTarget.sessionId)
+        if (!sourceSession) return null
+        return (
+          <CaseHandoffModal
+            session={sourceSession}
+            upToSequence={caseHandoffTarget.upToSequence}
+            initialObjective={caseHandoffTarget.initialObjective}
+            onSubmit={handleHandoffCaseSubmit}
+            onClose={() => setCaseHandoffTarget(null)}
+          />
+        )
+      })() : null}
+
+      {inspectCaseTarget ? (
+        <CaseDetailModal
+          caseId={inspectCaseTarget.caseId}
+          initialCase={inspectCaseTarget.initialCase}
+          onLoadDetail={(caseId, signal) => api.getCase(caseId, signal)}
+          onDecide={handleDecideCase}
+          onTakeover={handleTakeoverCase}
+          onOpenSession={(sessionId) => open({ kind: 'session', sessionId })}
+          onOpenScriptRun={(runId, title) => open({ kind: 'script-run', runId, title }, 'right')}
+          onCaseUpdated={handleCaseUpdated}
+          onClose={() => setInspectCaseTarget(null)}
+        />
+      ) : null}
 
       {rolloverAgentTarget ? (
         <RolloverResidentAgentModal

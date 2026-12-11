@@ -1393,9 +1393,9 @@ describe('M4 ProjectView bound devices management and owner-only credential guar
     expect(screen.queryByRole('option', { name: /prod-bastion/ })).toBeNull()
     fireEvent.click(screen.getByRole('option', { name: /internal-webhook/ }))
     // Default permission mode is ask
-    expect(within(bindDialog).getByRole('button', { name: /默认权限档位.*需确认 \(ask\)/ })).toBeTruthy()
+    expect(within(bindDialog).getByRole('button', { name: /默认权限档位.*需确认/ })).toBeTruthy()
     fireEvent.click(within(bindDialog).getByRole('button', { name: /^默认权限档位/ }))
-    fireEvent.click(screen.getByRole('option', { name: /只读 \(read_only\)/ }))
+    fireEvent.click(screen.getByRole('option', { name: /^只读/ }))
     fireEvent.click(within(bindDialog).getByRole('button', { name: '确认绑定' }))
 
     await waitFor(() => expect(onUpdateProject).toHaveBeenCalledWith('proj-1', {
@@ -1408,7 +1408,7 @@ describe('M4 ProjectView bound devices management and owner-only credential guar
     // Switch mode of existing bound device inline
     onUpdateProject.mockClear()
     fireEvent.click(within(deviceSection).getByRole('button', { name: /设备 prod-bastion 权限档位/ }))
-    fireEvent.click(screen.getByRole('option', { name: /允许执行 \(allow\)/ }))
+    fireEvent.click(screen.getByRole('option', { name: /允许执行/ }))
     await waitFor(() => expect(onUpdateProject).toHaveBeenCalledWith('proj-1', {
       boundDevices: [{ deviceId: 'dev-ssh-1', mode: 'allow' }],
     }))
@@ -1467,7 +1467,7 @@ describe('M4 ProjectView bound devices management and owner-only credential guar
     fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
     const deviceSection = screen.getByRole('region', { name: '交给 Agent 使用的机器' })
     expect(within(deviceSection).getByText('staging-k8s')).toBeTruthy()
-    expect(within(deviceSection).getByText('需确认 (ask)')).toBeTruthy()
+    expect(within(deviceSection).getByText('需确认')).toBeTruthy()
     expect(within(deviceSection).queryByRole('button', { name: '绑定设备' })).toBeNull()
     expect(within(deviceSection).queryByRole('button', { name: /移除设备/ })).toBeNull()
     expect(within(deviceSection).queryByRole('button', { name: /权限档位/ })).toBeNull()

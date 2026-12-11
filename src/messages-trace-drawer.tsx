@@ -11,6 +11,7 @@ import {
 import type { PlatformApi } from './api'
 import type { EventTraceResponse } from './message-contract'
 import {
+  deliveryTargetKindLabels,
   eventDeliveryStatusLabels,
   interactionStatusLabels,
   interactionViaLabels,
@@ -158,6 +159,7 @@ export function MessagesTraceDrawer({ api, eventId, eventSummary, onClose, onSel
                       <div className="msg-trace-item-head">
                         <TargetIcon kind={del.targetKind} size={13} />
                         <strong>{del.targetName || del.targetId}</strong>
+                        <span className="muted-tag">{deliveryTargetKindLabels[del.targetKind]}</span>
                         <span className={`msg-status-badge msg-status-${del.status}`}>
                           {eventDeliveryStatusLabels[del.status]}
                         </span>
