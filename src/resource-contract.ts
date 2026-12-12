@@ -1,3 +1,5 @@
+import { hasControlChars, isPlainObject } from './shared/contract-validators'
+
 export type LibraryLimits = { maxAssetBytes: number; maxConfigurationBytes: number; maxAccountBytes: number; maxAssets: number; maxConfigurations: number }
 export type Asset = {
   id: string
@@ -27,11 +29,11 @@ export type ConfigurationDetail = Configuration & { content: string }
 export type ConfigurationInput = { name: string; kind: ConfigurationKind; category?: ConfigurationCategory; integrationKey?: ConfigurationIntegrationKey; filename: string; content: string }
 export function configurationCategory(value: Pick<Configuration, 'kind' | 'category'>): ConfigurationCategory { return value.category ?? (value.kind === 'skill' ? 'skill' : 'general') }
 export class ResourceContractError extends Error {}
-export function validResourceFilename(value: string): boolean { return Boolean(value) && !/[/\\]/.test(value) && !Array.from(value).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) }
+export function validResourceFilename(value: string): boolean { return Boolean(value) && !/[/\\]/.test(value) && !hasControlChars(value, { rejectDel: true }) }
 
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ResourceContractError('资源服务返回了无效数据，请重试。')
-  return value as Record<string, unknown>
+  if (!isPlainObject(value)) throw new ResourceContractError('资源服务返回了无效数据，请重试。')
+  return value
 }
 function text(value: unknown): string { if (typeof value !== 'string') throw new ResourceContractError('资源服务返回了无效文本。'); return value }
 function integer(value: unknown, minimum = 0): number { if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) throw new ResourceContractError('资源服务返回了无效版本或大小。'); return value }

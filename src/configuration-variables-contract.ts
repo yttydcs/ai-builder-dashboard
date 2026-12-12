@@ -1,3 +1,5 @@
+import { createContractValidators } from './shared/contract-validators'
+
 export type ConfigurationBuiltinVariable = {
   name: string
   description: string
@@ -126,17 +128,9 @@ export function toSaveVariableInput(entry: ConfigurationVariable): Configuration
 
 export class ConfigurationVariablesContractError extends Error {}
 
-function record(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new ConfigurationVariablesContractError(`${label}格式无效。`)
-  }
-  return value as Record<string, unknown>
-}
-
-function text(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new ConfigurationVariablesContractError(`${label}格式无效。`)
-  return value
-}
+const { asObject: record, asString: text } = createContractValidators(
+  (message) => new ConfigurationVariablesContractError(message),
+)
 
 function stringMap(value: unknown, label: string): Record<string, string> {
   if (value === undefined || value === null) return {}

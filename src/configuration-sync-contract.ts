@@ -1,3 +1,4 @@
+import { hasControlChars, isPlainObject } from './shared/contract-validators'
 import { ResourceContractError } from './resource-contract'
 
 export type ConfigurationSyncScope = 'all' | 'machines' | 'harnesses'
@@ -7,9 +8,9 @@ export type ConfigurationDeployment = { machineId: string; harnessId: string; ta
 export type ConfigurationSyncState = { policy: ConfigurationSyncPolicy; deployments: ConfigurationDeployment[] }
 
 function invalid(): never { throw new ResourceContractError('同步设置返回了无效数据，请重新读取。') }
-function record(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(); return value as Record<string, unknown> }
+function record(value: unknown): Record<string, unknown> { if (!isPlainObject(value)) invalid(); return value }
 function text(value: unknown, maximum = 1024): string { if (typeof value !== 'string' || value.length > maximum) invalid(); return value }
-function identifier(value: unknown): string { const result = text(value, 256); if (!result || [...result].some(character => character.charCodeAt(0) < 32)) invalid(); return result }
+function identifier(value: unknown): string { const result = text(value, 256); if (!result || hasControlChars(result)) invalid(); return result }
 function version(value: unknown, minimum = 0): number { if (!Number.isSafeInteger(value) || (value as number) < minimum) invalid(); return value as number }
 function scope(value: unknown): ConfigurationSyncScope { if (value !== 'all' && value !== 'machines' && value !== 'harnesses') invalid(); return value }
 const statuses: ConfigurationDeployment['status'][] = ['pending', 'discovering', 'previewing', 'applying', 'synced', 'conflict', 'failed', 'unsupported', 'offline', 'disabled']

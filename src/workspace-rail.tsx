@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, ReactNode } from 'react'
 import { Archive, ArchiveRestore, ArrowRightLeft, Bot, Columns2, ExternalLink, FolderKanban, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
@@ -96,14 +96,16 @@ export function groupSessionTree(
   return roots
 }
 
-export function WorkspaceRail({
+const EMPTY_RESIDENT_AGENTS: ResidentAgent[] = []
+
+export const WorkspaceRail = memo(function WorkspaceRail({
   remote,
   onRemoteDragStart,
   user,
   isLegacy = false,
   machines,
   sessions,
-  residentAgents = [],
+  residentAgents = EMPTY_RESIDENT_AGENTS,
   unreadSessionIds,
   projects,
   selected,
@@ -517,7 +519,6 @@ export function WorkspaceRail({
     const descId = `${statusId}-${keyPrefix}-agent-${encodeURIComponent(agent.id)}`
     const menuItems = residentAgentMenuItems(agent)
     const isCircuitBroken = Boolean(agent.circuitBroken || activeSession?.circuitBroken)
-    const hasWaitingHuman = (agent.waitingHumanCaseCount ?? 0) > 0
     const statusSummary = isCircuitBroken
       ? '已熔断'
       : isHibernated
@@ -532,7 +533,6 @@ export function WorkspaceRail({
       residentAgentRoleKindLabels[agent.roleKind],
       `第 ${effectiveEpoch} 代`,
       agent.enabled ? statusSummary : '已暂停自动唤醒',
-      hasWaitingHuman ? '有待确认事项' : null,
       agent.description,
     ].filter(Boolean)
 
@@ -560,10 +560,7 @@ export function WorkspaceRail({
             {isCircuitBroken ? (
               <span className="resident-alert-tag is-broken">已熔断</span>
             ) : null}
-            {hasWaitingHuman ? (
-              <span className="resident-alert-tag is-waiting">待确认</span>
-            ) : null}
-            {!isCircuitBroken && !hasWaitingHuman ? (
+            {!isCircuitBroken ? (
               <span className={`resident-role-tag is-${agent.roleKind}`} aria-hidden="true">
                 {residentAgentRoleKindShortLabels[agent.roleKind]}
               </span>
@@ -573,7 +570,7 @@ export function WorkspaceRail({
             ) : null}
             {!agent.enabled ? <span className="resident-paused-tag" aria-hidden="true">已暂停</span> : null}
             <span className="sr-only" id={descId}>
-              {residentAgentRoleKindLabels[agent.roleKind]} · {agent.enabled ? `状态：${statusSummary}` : '已暂停'}{hasWaitingHuman ? ' · 有待确认事项' : ''}{unread ? ' · 有未读结果' : ''}
+              {residentAgentRoleKindLabels[agent.roleKind]} · {agent.enabled ? `状态：${statusSummary}` : '已暂停'}{unread ? ' · 有未读结果' : ''}
             </span>
           </>
         }
@@ -1203,4 +1200,4 @@ export function WorkspaceRail({
       ) : null}
     </aside>
   )
-}
+})

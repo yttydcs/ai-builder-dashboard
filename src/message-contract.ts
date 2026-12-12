@@ -1,3 +1,4 @@
+import { createContractValidators } from './shared/contract-validators'
 import type { TableSummary } from './table-contract'
 import { parseTableSummary } from './table-contract'
 
@@ -362,7 +363,7 @@ export const routeEmitterModeLabels: Record<RouteEmitterMode, string> = {
   inbound: '外部接入',
 }
 
-export const routeTargetKinds = ['in_app', 'channel', 'resident_agent', 'session', 'script', 'table'] as const
+export const routeTargetKinds = ['in_app', 'channel', 'resident_agent', 'session', 'script', 'table', 'protocol'] as const
 export type RouteTargetKind = (typeof routeTargetKinds)[number]
 
 export const routeTargetKindLabels: Record<RouteTargetKind, string> = {
@@ -372,6 +373,7 @@ export const routeTargetKindLabels: Record<RouteTargetKind, string> = {
   session: '唤醒会话',
   script: '执行脚本',
   table: '写入数据表格',
+  protocol: '触发协议',
 }
 
 export const deliveryTargetKinds = [...routeTargetKinds, 'case'] as const
@@ -844,40 +846,14 @@ export class MessageContractError extends Error {
   }
 }
 
-function asObject(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new MessageContractError(`${label}格式无效。`)
-  }
-  return value as Record<string, unknown>
-}
-
-function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new MessageContractError(`${label}格式无效。`)
-  return value
-}
-
-function asOptionalString(value: unknown, label: string): string | undefined {
-  if (value === undefined || value === null || value === '') return undefined
-  return asString(value, label)
-}
-
-function asIdentifier(value: unknown, label: string): string {
-  const text = asString(value, label).trim()
-  if (!text) throw new MessageContractError(`${label}缺失。`)
-  return text
-}
-
-function asNumber(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new MessageContractError(`${label}格式无效。`)
-  }
-  return value
-}
-
-function asArray(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) throw new MessageContractError(`${label}格式无效。`)
-  return value
-}
+const {
+  asObject,
+  asString,
+  asOptionalString,
+  asIdentifier,
+  asNumber,
+  asArray,
+} = createContractValidators((message) => new MessageContractError(message))
 
 function parseProvider(value: unknown): ChannelProvider {
   const raw = asString(value, '渠道类型').trim().toLowerCase()

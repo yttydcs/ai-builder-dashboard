@@ -6,6 +6,8 @@ import {
   canUsePlatformStreamWebSocket,
   PlatformStreamClient,
 } from './platform-stream'
+import type { PlatformStreamHint } from './platform-stream'
+import { coalesceKernelHints, publishKernelHintBatch } from './kernel-hints'
 import { sessionStatuses } from './types'
 import type { Machine, Session, SessionEvent, SessionStatus } from './types'
 
@@ -13,6 +15,13 @@ const OVERVIEW_POLL_HTTP_MS = 3000
 const OVERVIEW_POLL_WS_MS = 60_000
 const OVERVIEW_WS_DEBOUNCE_MS = 150
 const WS_INITIAL_HYDRATION_GRACE_MS = 300
+const EMPTY_MACHINES: Machine[] = []
+const EMPTY_SESSIONS: Session[] = []
+const EMPTY_EVENTS: SessionEvent[] = []
+const EMPTY_EVENTS_BY_SESSION: Record<string, SessionEvent[]> = {}
+const EMPTY_READY_BY_SESSION: Record<string, boolean> = {}
+const EMPTY_ERRORS_BY_SESSION: Record<string, string | null> = {}
+const EMPTY_BUSY_BY_SESSION: Record<string, boolean> = {}
 
 export function errorMessage(error: unknown): string { return error instanceof Error ? error.message : '操作失败，请重试。' }
 
@@ -58,7 +67,13 @@ export function retainMachineMetadata(current: readonly Machine[], incoming: Mac
     const saved = known.get(machine.id)
     const sameOwner = saved?.ownerId === machine.ownerId
     const metadata = sameOwner && (saved?.metadataVersion ?? 0) > (machine.metadataVersion ?? 0)
-      ? { ...machine, description: saved!.description, metadataVersion: saved!.metadataVersion } : machine
+      ? {
+          ...machine,
+          description: saved!.description,
+          ...(saved!.caseLabels !== undefined ? { caseLabels: saved!.caseLabels } : {}),
+          metadataVersion: saved!.metadataVersion,
+        }
+      : machine
     // A late heartbeat response must not undo a setting already confirmed by
     // this instance. A replacement instance always takes its own reported state.
     return sameOwner && saved?.instanceId === machine.instanceId && (saved?.settingsVersion ?? 0) > (machine.settingsVersion ?? 0)
@@ -82,6 +97,8 @@ export function usePlatform(
   options?: {
     readySharedSessionIds?: readonly string[]
     onShareExpired?: (sessionId: string) => void
+    onOverviewHints?: (hints: readonly PlatformStreamHint[]) => void
+    onStreamReconnect?: () => void
   },
 ) {
   const epoch = useSyncExternalStore(api?.subscribeIdentity ?? noSubscription, () => api?.identityVersion ?? 0, () => 0)
@@ -98,8 +115,14 @@ export function usePlatform(
   const wsGraceDeadlineRef = useRef(0)
   const overviewRescheduleRef = useRef<(() => void) | null>(null)
   const overviewDebounceRef = useRef<{ timer?: number; lastAt: number; pending: boolean; machines: boolean; sessions: boolean }>({ lastAt: 0, pending: false, machines: false, sessions: false })
+  const hintsDebounceRef = useRef<{ timer?: number; pending: Map<string, PlatformStreamHint> }>({ pending: new Map() })
+  const hadConnectedOnceRef = useRef(false)
   const onShareExpiredRef = useRef(options?.onShareExpired)
   onShareExpiredRef.current = options?.onShareExpired
+  const onOverviewHintsRef = useRef(options?.onOverviewHints)
+  onOverviewHintsRef.current = options?.onOverviewHints
+  const onStreamReconnectRef = useRef(options?.onStreamReconnect)
+  onStreamReconnectRef.current = options?.onStreamReconnect
   const readySharedSet = new Set(options?.readySharedSessionIds ?? [])
   const rawSubscribed = [...new Set(selectedId ? [...visibleSessionIds, selectedId] : visibleSessionIds)].sort()
   const needsShareGate = Boolean(api && !api.hasLegacyCredential && api.currentUser?.id)
@@ -222,12 +245,36 @@ export function usePlatform(
     }
   }, [api, epoch, paused, refreshScope])
 
+  const flushOverviewHints = useCallback(() => {
+    const state = hintsDebounceRef.current
+    state.timer = undefined
+    if (state.pending.size === 0) return
+    const batch = [...state.pending.values()]
+    state.pending.clear()
+    onOverviewHintsRef.current?.(batch)
+    publishKernelHintBatch({ hints: batch })
+  }, [])
+
+  const scheduleOverviewHints = useCallback((hints: readonly PlatformStreamHint[]) => {
+    if (!hints.length) return
+    const state = hintsDebounceRef.current
+    coalesceKernelHints(state.pending, hints)
+    if (state.timer === undefined) {
+      state.timer = window.setTimeout(flushOverviewHints, OVERVIEW_WS_DEBOUNCE_MS)
+    }
+  }, [flushOverviewHints])
+
   const updateMachineMetadata = useCallback((machine: Machine) => {
     if (!api?.accountVerified || api.identityVersion !== epoch) return
     setOverview(current => current.api === api && current.epoch === epoch ? {
       ...current,
       machines: current.machines.map(item => item.id === machine.id && item.ownerId === machine.ownerId && (machine.metadataVersion ?? 0) >= (item.metadataVersion ?? 0)
-        ? { ...item, description: machine.description, metadataVersion: machine.metadataVersion }
+        ? {
+            ...item,
+            description: machine.description,
+            ...(machine.caseLabels !== undefined ? { caseLabels: machine.caseLabels } : {}),
+            metadataVersion: machine.metadataVersion,
+          }
         : item),
     } : current)
   }, [api, epoch])
@@ -262,6 +309,10 @@ export function usePlatform(
     debounce.machines = false
     debounce.sessions = false
     debounce.lastAt = 0
+    clearTimeout(hintsDebounceRef.current.timer)
+    hintsDebounceRef.current.timer = undefined
+    hintsDebounceRef.current.pending.clear()
+    hadConnectedOnceRef.current = false
     if (paused) {
       overviewRescheduleRef.current = null
       return () => controller.abort()
@@ -298,6 +349,9 @@ export function usePlatform(
       overviewDebounceRef.current.pending = false
       overviewDebounceRef.current.machines = false
       overviewDebounceRef.current.sessions = false
+      clearTimeout(hintsDebounceRef.current.timer)
+      hintsDebounceRef.current.timer = undefined
+      hintsDebounceRef.current.pending.clear()
     }
   }, [api, epoch, refresh, paused])
 
@@ -327,6 +381,11 @@ export function usePlatform(
         wsConnectedRef.current = connected
         if (connected) {
           wsGraceDeadlineRef.current = 0
+          if (hadConnectedOnceRef.current) {
+            onStreamReconnectRef.current?.()
+            publishKernelHintBatch({ hints: [], reconnect: true })
+          }
+          hadConnectedOnceRef.current = true
         }
         setWsConnected(connected)
         overviewRescheduleRef.current?.()
@@ -368,12 +427,17 @@ export function usePlatform(
       },
       onOverviewChanged(payload) {
         if (streamClientRef.current !== client) return
+        if (payload.hints && payload.hints.length > 0) {
+          scheduleOverviewHints(payload.hints)
+        }
         const hasExplicitFlags = typeof payload.machines === 'boolean' || typeof payload.sessions === 'boolean'
-        triggerOverviewRefresh(
-          hasExplicitFlags
-            ? { machines: payload.machines === true, sessions: payload.sessions === true }
-            : { machines: true, sessions: true },
-        )
+        if (hasExplicitFlags) {
+          if (payload.machines === true || payload.sessions === true) {
+            triggerOverviewRefresh({ machines: payload.machines === true, sessions: payload.sessions === true })
+          }
+        } else if (!payload.hints || payload.hints.length === 0) {
+          triggerOverviewRefresh({ machines: true, sessions: true })
+        }
       },
       onSessionError({ sessionId, code, status, message }) {
         if (streamClientRef.current !== client) return
@@ -415,7 +479,7 @@ export function usePlatform(
         overviewRescheduleRef.current?.()
       }
     }
-  }, [api, epoch, wsEligible, triggerOverviewRefresh])
+  }, [api, epoch, wsEligible, triggerOverviewRefresh, scheduleOverviewHints])
 
   useEffect(() => {
     const client = streamClientRef.current
@@ -572,22 +636,22 @@ export function usePlatform(
     }
   }, [api, epoch, refresh])
 
-  const eventsBySession = eventState.api === api && eventState.epoch === epoch ? eventState.events : {}
-  const eventErrors = eventState.api === api && eventState.epoch === epoch ? eventState.errors : {}
+  const eventsBySession = eventState.api === api && eventState.epoch === epoch ? eventState.events : EMPTY_EVENTS_BY_SESSION
+  const eventErrors = eventState.api === api && eventState.epoch === epoch ? eventState.errors : EMPTY_ERRORS_BY_SESSION
   return {
     updateMachineMetadata,
     updateSession,
-    machines: overview.api === api && overview.epoch === epoch ? overview.machines : [],
-    sessions: overview.api === api && overview.epoch === epoch ? overview.sessions : [],
+    machines: overview.api === api && overview.epoch === epoch ? overview.machines : EMPTY_MACHINES,
+    sessions: overview.api === api && overview.epoch === epoch ? overview.sessions : EMPTY_SESSIONS,
     sessionsLoaded: overview.api === api && overview.epoch === epoch && overview.loaded,
     error: overview.api === api && overview.epoch === epoch ? overview.error : null,
-    events: selectedId ? eventsBySession[selectedId] ?? [] : [],
+    events: selectedId ? eventsBySession[selectedId] ?? EMPTY_EVENTS : EMPTY_EVENTS,
     eventError: selectedId ? eventErrors[selectedId] ?? null : null,
     eventsBySession,
-    eventHistoryReady: eventState.api === api && eventState.epoch === epoch ? eventState.ready : {},
+    eventHistoryReady: eventState.api === api && eventState.epoch === epoch ? eventState.ready : EMPTY_READY_BY_SESSION,
     eventErrors,
-    busyBySession: actionState.api === api && actionState.epoch === epoch ? actionState.busy : {},
-    sessionErrors: actionState.api === api && actionState.epoch === epoch ? actionState.errors : {},
+    busyBySession: actionState.api === api && actionState.epoch === epoch ? actionState.busy : EMPTY_BUSY_BY_SESSION,
+    sessionErrors: actionState.api === api && actionState.epoch === epoch ? actionState.errors : EMPTY_ERRORS_BY_SESSION,
     identityVersion: epoch,
     streamConnected: wsConnected,
     runSession,

@@ -1,3 +1,5 @@
+import { isPlainObject } from './shared/contract-validators'
+
 export type CloudSkillScope = 'personal' | 'project'
 
 export type CloudSkillFileSummary = {
@@ -99,10 +101,10 @@ export function matchesCloudSkill(skill: CloudSkillSummary, filter: string): boo
 export class CloudSkillContractError extends Error {}
 
 function rec(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw new CloudSkillContractError('云端 Skill 服务返回了无效数据。')
   }
-  return value as Record<string, unknown>
+  return value
 }
 
 function str(value: unknown, fallback = ''): string {

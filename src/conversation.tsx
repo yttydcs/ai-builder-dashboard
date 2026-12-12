@@ -2455,7 +2455,6 @@ function ConversationInner({
                     data={item.event.data}
                     liveCase={liveCase}
                     onViewCase={onInspectCase}
-                    onSupplementCase={onInspectCase}
                     onTakeoverCase={onTakeoverCase}
                   />,
                 )

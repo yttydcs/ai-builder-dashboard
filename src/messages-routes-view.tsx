@@ -42,6 +42,12 @@ import {
 import type { DeviceProfile } from './device-resource-contract'
 import { MessagesFlowGraph } from './messages-flow-graph'
 import { DeliveryClassBadge, SourceKindIcon, StatusDot, TargetIcon, formatScopeBadge } from './messages-icons'
+import {
+  normalizeProtocolTargetConfig,
+  ProtocolRouteTargetEditor,
+} from './domains/automation/ProtocolRouteTargetEditor'
+import type { ProtocolTargetConfig } from './domains/automation/ProtocolRouteTargetEditor'
+import type { AutomationInventoryItem, KernelScope } from './kernel-contract'
 import type { ScriptSummary } from './script-contract'
 import { SelectControl } from './select-control'
 import type { ChoiceOption } from './select-control'
@@ -80,6 +86,7 @@ type TargetDraft = {
   to: string
   tableMode: EventTableWriteMode
   upsertKeyColumn: string
+  protocolConfig?: ProtocolTargetConfig
   /** Preserved advanced table/target config fields not edited inline */
   preservedColumnMappings?: EventTableColumnMapping[]
   preservedTargetConfig?: Record<string, unknown>
@@ -235,6 +242,7 @@ function draftFromRoute(route: MessageRoute): RouteDraft {
         to: t.to ?? '',
         tableMode: t.tableMode ?? 'append',
         upsertKeyColumn: t.upsertKeyColumn ?? '',
+        ...(t.targetKind === 'protocol' ? { protocolConfig: normalizeProtocolTargetConfig(t.targetConfig) } : {}),
         preservedColumnMappings: t.columnMappings,
         preservedTargetConfig: t.targetConfig ? { ...t.targetConfig } : undefined,
         preservedRawPayloadColId: rawPayloadColId,
@@ -312,12 +320,15 @@ function toRouteInput(draft: RouteDraft, expectedVersion?: number): MessageRoute
             t.targetKind === t.originalTargetKind &&
             trimmedTargetId === t.originalTargetId,
         )
-        const targetConfig: Record<string, unknown> = {
-          ...(t.preservedTargetConfig ?? {}),
-          ...(t.targetKind === 'table' && t.preservedRawPayloadColId
-            ? { rawPayloadColId: t.preservedRawPayloadColId }
-            : {}),
-        }
+        const targetConfig: Record<string, unknown> =
+          t.targetKind === 'protocol'
+            ? (t.protocolConfig ?? normalizeProtocolTargetConfig(t.preservedTargetConfig))
+            : {
+                ...(t.preservedTargetConfig ?? {}),
+                ...(t.targetKind === 'table' && t.preservedRawPayloadColId
+                  ? { rawPayloadColId: t.preservedRawPayloadColId }
+                  : {}),
+              }
         const hasTargetConfig = Object.keys(targetConfig).length > 0
         return {
           ...(canReuseId && t.existingId ? { id: t.existingId } : {}),
@@ -396,6 +407,8 @@ export function MessagesRoutesView({
   const [formError, setFormError] = useState<string | null>(null)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [discoveredProtocols, setDiscoveredProtocols] = useState<AutomationInventoryItem[]>([])
+  const [scopeConfigVersion, setScopeConfigVersion] = useState(0)
 
   useEffect(() => {
     setFormError(null)
@@ -422,6 +435,28 @@ export function MessagesRoutesView({
   )
 
   const activeScopeInfo = parseScopeKey(draft.scopeKey)
+  const hasProtocolTarget = useMemo(() => draft.targets.some((t) => t.targetKind === 'protocol'), [draft.targets])
+
+  useEffect(() => {
+    if (!hasProtocolTarget || api.hasLegacyCredential || typeof api.discoverAutomation !== 'function') return
+    const controller = new AbortController()
+    const kernelScope: KernelScope = activeScopeInfo.scope
+    void api
+      .discoverAutomation(
+        { scope: kernelScope, ...(activeScopeInfo.projectId ? { scopeId: activeScopeInfo.projectId } : {}), kind: 'protocols' },
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setDiscoveredProtocols(res.items)
+          setScopeConfigVersion(res.configVersion)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDiscoveredProtocols([])
+      })
+    return () => controller.abort()
+  }, [api, hasProtocolTarget, activeScopeInfo.scope, activeScopeInfo.projectId])
   const allowedSourceKinds = useMemo(
     () => allowedSourceKindsForScope(activeScopeInfo.scope),
     [activeScopeInfo.scope],
@@ -598,6 +633,12 @@ export function MessagesRoutesView({
           description: formatScopeBadge(t.scope, t.projectId, projectNames),
         }))
       }
+      case 'protocol':
+        return discoveredProtocols.map((p) => ({
+          value: p.id,
+          label: p.name || p.id,
+          ...(p.version ? { description: `版本 ${p.version}` } : {}),
+        }))
     }
   }
 
@@ -681,6 +722,24 @@ export function MessagesRoutesView({
     setSaving(true)
     setFormError(null)
     try {
+      if (hasProtocolTarget) {
+        const scopeRef = {
+          scope: activeScopeInfo.scope as KernelScope,
+          ...(activeScopeInfo.projectId ? { id: activeScopeInfo.projectId } : {}),
+        }
+        const routeEntry: Record<string, unknown> = {
+          ...payload,
+          id: selectedRoute?.id || `route_${Date.now().toString(36)}`,
+        }
+        await api.applyAutomation({
+          scope: scopeRef,
+          baseVersion: scopeConfigVersion,
+          changes: { routes: [routeEntry] },
+        })
+        toast.success('已提交触发协议路由草案，请前往「配置 · 自动化配置」审批发布。')
+        onRefresh()
+        return
+      }
       if (selectedRoute) {
         const res = await api.updateMessageRoute(selectedRoute.id, payload)
         onRoutesMutated({ updated: res.route })
@@ -816,7 +875,7 @@ export function MessagesRoutesView({
             disabled={saving || isManagedRoute}
           >
             <Save size={13} />
-            {saving ? '保存中…' : selectedRoute ? '保存路由' : '创建路由'}
+            {saving ? '提交中…' : hasProtocolTarget ? '提交配置草案' : selectedRoute ? '保存路由' : '创建路由'}
           </UIButton>
         </div>
       </div>
@@ -829,6 +888,11 @@ export function MessagesRoutesView({
       ) : null}
       <fieldset disabled={isManagedRoute} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
 
+      {hasProtocolTarget ? (
+        <Notice tone="info">
+          包含「触发协议」目标的路由须经自动化配置审批发布；点击「提交配置草案」后可在「配置 · 自动化配置」中预演并批准生效。
+        </Notice>
+      ) : null}
       {formError ? <Notice tone="error">{formError}</Notice> : null}
 
       <div className="messages-form-grid">
@@ -1229,6 +1293,7 @@ export function MessagesRoutesView({
                                   originalTargetId: undefined,
                                   targetKind: nextKind,
                                   targetId: defaultTarget,
+                                  protocolConfig: nextKind === 'protocol' ? normalizeProtocolTargetConfig() : undefined,
                                   preservedColumnMappings: undefined,
                                   preservedTargetConfig: undefined,
                                   preservedRawPayloadColId: undefined,
@@ -1349,6 +1414,21 @@ export function MessagesRoutesView({
                         }
                       />
                     </div>
+                  ) : null}
+                  {tgt.targetKind === 'protocol' ? (
+                    <ProtocolRouteTargetEditor
+                      index={idx}
+                      config={tgt.protocolConfig ?? normalizeProtocolTargetConfig(tgt.preservedTargetConfig)}
+                      disabled={saving}
+                      onChange={(nextCfg) =>
+                        setDraft((cur) => ({
+                          ...cur,
+                          targets: cur.targets.map((item) =>
+                            item.key === tgt.key ? { ...item, protocolConfig: nextCfg } : item,
+                          ),
+                        }))
+                      }
+                    />
                   ) : null}
                   {tgt.targetKind === 'table' ? (
                     <>

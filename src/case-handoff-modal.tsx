@@ -1,6 +1,6 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Briefcase, ExternalLink, Hand, MessageSquarePlus } from 'lucide-react'
+import { Briefcase, ExternalLink, Hand } from 'lucide-react'
 import {
   Badge,
   Input,
@@ -12,25 +12,19 @@ import {
   Textarea,
   UIButton,
 } from '@/components/ui'
-import { casePhaseLabel, caseStatusBadgeVariant, caseStatusLabel } from './case-ledger-panel'
+import { caseStatusBadgeVariant, caseStatusLabel } from './case-detail-modal'
 import { FormField } from './form-controls'
 import type {
+  AutomationInventoryItem,
   Case,
   CaseStatus,
-  DutyAutonomyLevel,
-  DutyProtocol,
   HandoffCaseInput,
+  ScopeRef,
   Session,
   SessionEvent,
 } from './types'
-import {
-  caseStatuses,
-  dutyAutonomyLevelLabels,
-  dutyAutonomyLevels,
-  dutyProtocolLabels,
-  dutyProtocols,
-} from './types'
-import { Button, Modal, Notice, SegmentedControl } from './ui'
+import { caseQueueReasonLabel, caseStatuses, isTerminalCaseStatus } from './types'
+import { Button, Modal, Notice } from './ui'
 import { errorMessage } from './use-platform'
 import './resident-agents.css'
 
@@ -52,57 +46,104 @@ export function sessionNeedsCaseRefresh(
 ): boolean {
   const noticeIds = extractSessionCaseHandoffIds(events)
   if (cases === undefined) return noticeIds.length > 0
-  if (cases.some((item) => item.status !== 'closed')) return true
+  if (cases.some((item) => !isTerminalCaseStatus(item.status))) return true
   if (noticeIds.some((id) => !cases.some((item) => item.id === id))) return true
   return false
 }
 
 export type CaseHandoffModalProps = {
   session: Session
-  upToSequence?: number
   initialObjective?: string
+  protocols?: readonly AutomationInventoryItem[]
+  onLoadProtocols?: (scope: ScopeRef, signal?: AbortSignal) => Promise<AutomationInventoryItem[]>
   onSubmit: (input: HandoffCaseInput) => Promise<Case>
   onClose: () => void
 }
 
 export function CaseHandoffModal({
   session,
-  upToSequence,
   initialObjective = '',
+  protocols: providedProtocols,
+  onLoadProtocols,
   onSubmit,
   onClose,
 }: CaseHandoffModalProps) {
   const formId = useId()
-  const [title, setTitle] = useState(session.title || '后台处理任务')
-  const [protocol, setProtocol] = useState<DutyProtocol>('software-change/v1')
+  const scope: ScopeRef = session.projectId
+    ? { scope: 'project', id: session.projectId }
+    : { scope: 'personal' }
+  const scopeKey = `${scope.scope}:${scope.id ?? ''}`
+
+  const [title, setTitle] = useState(session.title || '后台处理事项')
+  const [protocols, setProtocols] = useState<AutomationInventoryItem[]>(() => [...(providedProtocols ?? [])])
+  const [loadingProtocols, setLoadingProtocols] = useState(Boolean(!providedProtocols && onLoadProtocols))
+  const [protocolId, setProtocolId] = useState(() => providedProtocols?.[0]?.id ?? '')
   const [objective, setObjective] = useState(() => {
     const clean = initialObjective.trim()
     return clean.length > 400 ? `${clean.slice(0, 400)}…` : clean
   })
-  const [gateCommand, setGateCommand] = useState('')
-  const [autonomyLevel, setAutonomyLevel] = useState<DutyAutonomyLevel>('L1')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (providedProtocols) {
+      setProtocols([...providedProtocols])
+      setProtocolId((current) => current || providedProtocols[0]?.id || '')
+      setLoadingProtocols(false)
+      return
+    }
+    if (!onLoadProtocols) {
+      setLoadingProtocols(false)
+      return
+    }
+    const controller = new AbortController()
+    setLoadingProtocols(true)
+    const targetScope: ScopeRef = session.projectId
+      ? { scope: 'project', id: session.projectId }
+      : { scope: 'personal' }
+    void onLoadProtocols(targetScope, controller.signal)
+      .then((items) => {
+        if (controller.signal.aborted) return
+        setProtocols(items)
+        setProtocolId((current) => current || items[0]?.id || '')
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) setError(errorMessage(caught))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingProtocols(false)
+      })
+    return () => controller.abort()
+  }, [providedProtocols, onLoadProtocols, scopeKey, session.projectId])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (busy) return
     const trimmedTitle = title.trim()
+    const trimmedProtocol = protocolId.trim()
+    const trimmedObjective = objective.trim()
     if (!trimmedTitle) {
       setError('请填写事项标题。')
+      return
+    }
+    if (!trimmedProtocol) {
+      setError('请选择已发布的自动化协议。')
+      return
+    }
+    if (!trimmedObjective) {
+      setError('请填写明确的交付目标与验收要求。')
       return
     }
     setBusy(true)
     setError(null)
     try {
       await onSubmit({
-        sessionId: session.id,
-        ...(upToSequence && upToSequence > 0 ? { upToSequence } : {}),
-        protocol,
+        scope,
+        protocolId: trimmedProtocol,
         title: trimmedTitle,
-        ...(objective.trim() ? { objective: objective.trim() } : {}),
-        ...(protocol === 'software-change/v1' && gateCommand.trim() ? { gateCommand: gateCommand.trim() } : {}),
-        autonomyLevel,
+        objective: trimmedObjective,
+        sessionId: session.id,
+        ...(session.workspaceId ? { workspaceId: session.workspaceId } : {}),
       })
       onClose()
     } catch (caught) {
@@ -117,7 +158,7 @@ export function CaseHandoffModal({
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <Notice tone="info">
-          将基于当前对话创建后台事项并在隔离工作区异步执行，不影响当前对话继续交流。
+          将基于当前对话锁定基线并按已发布协议创建后台事项，前台对话可继续交流不受影响。
         </Notice>
 
         <FormField label="事项标题" htmlFor={`${formId}-title`} required>
@@ -136,65 +177,58 @@ export function CaseHandoffModal({
           />
         </FormField>
 
-        <FormField label="处理方式">
-          <SegmentedControl<DutyProtocol>
-            ariaLabel="事项处理方式"
-            value={protocol}
-            options={dutyProtocols.map((item) => ({
-              value: item,
-              label: dutyProtocolLabels[item],
-              disabled: busy,
-            }))}
-            onChange={setProtocol}
-          />
+        <FormField label="执行协议" required>
+          {loadingProtocols ? (
+            <p className="muted-note" role="status">正在读取当前空间已发布的协议…</p>
+          ) : protocols.length > 0 ? (
+            <Select
+              value={protocolId}
+              disabled={busy}
+              onValueChange={(val) => {
+                setProtocolId(val)
+                setError(null)
+              }}
+            >
+              <SelectTrigger aria-label="执行协议">
+                <SelectValue placeholder="选择已发布协议" />
+              </SelectTrigger>
+              <SelectContent>
+                {protocols.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name && item.name !== item.id ? `${item.name} · ${item.id}` : item.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <Notice tone="warning">
+              当前空间尚未发布可用的自动化协议，请先前往「配置 · 自动化配置」发布协议后再转后台处理。
+            </Notice>
+          )}
         </FormField>
 
-        <FormField label="验收目标" htmlFor={`${formId}-objective`}>
+        <FormField label="交付目标" htmlFor={`${formId}-objective`} required>
           <Textarea
             id={`${formId}-objective`}
             rows={3}
+            required
             disabled={busy}
             placeholder="描述期望达成的交付结果与检查标准…"
             value={objective}
-            onChange={(event) => setObjective(event.target.value)}
+            onChange={(event) => {
+              setObjective(event.target.value)
+              setError(null)
+            }}
           />
-        </FormField>
-
-        {protocol === 'software-change/v1' ? (
-          <FormField label="门禁校验命令（可选）" htmlFor={`${formId}-gate`}>
-            <Input
-              id={`${formId}-gate`}
-              className="mono"
-              disabled={busy}
-              placeholder="例如：npm run typecheck && npm run test:run"
-              value={gateCommand}
-              onChange={(event) => setGateCommand(event.target.value)}
-            />
-          </FormField>
-        ) : null}
-
-        <FormField label="执行策略">
-          <Select
-            value={autonomyLevel}
-            disabled={busy}
-            onValueChange={(val) => setAutonomyLevel(val as DutyAutonomyLevel)}
-          >
-            <SelectTrigger aria-label="执行策略">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {dutyAutonomyLevels.map((level) => (
-                <SelectItem key={level} value={level}>
-                  {dutyAutonomyLevelLabels[level]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
         </FormField>
 
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={onClose}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy || !title.trim()}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={busy || loadingProtocols || !title.trim() || !protocolId.trim() || !objective.trim()}
+          >
             <Briefcase size={13} />
             {busy ? '正在转后台…' : '确认转后台处理'}
           </Button>
@@ -209,7 +243,6 @@ export type CaseHandoffInlineCardProps = {
   data: Record<string, unknown>
   liveCase?: Case | null
   onViewCase?: (caseId: string, liveCase?: Case | null) => void
-  onSupplementCase?: (caseId: string, liveCase?: Case | null) => void
   onTakeoverCase?: (caseId: string) => Promise<void>
 }
 
@@ -218,7 +251,6 @@ export function CaseHandoffInlineCard({
   data,
   liveCase = null,
   onViewCase,
-  onSupplementCase,
   onTakeoverCase,
 }: CaseHandoffInlineCardProps) {
   const [takingOver, setTakingOver] = useState(false)
@@ -227,13 +259,14 @@ export function CaseHandoffInlineCard({
   const caseId = liveCase?.id || (typeof data.caseId === 'string' ? data.caseId.trim() : '')
   const rawTitle = liveCase?.title || (typeof data.title === 'string' ? data.title.trim() : '')
   const displayTitle = rawTitle && !rawTitle.startsWith('case_') ? rawTitle : '后台处理事项'
-  const rawStatus = liveCase?.status || (typeof data.status === 'string' ? data.status.trim() : 'ready')
+  const rawStatus = liveCase?.status || (typeof data.status === 'string' ? data.status.trim() : 'queued')
   const status: CaseStatus = (caseStatuses as readonly string[]).includes(rawStatus)
     ? (rawStatus as CaseStatus)
-    : 'ready'
-  const phase = liveCase?.phase || (typeof data.phase === 'string' ? data.phase.trim() : 'implement')
-  const summary = liveCase?.latestReport?.summary || liveCase?.summary || (text?.trim() || '')
-  const isClosed = status === 'closed'
+    : 'queued'
+  const nodeId = liveCase?.nodeId || (typeof data.nodeId === 'string' ? data.nodeId.trim() : '')
+  const queueText = liveCase?.queueReason ? caseQueueReasonLabel(liveCase.queueReason) : ''
+  const summary = queueText || (text?.trim() || '')
+  const isTerminal = isTerminalCaseStatus(status)
 
   async function handleTakeover() {
     if (!caseId || !onTakeoverCase || takingOver) return
@@ -257,7 +290,8 @@ export function CaseHandoffInlineCard({
         </span>
         <div className="case-handoff-card-badges">
           <Badge variant={caseStatusBadgeVariant(status)}>{caseStatusLabel(status)}</Badge>
-          <span className="case-detail-meta-text">{casePhaseLabel(phase)}</span>
+          {nodeId ? <span className="case-detail-meta-text">{nodeId}</span> : null}
+          {liveCase ? <span className="case-detail-meta-text">第 {liveCase.attempt} 轮</span> : null}
         </div>
       </div>
       {summary ? <p className="case-handoff-card-summary">{summary}</p> : null}
@@ -274,17 +308,7 @@ export function CaseHandoffInlineCard({
               <ExternalLink size={13} />查看事项
             </UIButton>
           ) : null}
-          {onSupplementCase ? (
-            <UIButton
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onSupplementCase(caseId, liveCase)}
-            >
-              <MessageSquarePlus size={13} />补充说明
-            </UIButton>
-          ) : null}
-          {!isClosed && onTakeoverCase ? (
+          {!isTerminal && onTakeoverCase ? (
             <UIButton
               type="button"
               variant="ghost"

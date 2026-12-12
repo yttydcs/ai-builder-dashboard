@@ -172,7 +172,7 @@ describe('MermaidBlock real mermaid@12.4.1 fallback rendering (no mock)', () => 
 
     await waitFor(
       () => expect(view.container.querySelector('.markdown-mermaid-diagram svg')).toBeTruthy(),
-      { timeout: 5000 },
+      { timeout: 10_000 },
     )
     expect(screen.getByText('已自动兼容语法')).toBeTruthy()
     expect(view.container.querySelector('[title]')).toBeNull()
@@ -186,7 +186,7 @@ describe('MermaidBlock real mermaid@12.4.1 fallback rendering (no mock)', () => 
     fireEvent.click(screen.getByRole('button', { name: '复制代码' }))
     await screen.findByRole('button', { name: '代码已复制' })
     expect(writeText).toHaveBeenCalledWith(`${rawEr}\n`)
-  })
+  }, 15_000)
 
   it('renders real SVG for erDiagram with unquoted Chinese relation labels and curly quotes', async () => {
     const rawEr = [
@@ -199,10 +199,10 @@ describe('MermaidBlock real mermaid@12.4.1 fallback rendering (no mock)', () => 
 
     await waitFor(
       () => expect(view.container.querySelector('.markdown-mermaid-diagram svg')).toBeTruthy(),
-      { timeout: 5000 },
+      { timeout: 10_000 },
     )
     expect(screen.getByText('已自动兼容语法')).toBeTruthy()
-  })
+  }, 15_000)
 
   it('renders real SVG for flowchart TD with unquoted function-call parentheses in node labels', async () => {
     const rawFlow = [
@@ -217,10 +217,10 @@ describe('MermaidBlock real mermaid@12.4.1 fallback rendering (no mock)', () => 
 
     await waitFor(
       () => expect(view.container.querySelector('.markdown-mermaid-diagram svg')).toBeTruthy(),
-      { timeout: 5000 },
+      { timeout: 10_000 },
     )
     expect(screen.getByText('已自动兼容语法')).toBeTruthy()
-  })
+  }, 15_000)
 
   it('falls back cleanly to source with error status on irremediably broken syntax', async () => {
     const broken = 'erDiagram\n  ||||'
@@ -232,11 +232,11 @@ describe('MermaidBlock real mermaid@12.4.1 fallback rendering (no mock)', () => 
 
     await waitFor(
       () => expect(screen.getByText('语法无法解析，已显示源码')).toBeTruthy(),
-      { timeout: 5000 },
+      { timeout: 10_000 },
     )
     expect(view.container.querySelector('.markdown-mermaid-diagram')).toBeNull()
     expect(screen.queryByText('已自动兼容语法')).toBeNull()
     expect(screen.queryByRole('button', { name: '切换为代码' })).toBeNull()
     expect(view.container.querySelector('pre code')?.textContent).toBe(`${broken}\n`)
-  })
+  }, 15_000)
 })

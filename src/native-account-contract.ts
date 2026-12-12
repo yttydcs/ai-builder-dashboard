@@ -1,3 +1,5 @@
+import { hasControlChars, isPlainObject, isValidRfc3339Timestamp } from './shared/contract-validators'
+
 export type NativeAccountQuota = { id: string; name?: string; usedPercent: number; windowMinutes: number; resetsAt: string }
 export type NativeAccount = {
   status: 'authenticated' | 'signed_out' | 'not_required' | 'unavailable'
@@ -14,26 +16,21 @@ export class NativeAccountContractError extends Error {
 }
 
 function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new NativeAccountContractError()
-  return value as Record<string, unknown>
+  if (!isPlainObject(value)) throw new NativeAccountContractError()
+  return value
 }
 function fields(data: Record<string, unknown>, allowed: readonly string[]) {
   if (Object.keys(data).some(key => !allowed.includes(key))) throw new NativeAccountContractError('原生账号响应含有未声明字段，请更新平台与 Node 后重新读取。')
 }
 function label(value: unknown, maximum: number): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > maximum || [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) throw new NativeAccountContractError()
+  if (typeof value !== 'string' || !value.trim() || value.length > maximum || hasControlChars(value, { rejectDel: true })) throw new NativeAccountContractError()
   return value
 }
 function optionalLabel(value: unknown, maximum: number): string | undefined { return value === undefined || value === '' ? undefined : label(value, maximum) }
 
 function timestamp(value: unknown): string {
   if (typeof value !== 'string') throw new NativeAccountContractError()
-  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value)
-  if (!parts) throw new NativeAccountContractError('原生账号时间格式无效，请重新读取。')
-  const [, year, month, day, hour, minute, second, zone] = parts
-  const leap = +year % 4 === 0 && (+year % 100 !== 0 || +year % 400 === 0)
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  if (+month < 1 || +month > 12 || +day < 1 || +day > days[+month - 1] || +hour > 23 || +minute > 59 || +second > 59 || (zone !== 'Z' && (+zone.slice(1, 3) > 23 || +zone.slice(4) > 59)) || !Number.isFinite(Date.parse(value))) throw new NativeAccountContractError('原生账号时间无效，请重新读取。')
+  if (!isValidRfc3339Timestamp(value, { rejectZero: false })) throw new NativeAccountContractError('原生账号时间无效，请重新读取。')
   return value
 }
 

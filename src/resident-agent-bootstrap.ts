@@ -1,5 +1,5 @@
 import type { PlatformApi } from './api'
-import type { DutyMode, Project, ResidentAgent } from './types'
+import type { Project, ResidentAgent } from './types'
 
 export type BootstrapStandardTeamResult = {
   agents: ResidentAgent[]
@@ -8,37 +8,7 @@ export type BootstrapStandardTeamResult = {
   repairedRoutes: number
 }
 
-export const DEFAULT_INCIDENT_DUTY_NAME = '项目故障诊断'
-
-export function buildProjectIncidentDutyMode(projectId: string): DutyMode {
-  return {
-    enabled: true,
-    protocol: 'incident-recovery/v1',
-    objective: '收到项目故障或严重告警后采集现场快照，完成只读根因定位并输出处置建议',
-    intake: [
-      {
-        sourceKind: 'project_health',
-        sourceRef: projectId,
-        severities: ['error', 'critical'],
-      },
-    ],
-    identity: {
-      activeKeyTemplate: '{eventType}:{subjectKind}:{subjectId}',
-      coalesceSeconds: 60,
-      reopenWindowSeconds: 3600,
-    },
-    execution: {
-      maxAttempts: 3,
-      wakeBudgetPerHour: 6,
-      attemptLeaseSeconds: 900,
-      fallbackTimeoutSeconds: 60,
-    },
-    acceptance: {
-      autonomyLevel: 'L0',
-      observeSeconds: 0,
-    },
-  }
-}
+export const DEFAULT_PROJECT_RESIDENT_NAME = '项目常驻助手'
 
 export async function bootstrapProjectResidentTeam(
   api: Pick<PlatformApi, 'listResidentAgents' | 'createResidentAgent'>,
@@ -62,25 +32,20 @@ export async function bootstrapProjectResidentTeam(
 
   let createdAgents = 0
 
-  const existingIncidentDuty = existingAgents.find(
-    (agent) =>
-      agent.name === DEFAULT_INCIDENT_DUTY_NAME ||
-      agent.mode?.protocol === 'incident-recovery/v1',
-  )
+  const existingDefault = existingAgents.find((agent) => agent.name === DEFAULT_PROJECT_RESIDENT_NAME)
 
-  if (!existingIncidentDuty) {
+  if (!existingDefault) {
     const created = await api.createResidentAgent({
       scope: 'project',
       projectId,
-      name: DEFAULT_INCIDENT_DUTY_NAME,
-      description: '自动归并项目故障与严重告警，采集现场证据并输出只读根因定位',
-      roleKind: 'healer',
+      name: DEFAULT_PROJECT_RESIDENT_NAME,
+      description: '负责项目前台协作、现场诊断与后台事项交接',
+      roleKind: 'specialist',
       instructions:
-        '负责本项目故障诊断。收到异常事项后优先查看现场快照与只读日志，输出根因分析与最小修复建议；涉及代码或线上变更时交由人工确认。',
+        '负责本项目的前台协作与日常排查。遇到需要异步执行、验证与审批的复杂任务时，通过已发布协议交接为后台事项。',
       enabled: true,
       sortOrder: 0,
       defaultWorktree: true,
-      mode: buildProjectIncidentDutyMode(projectId),
       ...basePrefs,
     })
     existingAgents = [...existingAgents.filter((a) => a.id !== created.agent.id), created.agent]

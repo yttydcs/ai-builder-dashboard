@@ -1,3 +1,5 @@
+import { createContractValidators } from './shared/contract-validators'
+
 export type MemoryScope = 'global' | 'project' | 'library'
 export type MemoryStatus = 'active' | 'archived'
 export type MemoryTokenMode = 'read' | 'write'
@@ -280,37 +282,41 @@ export class MemoryContractError extends Error {
   }
 }
 
+const memoryValidators = createContractValidators((message) => new MemoryContractError(message), {
+  trimIdentifier: false,
+  messages: {
+    object: (label) => `${label}无效，请重试。`,
+    string: (label) => `记忆服务返回了无效${label}。`,
+    identifierEmpty: (label) => `记忆服务返回了空的${label}。`,
+    integer: (label) => `记忆服务返回了无效${label}。`,
+    boolean: (label) => `记忆服务返回了无效${label}。`,
+    array: (label) => `记忆服务返回了无效${label}。`,
+  },
+})
+
 function record(value: unknown, label = '记忆数据'): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MemoryContractError(`${label}无效，请重试。`)
-  return value as Record<string, unknown>
+  return memoryValidators.asObject(value, label)
 }
 function text(value: unknown, label = '文本'): string {
-  if (typeof value !== 'string') throw new MemoryContractError(`记忆服务返回了无效${label}。`)
-  return value
+  return memoryValidators.asString(value, label)
 }
 function filled(value: unknown, label = '文本'): string {
-  const result = text(value, label)
-  if (!result.trim()) throw new MemoryContractError(`记忆服务返回了空的${label}。`)
-  return result
+  return memoryValidators.asIdentifier(value, label)
 }
 function optionalText(value: unknown, label = '文本'): string | undefined {
   return value === undefined || value === null || value === '' ? undefined : filled(value, label)
 }
 function integer(value: unknown, label = '数值', minimum = 0): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum) throw new MemoryContractError(`记忆服务返回了无效${label}。`)
-  return value
+  return memoryValidators.asSafeInteger(value, label, minimum)
 }
 function signedInteger(value: unknown, label = '数值'): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new MemoryContractError(`记忆服务返回了无效${label}。`)
-  return value
+  return memoryValidators.asSafeInteger(value, label)
 }
 function boolean(value: unknown, label = '状态'): boolean {
-  if (typeof value !== 'boolean') throw new MemoryContractError(`记忆服务返回了无效${label}。`)
-  return value
+  return memoryValidators.asBoolean(value, label)
 }
 function list(value: unknown, label = '列表'): unknown[] {
-  if (!Array.isArray(value)) throw new MemoryContractError(`记忆服务返回了无效${label}。`)
-  return value
+  return memoryValidators.asArray(value, label)
 }
 function strings(value: unknown, label = '标签'): string[] {
   return list(value, label).map((entry) => filled(entry, label))

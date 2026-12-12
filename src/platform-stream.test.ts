@@ -551,4 +551,67 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(mock.machines).toHaveBeenCalledTimes(initialMachinesCalls + 2)
     expect(mock.sessions).toHaveBeenCalledTimes(initialSessionsCalls + 2)
   })
+
+  it('coalesces overview_changed.hints by kind+id within debounce window without refetching machines/sessions and signals reconnect', async () => {
+    const mock = mockApi()
+    const onOverviewHints = vi.fn()
+    const onStreamReconnect = vi.fn()
+    renderHook(() =>
+      usePlatform(mock.api, 'a', ['a'], false, undefined, {
+        onOverviewHints,
+        onStreamReconnect,
+      }),
+    )
+    await act(async () => {})
+    const socket = MockSocket.instances[0]
+    await act(async () => {
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+    })
+    const machinesBefore = mock.machines.mock.calls.length
+    const sessionsBefore = mock.sessions.mock.calls.length
+
+    await act(async () => {
+      socket.receive({
+        type: 'overview_changed',
+        machines: false,
+        sessions: false,
+        hints: [
+          { kind: 'case', id: 'case_1', seq: 4 },
+          { kind: 'draft', id: 'draft_1', seq: 1 },
+        ],
+      })
+      socket.receive({
+        type: 'overview_changed',
+        machines: false,
+        sessions: false,
+        hints: [
+          { kind: 'case', id: 'case_1', seq: 7 },
+          { kind: 'case', id: 'case_1', seq: 5 },
+        ],
+      })
+      await vi.advanceTimersByTimeAsync(200)
+    })
+
+    expect(mock.machines).toHaveBeenCalledTimes(machinesBefore)
+    expect(mock.sessions).toHaveBeenCalledTimes(sessionsBefore)
+    expect(onOverviewHints).toHaveBeenCalledTimes(1)
+    expect(onOverviewHints).toHaveBeenCalledWith([
+      { kind: 'case', id: 'case_1', seq: 7 },
+      { kind: 'draft', id: 'draft_1', seq: 1 },
+    ])
+
+    // Simulate reconnect
+    await act(async () => {
+      socket.close()
+      await vi.advanceTimersByTimeAsync(1100)
+    })
+    const reconnected = MockSocket.instances[1]
+    expect(reconnected).toBeDefined()
+    await act(async () => {
+      reconnected.open()
+      reconnected.receive({ type: 'ready', protocolVersion: 1 })
+    })
+    expect(onStreamReconnect).toHaveBeenCalledTimes(1)
+  })
 })

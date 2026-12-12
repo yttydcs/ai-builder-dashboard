@@ -1,3 +1,5 @@
+import { createContractValidators } from './shared/contract-validators'
+
 export const tableScopes = ['system', 'project', 'personal'] as const
 export type TableScope = (typeof tableScopes)[number]
 
@@ -436,53 +438,16 @@ export class TableContractError extends Error {
   }
 }
 
-function asObject(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TableContractError(`${label}格式无效。`)
-  }
-  return value as Record<string, unknown>
-}
-
-function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new TableContractError(`${label}格式无效。`)
-  return value
-}
-
-function asOptionalString(value: unknown, label: string): string | undefined {
-  if (value === undefined || value === null || value === '') return undefined
-  return asString(value, label)
-}
-
-function asIdentifier(value: unknown, label: string): string {
-  const text = asString(value, label).trim()
-  if (!text) throw new TableContractError(`${label}缺失。`)
-  return text
-}
-
-function asNumber(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new TableContractError(`${label}格式无效。`)
-  }
-  return value
-}
-
-function asBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== 'boolean') throw new TableContractError(`${label}格式无效。`)
-  return value
-}
-
-function asArray(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) throw new TableContractError(`${label}格式无效。`)
-  return value
-}
-
-function asOneOf<T extends string>(value: unknown, allowed: readonly T[], label: string): T {
-  const text = asString(value, label)
-  if (!(allowed as readonly string[]).includes(text)) {
-    throw new TableContractError(`${label}值不支持。`)
-  }
-  return text as T
-}
+const {
+  asObject,
+  asString,
+  asOptionalString,
+  asIdentifier,
+  asNumber,
+  asBoolean,
+  asArray,
+  asOneOf,
+} = createContractValidators((message) => new TableContractError(message))
 
 export function parseTableSelectOption(value: unknown): TableSelectOption {
   const data = asObject(value, '选项配置')

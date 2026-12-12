@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeviceProfile } from './device-resource-contract'
 import { CaseLedgerPanel } from './case-ledger-panel'
 import { ProjectView } from './project-view'
-import { bootstrapProjectResidentTeam, DEFAULT_INCIDENT_DUTY_NAME } from './resident-agent-bootstrap'
+import { bootstrapProjectResidentTeam, DEFAULT_PROJECT_RESIDENT_NAME } from './resident-agent-bootstrap'
 import { ResidentAgentModal } from './resident-agent-modal'
 import type { Case, CreateResidentAgentInput, InspectResult, Machine, Project, ResidentAgent, Session, WorkspaceProbeResponse } from './types'
 
@@ -111,7 +111,7 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
     fireEvent.click(screen.getByRole('combobox', { name: /测试 K8s 集群 权限档位/ }))
     fireEvent.click(screen.getByRole('option', { name: '允许自动执行' }))
 
-    fireEvent.click(screen.getByRole('button', { name: '创建常驻职责' }))
+    fireEvent.click(screen.getByRole('button', { name: '创建常驻智能体' }))
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
@@ -126,75 +126,31 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('supports five-question autonomous duty mode configuration and 7-day historical dry-run preview', async () => {
+  it('supports explicit automationScopes on personal router resident without legacy duty mode form', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
-    const onDryRunCases = vi.fn().mockResolvedValue({
-      sinceHours: 168,
-      scannedEvents: 120,
-      matchedEvents: 18,
-      casesCreated: 2,
-      mergedOccurrences: 16,
-      estimatedWakes: 3,
-      humanInterrupts: 1,
-      sampleCases: [
-        {
-          activeKey: 'script.run.failed:script:scr_1',
-          title: '健康巡检脚本失败',
-          occurrences: 14,
-          estimatedWakes: 2,
-          severity: 'error',
-        },
-      ],
-    })
 
     render(
       <ResidentAgentModal
-        scope="project"
-        projectId="proj_1"
-        projectName="AI Builder"
+        scope="personal"
         siblingAgents={[]}
         machines={[sampleMachine]}
-        onDryRunCases={onDryRunCases}
         onClose={vi.fn()}
         onSubmit={onSubmit}
       />,
     )
 
-    fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '故障值班' } })
+    expect(screen.queryByRole('switch', { name: /开启自动值班/ })).toBeNull()
+    fireEvent.change(screen.getByLabelText(/名称/), { target: { value: '个人总管' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: '允许跨项目委派后台事项' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '允许起草与预演自动化配置' }))
 
-    // Enable autonomous duty mode
-    fireEvent.click(screen.getByRole('switch', { name: /开启自动值班/ }))
-
-    // Switch protocol to software-change/v1 (pure 4-char Chinese label)
-    fireEvent.click(screen.getByRole('button', { name: '代码变更' }))
-    expect(screen.getByLabelText('受保护测试路径')).toBeTruthy()
-    expect(document.body.textContent).not.toContain('(L1)')
-    expect(document.body.textContent).not.toContain('(software-change/v1)')
-
-    // Enable independent review
-    fireEvent.click(screen.getByRole('switch', { name: /启用独立审查/ }))
-    fireEvent.change(screen.getByLabelText('运行边界与约束'), {
-      target: { value: '单实例服务，所有输入由入口统一校验' },
-    })
-
-    // Trigger 7-day historical replay
-    fireEvent.click(screen.getByRole('button', { name: '回放近 7 天事件' }))
-    await waitFor(() => expect(onDryRunCases).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('健康巡检脚本失败')).toBeTruthy()
-    expect(screen.getByText(/累计 14 次/)).toBeTruthy()
-
-    // Submit form
-    fireEvent.click(screen.getByRole('button', { name: '创建常驻职责' }))
+    fireEvent.click(screen.getByRole('button', { name: '创建常驻智能体' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
-      name: '故障值班',
-      mode: {
-        enabled: true,
-        protocol: 'software-change/v1',
-        acceptance: {
-          operationalEnvelope: '单实例服务，所有输入由入口统一校验',
-        },
-      },
+      scope: 'personal',
+      name: '个人总管',
+      roleKind: 'router',
+      automationScopes: ['project_delegate', 'automation_config'],
     })
   })
 
@@ -347,60 +303,9 @@ describe('ResidentAgentModal upgraded controls & duty mode', () => {
     expect(document.querySelector('.field-help-trigger')).toBeNull()
   })
 
-  it('renders readable fallback labels for saved snapshot/verify scripts and fallback channel before lists load', () => {
-    const editingAgent: ResidentAgent = {
-      id: 'agt_saved_duty',
-      scope: 'project',
-      projectId: 'proj_1',
-      ownerId: 'user_1',
-      name: '值班职责',
-      roleKind: 'healer',
-      enabled: true,
-      sortOrder: 0,
-      epoch: 1,
-      mode: {
-        enabled: true,
-        protocol: 'incident-recovery/v1',
-        execution: {
-          snapshotScriptId: 'scr_snap_1',
-          fallbackChannelId: 'ch_feishu_ops',
-        },
-        acceptance: {
-          verifyScriptId: 'scr_verify_1',
-          autonomyLevel: 'L0',
-        },
-      },
-      createdAt: '2026-12-10T00:00:00Z',
-      updatedAt: '2026-12-10T00:00:00Z',
-    }
-
-    render(
-      <ResidentAgentModal
-        scope="project"
-        projectId="proj_1"
-        editingAgent={editingAgent}
-        siblingAgents={[editingAgent]}
-        machines={[sampleMachine]}
-        scripts={[]}
-        channels={[]}
-        onClose={vi.fn()}
-        onSubmit={vi.fn().mockResolvedValue(undefined)}
-      />,
-    )
-
-    const snapTrigger = screen.getByRole('combobox', { name: '前置现场快照脚本' })
-    const chanTrigger = screen.getByRole('combobox', { name: '超时直通告警渠道' })
-    const verifyTrigger = screen.getByRole('combobox', { name: '验收探测脚本' })
-    expect(snapTrigger.textContent).toContain('已关联脚本')
-    expect(chanTrigger.textContent).toContain('已关联通知渠道')
-    expect(verifyTrigger.textContent).toContain('已关联脚本')
-    expect(snapTrigger.textContent).not.toContain('scr_snap_1')
-    expect(chanTrigger.textContent).not.toContain('ch_feishu_ops')
-    expect(verifyTrigger.textContent).not.toContain('scr_verify_1')
-  })
 })
 
-describe('CaseLedgerPanel & ProjectView duties', () => {
+describe('CaseLedgerPanel & ProjectView cases', () => {
   const sampleProject: Project = {
     id: 'proj_1',
     name: 'AI Builder',
@@ -412,112 +317,115 @@ describe('CaseLedgerPanel & ProjectView duties', () => {
 
   const sampleCase: Case = {
     id: 'case_101',
-    scope: 'project',
-    projectId: 'proj_1',
-    ownerId: 'user_1',
-    agentId: 'agt_1',
-    modeVersion: 1,
-    protocol: 'software-change/v1',
-    activeKey: 'fix:scroll',
     title: '修复切换标签页滚动跳动',
-    summary: '已修复并补充回归单测',
-    status: 'awaiting_accept',
-    phase: 'deliver',
-    severity: 'warning',
-    occurrences: 4,
-    firstSeenAt: '2026-12-10T10:00:00Z',
-    lastSeenAt: '2026-12-10T10:30:00Z',
-    originKind: 'session',
-    originRef: 'sess_origin',
-    candidateBranch: 'aib/case_101',
-    latestReport: {
-      outcome: 'candidate_ready',
-      summary: '所有门禁测试通过，等待一键验收',
-      blockingFindings: [
-        { category: 'regression', claim: '窄屏工具栏溢出', reproduction: 'npx vitest run src/layout.test.tsx' },
-      ],
-      advisoryFindings: [
-        { category: 'defensive_suggestion', claim: '建议给内部函数增加空指针兜底', effectiveStatus: 'advisory', downgradeReason: '未提供复现路径，已自动降级为参考建议' },
-      ],
-    },
-    attemptSeq: 2,
-    reviewRound: 1,
-    reopenCount: 0,
-    version: 5,
-    createdAt: '2026-12-10T10:00:00Z',
+    scope: { scope: 'project', id: 'proj_1' },
+    status: 'waiting_human',
+    nodeId: 'review',
+    attempt: 2,
+    queueReason: '',
+    lastSeq: 6,
     updatedAt: '2026-12-10T10:30:00Z',
+    sourceSessionId: 'sess_origin',
   }
 
-  it('displays active cases, blocking vs filtered advisory findings, and supports decide & takeover actions', async () => {
+  it('displays active cases, Fact vs Claim timeline, DecisionPacket options, and takeover actions', async () => {
     const onLoadCaseDetail = vi.fn().mockResolvedValue({
       case: sampleCase,
-      links: [],
-      timeline: [
-        { id: 'ev_1', sourceId: 'src', summary: '启动异构审查并通过门禁', payload: {}, hopCount: 0, circuitBroken: false, createdAt: '2026-12-10T10:25:00Z' },
-      ],
-    })
-    const onDecideCase = vi.fn().mockImplementation(async (_id, input: { action: string }) => ({
-      ...sampleCase,
-      status: input.action === 'accept' ? 'closed' : 'ready',
-      version: 6,
-    }))
-    const onTakeoverCase = vi.fn().mockResolvedValue({
-      case: { ...sampleCase, status: 'waiting_human' },
-      session: {
-        id: 'sess_takeover_1',
-        machineId: 'machine_1',
-        harnessId: 'codex',
-        cwd: '/srv',
-        title: '接管：修复切换标签页滚动跳动',
-        status: 'idle',
-        capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
-        createdAt: '2026-12-10T10:35:00Z',
-        updatedAt: '2026-12-10T10:35:00Z',
+      protocolId: 'code-change/v1',
+      protocolHash: 'a'.repeat(64),
+      configVersion: 2,
+      children: [],
+      dependsOn: [],
+      integrationBranch: 'aib/case-case_101',
+      decisionPacket: {
+        id: 'case_101:6',
+        caseId: 'case_101',
+        attempt: 2,
+        nodeId: 'review',
+        expectedSeq: 6,
+        reason: '批准已验收的提交？',
+        facts: [{ seq: 5, kind: 'script_exit', label: '单测校验', value: 0 }],
+        options: [
+          { id: 'approve', label: '批准确认', description: '确认本轮验收通过' },
+          { id: 'reject', label: '打回修改', description: '结束本轮' },
+        ],
+        status: 'pending',
       },
     })
-    const onOpenSession = vi.fn()
+    const onLoadCaseEvents = vi.fn().mockResolvedValue({
+      items: [
+        {
+          caseId: 'case_101',
+          seq: 4,
+          attempt: 2,
+          type: 'case.claim_recorded',
+          idempotencyKey: 'k4',
+          payloadHash: '0'.repeat(64),
+          actor: { kind: 'session', id: 's_w1' },
+          payload: { summary: '已修复标签页滚动问题', candidateCommit: 'abcdef123456' },
+          recordedAt: '2026-12-10T10:20:00Z',
+        },
+        {
+          caseId: 'case_101',
+          seq: 5,
+          attempt: 2,
+          type: 'case.fact_recorded',
+          idempotencyKey: 'k5',
+          payloadHash: '1'.repeat(64),
+          actor: { kind: 'node', id: 'm1' },
+          payload: { kind: 'script_exit', nodeId: 'verify', values: { exitCode: 0 } },
+          recordedAt: '2026-12-10T10:25:00Z',
+        },
+      ],
+      nextAfterSeq: 5,
+    })
+    const onDecideCase = vi.fn().mockResolvedValue({ caseId: 'case_101', seq: 7, status: 'succeeded' })
+    const onTakeoverCase = vi.fn().mockResolvedValue({
+      caseId: 'case_101',
+      seq: 8,
+      status: 'blocked',
+      workspaceId: 'ws_1',
+      branch: 'aib/case-case_101',
+      candidate: 'abcdef123456',
+    })
 
     render(
       <CaseLedgerPanel
         cases={[sampleCase]}
         onLoadCaseDetail={onLoadCaseDetail}
+        onLoadCaseEvents={onLoadCaseEvents}
         onDecideCase={onDecideCase}
         onTakeoverCase={onTakeoverCase}
-        onOpenSession={onOpenSession}
       />,
     )
 
     expect(screen.getByText('修复切换标签页滚动跳动')).toBeTruthy()
-    expect(screen.getByText('累计 4 次')).toBeTruthy()
-    expect(screen.getByText('待验收')).toBeTruthy()
+    expect(screen.getByText('第 2 轮')).toBeTruthy()
+    expect(screen.getByText('待确认')).toBeTruthy()
 
-    // Open detail modal
     fireEvent.click(screen.getByRole('listitem'))
     await waitFor(() => expect(onLoadCaseDetail).toHaveBeenCalledWith('case_101', expect.any(AbortSignal)))
-    expect(screen.getByText('参考建议')).toBeTruthy()
-    expect(screen.getByText('阻断问题')).toBeTruthy()
-    expect(screen.getByText('不阻断')).toBeTruthy()
-    expect(screen.getByText('建议给内部函数增加空指针兜底')).toBeTruthy()
-    expect(screen.getByText('窄屏工具栏溢出')).toBeTruthy()
+    expect(await screen.findByText('批准已验收的提交？')).toBeTruthy()
+    expect(screen.getByText('已修复标签页滚动问题')).toBeTruthy()
+    expect(screen.getByText('退出码：0（正常退出）')).toBeTruthy()
 
-    // Test reject with note
-    fireEvent.change(screen.getByLabelText('批注或补充说明'), { target: { value: '请顺手修复窄屏换行问题' } })
+    fireEvent.change(screen.getByLabelText('操作备注（选填）'), { target: { value: '验收通过' } })
     fireEvent.click(screen.getByRole('button', { name: '打回修改' }))
     await waitFor(() =>
       expect(onDecideCase).toHaveBeenCalledWith('case_101', {
-        action: 'reject',
-        note: '请顺手修复窄屏换行问题',
-        expectedVersion: 5,
+        packetId: 'case_101:6',
+        expectedSeq: 6,
+        optionId: 'reject',
+        comment: '验收通过',
       }),
     )
 
-    // Test takeover opens the returned session
     fireEvent.click(screen.getByRole('button', { name: '人工接管' }))
     await waitFor(() => expect(onTakeoverCase).toHaveBeenCalledWith('case_101'))
-    expect(onOpenSession).toHaveBeenCalledWith('sess_takeover_1')
+    expect(await screen.findByText(/已停止自动执行并转交人工接管/)).toBeTruthy()
   })
 
-  it('shows single-slot duty bootstrap and renders project cases on overview tab', async () => {
+  it('renders project cases on overview tab and resident rollover on settings tab', async () => {
     const onBootstrapResidentTeam = vi.fn().mockResolvedValue(undefined)
     const onCreateResidentAgent = vi.fn()
     const onRolloverResidentAgent = vi.fn()
@@ -548,11 +456,9 @@ describe('CaseLedgerPanel & ProjectView duties', () => {
       />,
     )
 
-    // Overview tab immediately surfaces active project cases
     expect(screen.getByText('后台事项')).toBeTruthy()
     expect(screen.getByText('修复切换标签页滚动跳动')).toBeTruthy()
 
-    // Settings tab shows single-slot bootstrap button
     fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
     const bootstrapBtn = screen.getByRole('button', { name: '一键开启故障值班' })
     fireEvent.click(bootstrapBtn)
@@ -564,13 +470,12 @@ describe('CaseLedgerPanel & ProjectView duties', () => {
         scope: 'project',
         projectId: 'proj_1',
         ownerId: 'user_1',
-        name: DEFAULT_INCIDENT_DUTY_NAME,
-        roleKind: 'healer',
+        name: DEFAULT_PROJECT_RESIDENT_NAME,
+        roleKind: 'specialist',
         enabled: true,
         sortOrder: 0,
         epoch: 2,
         circuitBroken: true,
-        waitingHumanCaseCount: 1,
         createdAt: '2026-12-07T00:01:00Z',
         updatedAt: '2026-12-07T00:01:00Z',
       },
@@ -602,10 +507,9 @@ describe('CaseLedgerPanel & ProjectView duties', () => {
       />,
     )
 
-    expect(screen.getByText(DEFAULT_INCIDENT_DUTY_NAME)).toBeTruthy()
+    expect(screen.getByText(DEFAULT_PROJECT_RESIDENT_NAME)).toBeTruthy()
     expect(screen.getByText('已熔断')).toBeTruthy()
-    expect(screen.getByText('待确认')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: `为 ${DEFAULT_INCIDENT_DUTY_NAME} 换新上下文` }))
+    fireEvent.click(screen.getByRole('button', { name: `为 ${DEFAULT_PROJECT_RESIDENT_NAME} 换新上下文` }))
     expect(onRolloverResidentAgent).toHaveBeenCalledWith(team[0])
   })
 
@@ -627,8 +531,8 @@ describe('CaseLedgerPanel & ProjectView duties', () => {
       scope: 'project',
       projectId: 'proj_1',
       ownerId: 'user_1',
-      name: DEFAULT_INCIDENT_DUTY_NAME,
-      roleKind: 'healer',
+      name: DEFAULT_PROJECT_RESIDENT_NAME,
+      roleKind: 'specialist',
       enabled: true,
       sortOrder: 0,
       epoch: 3,
@@ -660,12 +564,12 @@ describe('CaseLedgerPanel & ProjectView duties', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '执行与设备' }))
     expect(screen.queryByRole('button', { name: /常驻总控会话/ })).toBeNull()
-    expect(screen.getByText(`已自动跟随主常驻节点「${DEFAULT_INCIDENT_DUTY_NAME}」活跃会话（第 3 代）`)).toBeTruthy()
+    expect(screen.getByText(`已自动跟随主常驻节点「${DEFAULT_PROJECT_RESIDENT_NAME}」活跃会话（第 3 代）`)).toBeTruthy()
   })
 })
 
-describe('bootstrapProjectResidentTeam single-slot incident duty preset', () => {
-  it('creates one incident-recovery duty agent without legacy manual routeKey routes and is idempotent on retry', async () => {
+describe('bootstrapProjectResidentTeam clean foreground resident preset', () => {
+  it('creates one clean foreground resident without legacy duty mode and is idempotent on retry', async () => {
     const storedAgents: ResidentAgent[] = []
     let seq = 0
 
@@ -684,8 +588,6 @@ describe('bootstrapProjectResidentTeam single-slot incident duty preset', () => 
           enabled: input.enabled ?? true,
           sortOrder: input.sortOrder ?? 0,
           defaultWorktree: input.defaultWorktree,
-          mode: input.mode ?? undefined,
-          modeVersion: input.mode ? 1 : 0,
           epoch: 1,
           createdAt: '2026-12-07T00:00:00Z',
           updatedAt: '2026-12-07T00:00:00Z',
@@ -697,21 +599,8 @@ describe('bootstrapProjectResidentTeam single-slot incident duty preset', () => 
 
     const first = await bootstrapProjectResidentTeam(mockApi, { id: 'proj_1' })
     expect(first.createdAgents).toBe(1)
-    expect(first.createdRoutes).toBe(0)
-    expect(first.repairedRoutes).toBe(0)
     expect(storedAgents).toHaveLength(1)
-    expect(storedAgents[0].name).toBe(DEFAULT_INCIDENT_DUTY_NAME)
-    expect(storedAgents[0].mode).toMatchObject({
-      enabled: true,
-      protocol: 'incident-recovery/v1',
-      intake: [
-        {
-          sourceKind: 'project_health',
-          sourceRef: 'proj_1',
-          severities: ['error', 'critical'],
-        },
-      ],
-    })
+    expect(storedAgents[0].name).toBe(DEFAULT_PROJECT_RESIDENT_NAME)
 
     const second = await bootstrapProjectResidentTeam(mockApi, { id: 'proj_1' })
     expect(second.createdAgents).toBe(0)

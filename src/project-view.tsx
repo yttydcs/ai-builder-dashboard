@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowUpRight, BookOpen, Check, ChevronRight, Clock, Cloud, Copy, CornerLeftUp, Cpu, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, KeyRound, Layers, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Sparkles, Terminal, Ticket, Trash2, UserMinus } from 'lucide-react'
-import type { Case, CaseDetailResponse, CreatedInvitation, CreateProjectInput, DecideCaseInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
-import { dutyProtocolLabels, residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
+import type { Case, CaseActionResult, CaseDetailResponse, CaseEventsResponse, CaseTakeoverResult, CreatedInvitation, CreateProjectInput, DecideCaseInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
 import { CaseLedgerPanel } from './case-ledger-panel'
 import { buildResidentAgentTree, flattenResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
 import type { MemoryLibrary, MemoryScope, MemoryScopeInfo } from './memory-contract'
@@ -102,10 +102,12 @@ type ProjectViewProps = {
   projectCasesError?: string | null
   onRefreshCases?: () => void
   onLoadCaseDetail?: (caseId: string, signal?: AbortSignal) => Promise<CaseDetailResponse>
-  onDecideCase?: (caseId: string, input: DecideCaseInput) => Promise<Case>
-  onTakeoverCase?: (caseId: string) => Promise<{ case: Case; session: Session }>
+  onLoadCaseEvents?: (caseId: string, afterSeq: number, signal?: AbortSignal) => Promise<CaseEventsResponse>
+  onDecideCase?: (caseId: string, input: DecideCaseInput) => Promise<CaseActionResult>
+  onRetryCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
+  onCancelCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
+  onTakeoverCase?: (caseId: string) => Promise<CaseTakeoverResult>
   onOpenCaseSession?: (sessionId: string) => void
-  onOpenScriptRun?: (runId: string, title?: string) => void
   onCaseUpdated?: (updated: Case) => void
 }
 
@@ -508,10 +510,12 @@ function ProjectViewInner({
   projectCasesError = null,
   onRefreshCases,
   onLoadCaseDetail,
+  onLoadCaseEvents,
   onDecideCase,
+  onRetryCase,
+  onCancelCase,
   onTakeoverCase,
   onOpenCaseSession,
-  onOpenScriptRun,
   onCaseUpdated,
 }: ProjectViewProps) {
   const toast = useToast()
@@ -2101,7 +2105,10 @@ function ProjectViewInner({
                   canDecide={canCreateSession}
                   onRefresh={onRefreshCases}
                   onLoadCaseDetail={onLoadCaseDetail}
+                  onLoadCaseEvents={onLoadCaseEvents}
                   onDecideCase={onDecideCase}
+                  onRetryCase={onRetryCase}
+                  onCancelCase={onCancelCase}
                   onTakeoverCase={onTakeoverCase}
                   onOpenSession={(sessionId) => {
                     if (onOpenCaseSession) {
@@ -2111,7 +2118,6 @@ function ProjectViewInner({
                     const matched = sessions.find((s) => s.id === sessionId)
                     if (matched) onOpenSession?.(matched)
                   }}
-                  onOpenScriptRun={onOpenScriptRun}
                   onCaseUpdated={onCaseUpdated}
                 />
               ) : null}
@@ -2599,15 +2605,12 @@ function ProjectViewInner({
                                 {agent.circuitBroken ? (
                                   <span className="resident-alert-tag is-broken">已熔断</span>
                                 ) : null}
-                                {(agent.waitingHumanCaseCount ?? 0) > 0 ? (
-                                  <span className="resident-alert-tag is-waiting">待确认</span>
-                                ) : null}
                                 {!agent.enabled ? <span className="resident-paused-tag">已暂停</span> : null}
                               </div>
                               <span className="project-resident-sub">
                                 {[
                                   agent.description || residentAgentRoleKindLabels[agent.roleKind],
-                                  agent.mode?.enabled ? dutyProtocolLabels[agent.mode.protocol] : residentAgentRoleKindShortLabels[agent.roleKind],
+                                  residentAgentRoleKindShortLabels[agent.roleKind],
                                   `第 ${agent.epoch} 代`,
                                   agent.defaultWorktree ? '工作区隔离' : null,
                                 ]

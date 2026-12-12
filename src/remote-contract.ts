@@ -1,3 +1,5 @@
+import { hasControlChars, isPlainObject, isValidRfc3339Timestamp } from './shared/contract-validators'
+
 export type RemoteSettings = { deviceId: string; version: number; executorMachineId?: string; sshHostKeyFingerprint?: string }
 export type HostKeyChallenge = { id: string; fingerprint: string; previousFingerprint?: string; host: string; port: number; expiresAt: string }
 export type PodTarget = { namespace: string; podName: string; podUid: string; container: string }
@@ -19,16 +21,14 @@ export type RemoteQueryResult = { sampledAt: string; partial: boolean; nextConti
 export type RemoteActionResult = { accepted: true; target: WorkloadTarget; replicas?: number }
 export type RemoteOperation = { id: string; deviceId: string; kind: string; status: 'pending' | 'succeeded' | 'failed' | 'unknown' | 'expired'; createdAt: string; updatedAt: string; result?: RemoteQueryResult | RemoteActionResult; error?: string; errorCode?: string; hostKeyChallenge?: HostKeyChallenge }
 export class RemoteContractError extends Error { constructor(message = '远程资源响应无效，请重新读取。') { super(message); this.name = 'RemoteContractError' } }
-export function remoteObject(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RemoteContractError(); return value as Record<string, unknown> }
-export function remoteText(value: unknown, max = 256): string { if (typeof value !== 'string' || !value.trim() || [...value].length > max || [...value].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) throw new RemoteContractError(); return value }
+export function remoteObject(value: unknown): Record<string, unknown> { if (!isPlainObject(value)) throw new RemoteContractError(); return value }
+export function remoteText(value: unknown, max = 256): string { if (typeof value !== 'string' || !value.trim() || [...value].length > max || hasControlChars(value, { rejectDel: true })) throw new RemoteContractError(); return value }
 export function remoteId(value: unknown): string { const id = remoteText(value, 128); if (!/^[A-Za-z0-9_.-]+$/.test(id) || id === '.' || id === '..') throw new RemoteContractError(); return id }
 export function remoteInteger(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number { if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) throw new RemoteContractError(); return value }
 function boolean(value: unknown): boolean { if (typeof value !== 'boolean') throw new RemoteContractError(); return value }
 function timestamp(value: unknown): string {
-  const result = remoteText(value, 40), parts = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/.exec(result)
-  if (!parts || !Number.isFinite(Date.parse(result)) || Date.parse(result) === Date.parse('0001-01-01T00:00:00Z')) throw new RemoteContractError()
-  const [, year, month, day, hour, minute, second, zone] = parts, leap = +year % 4 === 0 && (+year % 100 !== 0 || +year % 400 === 0), days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  if (+month < 1 || +month > 12 || +day < 1 || +day > days[+month - 1] || +hour > 23 || +minute > 59 || +second > 59 || zone !== 'Z' && (+zone.slice(1, 3) > 23 || +zone.slice(4) > 59)) throw new RemoteContractError()
+  const result = remoteText(value, 40)
+  if (!isValidRfc3339Timestamp(result)) throw new RemoteContractError()
   return result
 }
 function choice<T extends string>(value: unknown, values: readonly T[]): T { if (!values.includes(value as T)) throw new RemoteContractError(); return value as T }

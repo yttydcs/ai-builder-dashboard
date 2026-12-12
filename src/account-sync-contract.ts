@@ -1,3 +1,4 @@
+import { isPlainObject } from './shared/contract-validators'
 import {
   accountAuthKinds,
   accountSyncStrategies,
@@ -334,8 +335,8 @@ export class AccountSyncContractError extends Error {
 }
 
 function asObject(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AccountSyncContractError()
-  return value as Record<string, unknown>
+  if (!isPlainObject(value)) throw new AccountSyncContractError()
+  return value
 }
 function asString(value: unknown): string {
   if (typeof value !== 'string') throw new AccountSyncContractError()

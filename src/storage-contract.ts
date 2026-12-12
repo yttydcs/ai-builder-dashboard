@@ -1,3 +1,5 @@
+import { createContractValidators } from './shared/contract-validators'
+
 export type StorageScope = 'global' | 'personal'
 export type VolumeKind = 'allocated_home' | 'personal_volume' | 'project_shared' | 'global_root'
 
@@ -225,25 +227,22 @@ export class StorageContractError extends Error {
   }
 }
 
-function record(value: unknown, field: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new StorageContractError(field)
-  return value as Record<string, unknown>
-}
-
-function text(value: unknown, field: string): string {
-  if (typeof value !== 'string') throw new StorageContractError(field)
-  return value
-}
-
-function flag(value: unknown, field: string): boolean {
-  if (typeof value !== 'boolean') throw new StorageContractError(field)
-  return value
-}
-
-function count(value: unknown, field: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) throw new StorageContractError(field)
-  return value
-}
+const storageField = (field: string) => field
+const {
+  asObject: record,
+  asString: text,
+  asBoolean: flag,
+  asNonNegativeInt: count,
+  asArray: storageArray,
+} = createContractValidators((field) => new StorageContractError(field), {
+  messages: {
+    object: storageField,
+    string: storageField,
+    boolean: storageField,
+    integer: storageField,
+    array: storageField,
+  },
+})
 
 function choice<const T extends string>(value: unknown, field: string, values: readonly T[]): T {
   const match = values.find(option => option === value)
@@ -258,8 +257,7 @@ function optional<T>(value: unknown, field: string, parse: (value: unknown, fiel
 function list<T>(value: unknown, field: string, parse: (value: unknown, field: string) => T): T[] {
   // Go nil slices are serialized as null.
   if (value === null) return []
-  if (!Array.isArray(value)) throw new StorageContractError(field)
-  return value.map(item => parse(item, field))
+  return storageArray(value, field).map(item => parse(item, field))
 }
 
 function identity(data: Record<string, unknown>) {

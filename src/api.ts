@@ -1,9 +1,4 @@
 import {
-  caseOriginKinds,
-  caseStatuses,
-  dutyAutonomyLevels,
-  dutyIntakeSourceKinds,
-  dutyProtocols,
   machineUpdateStates,
   nodeSelfUpdateModes,
   nodeUpdateChannels,
@@ -12,6 +7,59 @@ import {
   residentAgentScopes,
   sessionStatuses,
 } from './types'
+import {
+  KernelContractError,
+  parseAutomationDraft,
+  parseAutomationDraftDetail,
+  parseAutomationDraftListResponse,
+  parseAutomationInventory,
+  parseAutomationReleaseListResponse,
+  parseAutomationReleaseResult,
+  parseAutomationSimulation,
+  parseAutomationValidation,
+  parseCaseActionResult,
+  parseCaseCard,
+  parseCaseDelegationResult,
+  parseCaseDetailResponse,
+  parseCaseEventsResponse,
+  parseCaseInboxListResponse,
+  parseCaseListResponse,
+  parseCaseTakeoverResult,
+  parseVisibleProjectsResponse,
+} from './kernel-contract'
+import type {
+  AutomationDiscoverKind,
+  AutomationDraft,
+  AutomationDraftDecisionInput,
+  AutomationDraftDetail,
+  AutomationDraftInput,
+  AutomationDraftListResponse,
+  AutomationDraftStatus,
+  AutomationDryRunInput,
+  AutomationInventory,
+  AutomationReleaseListResponse,
+  AutomationReleaseResult,
+  AutomationRollbackInput,
+  AutomationSimulation,
+  AutomationValidation,
+  Case,
+  CaseActionResult,
+  CaseDelegationInput,
+  CaseDelegationResult,
+  CaseDetailResponse,
+  CaseEventsResponse,
+  CaseInboxListResponse,
+  CaseListResponse,
+  CaseTakeoverResult,
+  CreateCaseInput,
+  CreateChildCaseInput,
+  DecideCaseInput,
+  HandoffCaseInput,
+  KernelScope,
+  ListCasesParams,
+  UpdateMachineCaseLabelsInput,
+  VisibleProject,
+} from './kernel-contract'
 import { NativeAccountContractError, parseNativeAccountInspection } from './native-account-contract'
 import { authTransactionId, openAuthSync } from './auth-sync'
 import { parseAssetResponse, parseAssets, parseConfigurationDetail, parseConfigurationResponse, parseConfigurations, parseResourceDeleted, ResourceContractError } from './resource-contract'
@@ -117,7 +165,6 @@ import type {
 } from './memory-contract'
 import { parseSyncOperation } from './resource-sync-contract'
 import {
-  eventSeverities,
   MessageContractError,
   parseChannelSendRecord,
   parseEmailActionConfirmResult,
@@ -152,7 +199,6 @@ import type {
   EmailActionPreview,
   EmitEventInput,
   EventDelivery,
-  EventSeverity,
   EventSource,
   EventSourcePermissions,
   EventSubscription,
@@ -247,7 +293,7 @@ import type {
   WorkspaceDiffResponse,
   WorkspaceMergeBackResult,
 } from './workspace-contract'
-import type { AccountInput, AuthResponse, AuthStatus, Capabilities, Case, CaseDetailResponse, CaseDryRunInput, CaseDryRunResult, CaseDryRunSample, CaseFinding, CaseLink, CaseReport, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, DecideCaseInput, DutyAcceptanceConfig, DutyExecutionConfig, DutyIdentityConfig, DutyIntakeRule, DutyMode, GitDiffFile, GitDiffResponse, HandoffCaseInput, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, ListCasesParams, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -473,6 +519,12 @@ export function parseMachine(value: unknown): Machine {
     : oneOf(data.updateStatus, machineUpdateStates, '节点更新状态')
   const updateTargetVersion = nonEmptyOptionalString(data.updateTargetVersion, '节点目标版本')
   const updateError = nonEmptyOptionalString(data.updateError, '节点更新错误')
+  const caseLabels = data.caseLabels === undefined || data.caseLabels === null
+    ? undefined
+    : array(data.caseLabels, '机器调度标签').map((item) => string(item, '调度标签'))
+  const caseExecutionVersion = data.caseExecutionVersion === undefined || data.caseExecutionVersion === null
+    ? undefined
+    : number(data.caseExecutionVersion, '自动化执行协议版本')
   return {
     ...(relay ? { remoteRelay: { connected: relay.connected as boolean, protocolVersion: 1 as const } } : {}),
     ...(kind === undefined ? {} : { kind }),
@@ -503,6 +555,8 @@ export function parseMachine(value: unknown): Machine {
     lastSeen: string(data.lastSeen, '心跳'),
     online: boolean(data.online, '在线'),
     revoked: boolean(data.revoked, '撤销'),
+    ...(caseLabels === undefined ? {} : { caseLabels }),
+    ...(caseExecutionVersion === undefined ? {} : { caseExecutionVersion }),
     ...(data.resourceSync === undefined ? {} : { resourceSync: boolean(data.resourceSync, '资源同步能力') }),
     ...(data.accountSync === undefined ? {} : { accountSync: boolean(data.accountSync, '账号同步能力') }),
     ...(data.sessionConfig === undefined ? {} : { sessionConfig: boolean(data.sessionConfig, '原生配置能力') }),
@@ -870,272 +924,6 @@ function parseResidentBoundDevice(value: unknown): ResidentAgentBoundDevice {
     ...(nonEmptyOptionalString(data.namespace, '设备命名空间') ? { namespace: nonEmptyOptionalString(data.namespace, '设备命名空间') } : {}),
   }
 }
-function optionalNonNegativeInt(value: unknown, label: string): number | undefined {
-  if (value === undefined || value === null) return undefined
-  const num = number(value, label)
-  if (!Number.isSafeInteger(num) || num < 0) throw new ApiError(`Controller 返回的${label}数值不正确。`, 0, 'INVALID_RESPONSE')
-  return num
-}
-
-function parseDutyIntakeRule(value: unknown): DutyIntakeRule {
-  const data = object(value, '值班受理规则')
-  const sourceKind = oneOf(data.sourceKind, dutyIntakeSourceKinds, '值班信号源类型')
-  const sourceRef = nonEmptyOptionalString(data.sourceRef, '信号源标识')
-  const eventTypes = data.eventTypes === undefined || data.eventTypes === null
-    ? undefined
-    : array(data.eventTypes, '事件类型列表').map((entry) => string(entry, '事件类型').trim()).filter(Boolean)
-  const severities = data.severities === undefined || data.severities === null
-    ? undefined
-    : array(data.severities, '严重度列表').map((entry) => oneOf(entry, eventSeverities, '事件严重度'))
-  return {
-    sourceKind,
-    ...(sourceRef ? { sourceRef } : {}),
-    ...(eventTypes && eventTypes.length > 0 ? { eventTypes } : {}),
-    ...(severities && severities.length > 0 ? { severities } : {}),
-  }
-}
-
-export function parseDutyMode(value: unknown): DutyMode {
-  const data = object(value, '自动值班配置')
-  const protocol = oneOf(data.protocol, dutyProtocols, '值班工作协议')
-  const objective = data.objective === undefined || data.objective === null ? undefined : string(data.objective, '值班目标')
-  const intake = data.intake === undefined || data.intake === null
-    ? undefined
-    : array(data.intake, '受理规则列表').map(parseDutyIntakeRule)
-  let identity: DutyIdentityConfig | undefined
-  if (data.identity !== undefined && data.identity !== null) {
-    const idObj = object(data.identity, '归并规则')
-    const activeKeyTemplate = nonEmptyOptionalString(idObj.activeKeyTemplate, '归并键模板')
-    const coalesceSeconds = optionalNonNegativeInt(idObj.coalesceSeconds, '合并等待窗口')
-    const reopenWindowSeconds = optionalNonNegativeInt(idObj.reopenWindowSeconds, '重开观察时长')
-    identity = {
-      ...(activeKeyTemplate ? { activeKeyTemplate } : {}),
-      ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
-      ...(reopenWindowSeconds === undefined ? {} : { reopenWindowSeconds }),
-    }
-  }
-  let execution: DutyExecutionConfig | undefined
-  if (data.execution !== undefined && data.execution !== null) {
-    const execObj = object(data.execution, '执行与兜底配置')
-    const snapshotScriptId = nonEmptyOptionalString(execObj.snapshotScriptId, '前置现场快照脚本')
-    const maxAttempts = optionalNonNegativeInt(execObj.maxAttempts, '尝试上限')
-    const wakeBudgetPerHour = optionalNonNegativeInt(execObj.wakeBudgetPerHour, '每小时唤醒上限')
-    const attemptLeaseSeconds = optionalNonNegativeInt(execObj.attemptLeaseSeconds, '单轮租约时长')
-    const fallbackChannelId = nonEmptyOptionalString(execObj.fallbackChannelId, '超时直通告警渠道')
-    const fallbackTimeoutSeconds = optionalNonNegativeInt(execObj.fallbackTimeoutSeconds, '直通告警超时时间')
-    execution = {
-      ...(snapshotScriptId ? { snapshotScriptId } : {}),
-      ...(maxAttempts === undefined ? {} : { maxAttempts }),
-      ...(wakeBudgetPerHour === undefined ? {} : { wakeBudgetPerHour }),
-      ...(attemptLeaseSeconds === undefined ? {} : { attemptLeaseSeconds }),
-      ...(fallbackChannelId ? { fallbackChannelId } : {}),
-      ...(fallbackTimeoutSeconds === undefined ? {} : { fallbackTimeoutSeconds }),
-    }
-  }
-  let acceptance: DutyAcceptanceConfig | undefined
-  if (data.acceptance !== undefined && data.acceptance !== null) {
-    const accObj = object(data.acceptance, '验收与审查配置')
-    const verifyScriptId = nonEmptyOptionalString(accObj.verifyScriptId, '验收探测脚本')
-    const gateCommand = nonEmptyOptionalString(accObj.gateCommand, '门禁校验命令')
-    const judgePaths = accObj.judgePaths === undefined || accObj.judgePaths === null
-      ? undefined
-      : array(accObj.judgePaths, '受保护测试路径').map((entry) => string(entry, '路径模式').trim()).filter(Boolean)
-    const reviewerHarnessId = nonEmptyOptionalString(accObj.reviewerHarnessId, '审查执行引擎')
-    const reviewerModelId = nonEmptyOptionalString(accObj.reviewerModelId, '审查模型')
-    const maxReviewRounds = optionalNonNegativeInt(accObj.maxReviewRounds, '最大复审轮数')
-    const operationalEnvelope = accObj.operationalEnvelope === undefined || accObj.operationalEnvelope === null
-      ? undefined
-      : string(accObj.operationalEnvelope, '运行边界与约束')
-    const observeSeconds = optionalNonNegativeInt(accObj.observeSeconds, '完成后观察时长')
-    const autonomyLevel = accObj.autonomyLevel === undefined || accObj.autonomyLevel === null || accObj.autonomyLevel === ''
-      ? undefined
-      : oneOf(accObj.autonomyLevel, dutyAutonomyLevels, '执行策略')
-    acceptance = {
-      ...(verifyScriptId ? { verifyScriptId } : {}),
-      ...(gateCommand ? { gateCommand } : {}),
-      ...(judgePaths && judgePaths.length > 0 ? { judgePaths } : {}),
-      ...(reviewerHarnessId ? { reviewerHarnessId } : {}),
-      ...(reviewerModelId ? { reviewerModelId } : {}),
-      ...(maxReviewRounds === undefined ? {} : { maxReviewRounds }),
-      ...(operationalEnvelope ? { operationalEnvelope } : {}),
-      ...(observeSeconds === undefined ? {} : { observeSeconds }),
-      ...(autonomyLevel ? { autonomyLevel } : {}),
-    }
-  }
-  return {
-    enabled: boolean(data.enabled, '自动值班开关'),
-    protocol,
-    ...(objective ? { objective } : {}),
-    ...(intake && intake.length > 0 ? { intake } : {}),
-    ...(identity && Object.keys(identity).length > 0 ? { identity } : {}),
-    ...(execution && Object.keys(execution).length > 0 ? { execution } : {}),
-    ...(acceptance && Object.keys(acceptance).length > 0 ? { acceptance } : {}),
-  }
-}
-
-function parseCaseFinding(value: unknown): CaseFinding {
-  const data = object(value, '审查结论条目')
-  const reproduction = nonEmptyOptionalString(data.reproduction, '复现依据')
-  const rawEffective = nonEmptyOptionalString(data.effectiveStatus, '结论分级')
-  const effectiveStatus = rawEffective === 'blocking' || rawEffective === 'advisory' ? rawEffective : undefined
-  const downgradeReason = nonEmptyOptionalString(data.downgradeReason, '过滤原因')
-  return {
-    category: optionalString(data.category, '问题分类') ?? '',
-    claim: optionalString(data.claim, '问题描述') ?? '',
-    ...(reproduction ? { reproduction } : {}),
-    ...(effectiveStatus ? { effectiveStatus } : {}),
-    ...(downgradeReason ? { downgradeReason } : {}),
-  }
-}
-
-function parseCaseReport(value: unknown): CaseReport | undefined {
-  if (value === undefined || value === null) return undefined
-  const data = object(value, '事项结论报告')
-  if (Object.keys(data).length === 0) return undefined
-  const outcome = nonEmptyOptionalString(data.outcome, '结论状态')
-  const summary = data.summary === undefined || data.summary === null ? undefined : string(data.summary, '结论摘要')
-  const candidateBranch = nonEmptyOptionalString(data.candidateBranch, '候选分支')
-  const candidateCommit = nonEmptyOptionalString(data.candidateCommit, '候选提交')
-  const modifiedFiles = data.modifiedFiles === undefined || data.modifiedFiles === null
-    ? undefined
-    : array(data.modifiedFiles, '变更文件列表').map((item) => string(item, '文件路径'))
-  const evidence = data.evidence === undefined || data.evidence === null
-    ? undefined
-    : object(data.evidence, '证据详情')
-  const blockingFindings = data.blockingFindings === undefined || data.blockingFindings === null
-    ? undefined
-    : array(data.blockingFindings, '阻断问题').map(parseCaseFinding)
-  const advisoryFindings = data.advisoryFindings === undefined || data.advisoryFindings === null
-    ? undefined
-    : array(data.advisoryFindings, '参考建议').map(parseCaseFinding)
-  return {
-    ...(outcome ? { outcome } : {}),
-    ...(summary ? { summary } : {}),
-    ...(candidateBranch ? { candidateBranch } : {}),
-    ...(candidateCommit ? { candidateCommit } : {}),
-    ...(modifiedFiles && modifiedFiles.length > 0 ? { modifiedFiles } : {}),
-    ...(evidence && Object.keys(evidence).length > 0 ? { evidence } : {}),
-    ...(data.judgeModified === undefined ? {} : { judgeModified: boolean(data.judgeModified, '受保护测试被修改标记') }),
-    ...(blockingFindings ? { blockingFindings } : {}),
-    ...(advisoryFindings ? { advisoryFindings } : {}),
-  }
-}
-
-export function parseCase(value: unknown): Case {
-  const data = object(value, '事项')
-  const scope = oneOf(data.scope, residentAgentScopes, '事项范围')
-  const protocol = oneOf(data.protocol, dutyProtocols, '事项工作协议')
-  const status = oneOf(data.status, caseStatuses, '事项状态')
-  const originKind = data.originKind === undefined || data.originKind === null || data.originKind === ''
-    ? 'signal'
-    : oneOf(data.originKind, caseOriginKinds, '事项来源类型')
-  const rawSeverity = data.severity === undefined || data.severity === null ? '' : string(data.severity, '事项严重度').trim().toLowerCase()
-  const severity: EventSeverity | '' | undefined = rawSeverity === ''
-    ? ''
-    : (eventSeverities as readonly string[]).includes(rawSeverity)
-      ? (rawSeverity as EventSeverity)
-      : undefined
-  const projectId = nonEmptyOptionalString(data.projectId, '项目 ID')
-  const agentId = nonEmptyOptionalString(data.agentId, '值班节点 ID')
-  const summary = data.summary === undefined || data.summary === null ? undefined : string(data.summary, '事项摘要')
-  const originRef = nonEmptyOptionalString(data.originRef, '来源引用')
-  const originSequence = optionalNonNegativeInt(data.originSequence, '来源序号')
-  const baseCommit = nonEmptyOptionalString(data.baseCommit, '基准提交')
-  const candidateBranch = nonEmptyOptionalString(data.candidateBranch, '候选分支')
-  const candidateCommit = nonEmptyOptionalString(data.candidateCommit, '候选提交')
-  const snapshotRunId = nonEmptyOptionalString(data.snapshotRunId, '快照运行 ID')
-  const verifyRunId = nonEmptyOptionalString(data.verifyRunId, '验收运行 ID')
-  const latestSessionId = nonEmptyOptionalString(data.latestSessionId, '最近执行会话 ID')
-  const latestReport = parseCaseReport(data.latestReport)
-  return {
-    id: identifier(data.id, '事项 ID'),
-    scope,
-    ...(projectId ? { projectId } : {}),
-    ownerId: optionalString(data.ownerId, '所有者 ID') ?? '',
-    ...(agentId ? { agentId } : {}),
-    modeVersion: optionalNonNegativeInt(data.modeVersion, '值班配置版本') ?? 0,
-    protocol,
-    activeKey: optionalString(data.activeKey, '归并键') ?? '',
-    title: string(data.title, '事项标题'),
-    ...(summary ? { summary } : {}),
-    status,
-    phase: optionalString(data.phase, '事项阶段') ?? 'done',
-    ...(severity !== undefined ? { severity } : {}),
-    occurrences: optionalNonNegativeInt(data.occurrences, '累计发生次数') ?? 1,
-    firstSeenAt: optionalString(data.firstSeenAt, '首次发生时间') ?? '',
-    lastSeenAt: optionalString(data.lastSeenAt, '最近发生时间') ?? '',
-    nextWakeAt: data.nextWakeAt === null ? null : nonEmptyOptionalString(data.nextWakeAt, '下次唤醒时间'),
-    originKind,
-    ...(originRef ? { originRef } : {}),
-    ...(originSequence === undefined ? {} : { originSequence }),
-    ...(baseCommit ? { baseCommit } : {}),
-    ...(candidateBranch ? { candidateBranch } : {}),
-    ...(candidateCommit ? { candidateCommit } : {}),
-    ...(snapshotRunId ? { snapshotRunId } : {}),
-    ...(verifyRunId ? { verifyRunId } : {}),
-    ...(latestSessionId ? { latestSessionId } : {}),
-    ...(latestReport ? { latestReport } : {}),
-    attemptSeq: optionalNonNegativeInt(data.attemptSeq, '尝试轮次') ?? 0,
-    reviewRound: optionalNonNegativeInt(data.reviewRound, '审查轮次') ?? 0,
-    fallbackSentAt: data.fallbackSentAt === null ? null : nonEmptyOptionalString(data.fallbackSentAt, '直通告警时间'),
-    observeUntil: data.observeUntil === null ? null : nonEmptyOptionalString(data.observeUntil, '观察截止时间'),
-    reopenCount: optionalNonNegativeInt(data.reopenCount, '重开次数') ?? 0,
-    version: optionalNonNegativeInt(data.version, '事项版本') ?? 1,
-    createdAt: optionalString(data.createdAt, '创建时间') ?? '',
-    updatedAt: optionalString(data.updatedAt, '更新时间') ?? '',
-    resolvedAt: data.resolvedAt === null ? null : nonEmptyOptionalString(data.resolvedAt, '解决时间'),
-    closedAt: data.closedAt === null ? null : nonEmptyOptionalString(data.closedAt, '关闭时间'),
-  }
-}
-
-export function parseCaseLink(value: unknown): CaseLink {
-  const data = object(value, '事项关联')
-  const scope = oneOf(data.scope, residentAgentScopes, '关联范围')
-  const projectId = nonEmptyOptionalString(data.projectId, '项目 ID')
-  const ownerId = nonEmptyOptionalString(data.ownerId, '所有者 ID')
-  return {
-    kind: string(data.kind, '关联类型'),
-    ref: string(data.ref, '关联引用'),
-    scope,
-    ...(projectId ? { projectId } : {}),
-    ...(ownerId ? { ownerId } : {}),
-    caseId: identifier(data.caseId, '事项 ID'),
-    createdAt: optionalString(data.createdAt, '创建时间') ?? '',
-  }
-}
-
-export function parseCaseDryRunResult(value: unknown): CaseDryRunResult {
-  const data = object(value, '历史试跑结果')
-  const sampleCases: CaseDryRunSample[] = data.sampleCases === undefined || data.sampleCases === null
-    ? []
-    : array(data.sampleCases, '样例事项列表').map((entry) => {
-        const item = object(entry, '样例事项')
-        const rawSeverity = item.severity === undefined || item.severity === null ? '' : string(item.severity, '样例严重度').trim().toLowerCase()
-        const severity: EventSeverity | '' | undefined = rawSeverity === ''
-          ? ''
-          : (eventSeverities as readonly string[]).includes(rawSeverity)
-            ? (rawSeverity as EventSeverity)
-            : undefined
-        return {
-          activeKey: optionalString(item.activeKey, '归并键') ?? '',
-          title: string(item.title, '样例标题'),
-          occurrences: optionalNonNegativeInt(item.occurrences, '累计发生次数') ?? 1,
-          estimatedWakes: optionalNonNegativeInt(item.estimatedWakes, '预计唤醒次数') ?? 0,
-          ...(severity !== undefined ? { severity } : {}),
-        }
-      })
-  return {
-    sinceHours: optionalNonNegativeInt(data.sinceHours, '回看时长') ?? 168,
-    scannedEvents: optionalNonNegativeInt(data.scannedEvents, '扫描事件数') ?? 0,
-    matchedEvents: optionalNonNegativeInt(data.matchedEvents, '命中事件数') ?? 0,
-    casesCreated: optionalNonNegativeInt(data.casesCreated, '预计归并事项数') ?? 0,
-    mergedOccurrences: optionalNonNegativeInt(data.mergedOccurrences, '合并去重次数') ?? 0,
-    estimatedWakes: optionalNonNegativeInt(data.estimatedWakes, '预计唤醒上界') ?? 0,
-    humanInterrupts: optionalNonNegativeInt(data.humanInterrupts, '预计人工确认次数') ?? 0,
-    sampleCases,
-  }
-}
-
 export function parseResidentAgent(value: unknown): ResidentAgent {
   const data = object(value, '常驻智能体')
   const scope = oneOf(data.scope, residentAgentScopes, '常驻智能体范围')
@@ -1156,10 +944,9 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
   const boundDevices = data.boundDevices === undefined || data.boundDevices === null
     ? undefined
     : array(data.boundDevices, '绑定设备列表').map(parseResidentBoundDevice)
-  const mode = data.mode === undefined || data.mode === null ? undefined : parseDutyMode(data.mode)
-  const modeVersion = optionalNonNegativeInt(data.modeVersion, '值班配置版本')
-  const openCaseCount = optionalNonNegativeInt(data.openCaseCount, '进行中事项数')
-  const waitingHumanCaseCount = optionalNonNegativeInt(data.waitingHumanCaseCount, '待确认事项数')
+  const automationScopes = data.automationScopes === undefined || data.automationScopes === null
+    ? undefined
+    : array(data.automationScopes, '自动化授权范围').map((entry) => string(entry, '自动化授权项').trim()).filter(Boolean)
   const activeSessionId = nonEmptyOptionalString(data.activeSessionId, '活跃会话 ID')
   const activeSessionStatus = nonEmptyOptionalString(data.activeSessionStatus, '活跃会话状态')
   return {
@@ -1181,10 +968,7 @@ export function parseResidentAgent(value: unknown): ResidentAgent {
     ...(configOptions && Object.keys(configOptions).length > 0 ? { configOptions } : {}),
     ...(data.defaultWorktree === undefined ? {} : { defaultWorktree: boolean(data.defaultWorktree, '默认 Worktree 隔离') }),
     ...(boundDevices && boundDevices.length > 0 ? { boundDevices } : {}),
-    ...(mode ? { mode } : {}),
-    ...(modeVersion === undefined ? {} : { modeVersion }),
-    ...(openCaseCount === undefined ? {} : { openCaseCount }),
-    ...(waitingHumanCaseCount === undefined ? {} : { waitingHumanCaseCount }),
+    ...(automationScopes && automationScopes.length > 0 ? { automationScopes } : {}),
     epoch: data.epoch === undefined || data.epoch === null ? 1 : number(data.epoch, '代次'),
     ...(activeSessionId ? { activeSessionId } : {}),
     ...(activeSessionStatus ? { activeSessionStatus } : {}),
@@ -2024,7 +1808,7 @@ export class PlatformApi {
       if (fingerprint !== undefined) this.pending.delete(fingerprint)
       return result
     } catch (error) {
-      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
+      if (error instanceof ResourceContractError || error instanceof MemoryContractError || error instanceof RemoteContractError || error instanceof ConfigurationVariablesContractError || error instanceof StorageContractError || error instanceof WorkspaceContractError || error instanceof KernelContractError) throw new ApiError(error.message, 0, 'INVALID_RESPONSE')
       if (error instanceof ApiError || signal?.aborted) throw error
       throw new ApiError('无法连接服务。请检查网络或稍后重试。')
     } finally {
@@ -4029,58 +3813,143 @@ export class PlatformApi {
       return { ok: data.ok === undefined ? true : boolean(data.ok, '移除状态') }
     })
   }
-  async dryRunCases(input: CaseDryRunInput, signal?: AbortSignal): Promise<CaseDryRunResult> {
-    return this.request('/cases/dry-run', input, signal, parseCaseDryRunResult)
-  }
-  async listCases(params: ListCasesParams = {}, signal?: AbortSignal): Promise<{ cases: Case[] }> {
+  async listCases(params: ListCasesParams, signal?: AbortSignal): Promise<CaseListResponse> {
     const query = new URLSearchParams()
-    if (params.scope) query.set('scope', params.scope)
-    if (params.projectId) query.set('projectId', params.projectId)
-    if (params.agentId) query.set('agentId', params.agentId)
-    if (params.originSessionId) query.set('originSessionId', params.originSessionId)
+    query.set('scope', params.scope)
+    if (params.scopeId) query.set('scopeId', params.scopeId)
     if (params.status) query.set('status', params.status)
+    if (params.parentCaseId) query.set('parentCaseId', params.parentCaseId)
+    if (params.cursor) query.set('cursor', params.cursor)
     if (params.limit !== undefined) query.set('limit', String(params.limit))
-    const suffix = query.toString() ? `?${query.toString()}` : ''
-    return this.request(`/cases${suffix}`, undefined, signal, (value) => {
-      const data = object(value, '事项列表')
-      const raw = data.cases ?? []
-      return { cases: raw === null ? [] : array(raw, '事项列表').map(parseCase) }
-    })
+    return this.request(`/cases?${query.toString()}`, undefined, signal, parseCaseListResponse)
   }
   async getCase(id: string, signal?: AbortSignal): Promise<CaseDetailResponse> {
-    return this.request(`/cases/${encodeURIComponent(id)}`, undefined, signal, (value) => {
-      const data = object(value, '事项详情')
-      const linksRaw = data.links ?? []
-      const timelineRaw = data.timeline ?? []
-      return {
-        case: parseCase(data.case ?? data),
-        links: linksRaw === null ? [] : array(linksRaw, '事项关联列表').map(parseCaseLink),
-        timeline: timelineRaw === null
-          ? []
-          : this.messageContract(() => array(timelineRaw, '事项时间线').map(parsePlatformEvent)),
-      }
+    return this.request(`/cases/${encodeURIComponent(id)}`, undefined, signal, parseCaseDetailResponse)
+  }
+  async listCaseEvents(
+    id: string,
+    params: { afterSeq?: number; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<CaseEventsResponse> {
+    const query = new URLSearchParams()
+    if (params.afterSeq !== undefined) query.set('afterSeq', String(params.afterSeq))
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request(`/cases/${encodeURIComponent(id)}/events${suffix}`, undefined, signal, parseCaseEventsResponse)
+  }
+  async createCase(input: CreateCaseInput, signal?: AbortSignal): Promise<Case> {
+    return this.request('/cases', input, signal, parseCaseCard)
+  }
+  async handoffCase(input: HandoffCaseInput, signal?: AbortSignal): Promise<Case> {
+    return this.request('/cases/handoff', input, signal, parseCaseCard)
+  }
+  async createChildCase(parentCaseId: string, input: CreateChildCaseInput, signal?: AbortSignal): Promise<Case> {
+    return this.request(`/cases/${encodeURIComponent(parentCaseId)}/children`, input, signal, parseCaseCard)
+  }
+  async decideCase(id: string, input: DecideCaseInput, signal?: AbortSignal): Promise<CaseActionResult> {
+    return this.request(`/cases/${encodeURIComponent(id)}/decide`, input, signal, parseCaseActionResult)
+  }
+  async retryCase(id: string, reason: string, signal?: AbortSignal): Promise<CaseActionResult> {
+    return this.request(`/cases/${encodeURIComponent(id)}/retry`, { reason }, signal, parseCaseActionResult)
+  }
+  async cancelCase(id: string, reason: string, signal?: AbortSignal): Promise<CaseActionResult> {
+    return this.request(`/cases/${encodeURIComponent(id)}/cancel`, { reason }, signal, parseCaseActionResult)
+  }
+  async takeoverCase(id: string, signal?: AbortSignal): Promise<CaseTakeoverResult> {
+    return this.request(`/cases/${encodeURIComponent(id)}/takeover`, {}, signal, parseCaseTakeoverResult)
+  }
+  async discoverAutomation(
+    params: { scope: KernelScope; scopeId?: string; kind: AutomationDiscoverKind; cursor?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<AutomationInventory> {
+    const query = new URLSearchParams()
+    query.set('scope', params.scope)
+    if (params.scopeId) query.set('scopeId', params.scopeId)
+    query.set('kind', params.kind)
+    if (params.cursor) query.set('cursor', params.cursor)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    return this.request(`/automation/discover?${query.toString()}`, undefined, signal, parseAutomationInventory)
+  }
+  async validateAutomation(input: AutomationDraftInput, signal?: AbortSignal): Promise<AutomationValidation> {
+    return this.request('/automation/validate', input, signal, parseAutomationValidation)
+  }
+  async dryRunAutomation(input: AutomationDryRunInput, signal?: AbortSignal): Promise<AutomationSimulation> {
+    return this.request('/automation/dry-run', input, signal, parseAutomationSimulation)
+  }
+  async applyAutomation(input: AutomationDraftInput, signal?: AbortSignal): Promise<AutomationDraft> {
+    return this.request('/automation/apply', input, signal, parseAutomationDraft)
+  }
+  async listAutomationDrafts(
+    params: { scope: KernelScope; scopeId?: string; status?: AutomationDraftStatus | ''; cursor?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<AutomationDraftListResponse> {
+    const query = new URLSearchParams()
+    query.set('scope', params.scope)
+    if (params.scopeId) query.set('scopeId', params.scopeId)
+    if (params.status) query.set('status', params.status)
+    if (params.cursor) query.set('cursor', params.cursor)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    return this.request(`/automation/drafts?${query.toString()}`, undefined, signal, parseAutomationDraftListResponse)
+  }
+  async getAutomationDraft(id: string, signal?: AbortSignal): Promise<AutomationDraftDetail> {
+    return this.request(`/automation/drafts/${encodeURIComponent(id)}`, undefined, signal, parseAutomationDraftDetail)
+  }
+  async decideAutomationDraft(
+    id: string,
+    input: AutomationDraftDecisionInput,
+    signal?: AbortSignal,
+  ): Promise<AutomationReleaseResult> {
+    return this.request(`/automation/drafts/${encodeURIComponent(id)}/decision`, input, signal, parseAutomationReleaseResult)
+  }
+  async listAutomationReleases(
+    params: { scope: KernelScope; scopeId?: string; cursor?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<AutomationReleaseListResponse> {
+    const query = new URLSearchParams()
+    query.set('scope', params.scope)
+    if (params.scopeId) query.set('scopeId', params.scopeId)
+    if (params.cursor) query.set('cursor', params.cursor)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    return this.request(`/automation/releases?${query.toString()}`, undefined, signal, parseAutomationReleaseListResponse)
+  }
+  async rollbackAutomation(input: AutomationRollbackInput, signal?: AbortSignal): Promise<AutomationReleaseResult> {
+    return this.request('/automation/rollback', input, signal, parseAutomationReleaseResult)
+  }
+  async listMyProjects(query = '', signal?: AbortSignal): Promise<{ items: VisibleProject[] }> {
+    const search = query.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''
+    return this.request(`/my/projects${search}`, undefined, signal, parseVisibleProjectsResponse)
+  }
+  async delegateCase(input: CaseDelegationInput, signal?: AbortSignal): Promise<CaseDelegationResult> {
+    return this.request('/my/case-delegations', input, signal, parseCaseDelegationResult)
+  }
+  async listMyCaseInbox(
+    params: { cursor?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<CaseInboxListResponse> {
+    const query = new URLSearchParams()
+    if (params.cursor) query.set('cursor', params.cursor)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request(`/my/case-inbox${suffix}`, undefined, signal, parseCaseInboxListResponse)
+  }
+  async markCaseInboxRead(caseId: string, seq: number, signal?: AbortSignal): Promise<{ caseId: string }> {
+    return this.request(`/my/case-inbox/${encodeURIComponent(caseId)}/read`, { seq }, signal, (value) => {
+      const data = object(value, '已读标记结果')
+      return { caseId: identifier(data.caseId, '事项标识') }
     })
   }
-  async handoffCase(input: HandoffCaseInput, signal?: AbortSignal): Promise<{ case: Case }> {
-    return this.request('/cases/handoff', input, signal, (value) => {
-      const data = object(value, '转后台处理结果')
-      return { case: parseCase(data.case ?? data) }
-    })
-  }
-  async decideCase(id: string, input: DecideCaseInput, signal?: AbortSignal): Promise<{ case: Case }> {
-    return this.request(`/cases/${encodeURIComponent(id)}/decide`, input, signal, (value) => {
-      const data = object(value, '事项决策结果')
-      return { case: parseCase(data.case ?? data) }
-    })
-  }
-  async takeoverCase(id: string, signal?: AbortSignal): Promise<{ case: Case; session: Session }> {
-    return this.request(`/cases/${encodeURIComponent(id)}/takeover`, {}, signal, (value) => {
-      const data = object(value, '人工接管结果')
-      return {
-        case: parseCase(data.case),
-        session: parseSession(data.session),
-      }
-    })
+  async updateMachineCaseLabels(
+    machineId: string,
+    input: UpdateMachineCaseLabelsInput,
+    signal?: AbortSignal,
+  ): Promise<Machine> {
+    return this.request(
+      `/machines/${encodeURIComponent(machineId)}/case-labels`,
+      input,
+      signal,
+      (value) => parseMachine(object(value, '机器调度标签结果').machine),
+      { method: 'PATCH' },
+    )
   }
   private async ok(path: string): Promise<void> { return this.request(path, {}, undefined, (value) => { if (object(value, '操作结果').ok !== true) throw new ApiError('服务未确认操作。', 0, 'INVALID_RESPONSE') }) }
   async previewInvitation(inviteToken: string, signal?: AbortSignal): Promise<InvitationPreview> {

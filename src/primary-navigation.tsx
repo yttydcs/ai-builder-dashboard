@@ -1,6 +1,6 @@
 import { Database, FileCode2, LayoutDashboard, Monitor, SlidersHorizontal, UserRound } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
-import { useId } from 'react'
+import { memo, useId } from 'react'
 import type { User } from './types'
 import { BrandMark } from './brand-mark'
 import { UserAvatar, isSafeAvatarUrl } from './user-avatar'
@@ -17,7 +17,7 @@ export const primarySections = [
   { id: 'account', label: '账户', icon: UserRound },
 ] as const
 
-export function PrimaryNavigation({
+export const PrimaryNavigation = memo(function PrimaryNavigation({
   section,
   user,
   unread = false,
@@ -96,4 +96,4 @@ export function PrimaryNavigation({
       ))}
     </nav>
   )
-}
+})

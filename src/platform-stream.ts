@@ -7,9 +7,16 @@ export interface PlatformStreamSessionEvents {
   hasMore: boolean
 }
 
+export interface PlatformStreamHint {
+  kind: 'case' | 'draft'
+  id: string
+  seq: number
+}
+
 export interface PlatformStreamOverviewChanged {
   machines?: boolean
   sessions?: boolean
+  hints?: PlatformStreamHint[]
 }
 
 export interface PlatformStreamSessionError {
@@ -271,6 +278,20 @@ export class PlatformStreamClient {
         const payload: PlatformStreamOverviewChanged = {}
         if (typeof frame.machines === 'boolean') payload.machines = frame.machines
         if (typeof frame.sessions === 'boolean') payload.sessions = frame.sessions
+        if (Array.isArray(frame.hints)) {
+          const hints: PlatformStreamHint[] = []
+          for (const entry of frame.hints) {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+            const rawHint = entry as Record<string, unknown>
+            const kind = rawHint.kind
+            const id = typeof rawHint.id === 'string' ? rawHint.id.trim() : ''
+            const seq = rawHint.seq
+            if ((kind === 'case' || kind === 'draft') && id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
+              hints.push({ kind, id, seq })
+            }
+          }
+          if (hints.length > 0) payload.hints = hints
+        }
         this.options.onOverviewChanged?.(payload)
         return
       }

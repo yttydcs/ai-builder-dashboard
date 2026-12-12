@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { ArrowLeftRight, Columns2, ExternalLink, GripVertical, PanelBottomOpen, PanelRightOpen, SquareArrowOutUpRight, X } from 'lucide-react'
 import { ActionMenu, Button, Tooltip } from './ui'
@@ -52,7 +52,7 @@ function inferPositionFromPointer(event: ReactDragEvent<HTMLElement>, element: H
   return 'center'
 }
 
-export function WorkspaceCanvas(props: CanvasProps) {
+export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: CanvasProps) {
   const panes = panesOf(props.workspace.root)
   const isSplit = panes.length > 1
   const focusedPane = panes.find((pane) => pane.id === props.workspace.focusedPaneId) ?? panes[0]
@@ -115,7 +115,7 @@ export function WorkspaceCanvas(props: CanvasProps) {
       </div>
     </section>
   )
-}
+})
 
 function contains(node: LayoutNode, id: string | null): boolean {
   return node.type === 'pane' ? node.id === id : contains(node.first, id) || contains(node.second, id)

@@ -1,14 +1,15 @@
+import { hasControlChars, isPlainObject, isValidRfc3339Timestamp } from './shared/contract-validators'
 import type { MachineResources, MachineSettingsOperation } from './types'
 
 export class MachineSettingsContractError extends Error {
   constructor(message = '机器资源或设置响应无效，请刷新机器状态。') { super(message); this.name = 'MachineSettingsContractError' }
 }
 function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MachineSettingsContractError()
-  return value as Record<string, unknown>
+  if (!isPlainObject(value)) throw new MachineSettingsContractError()
+  return value
 }
 function text(value: unknown, limit = 256): string {
-  if (typeof value !== 'string' || !value.trim() || Array.from(value).length > limit || Array.from(value).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) throw new MachineSettingsContractError()
+  if (typeof value !== 'string' || !value.trim() || Array.from(value).length > limit || hasControlChars(value, { rejectDel: true })) throw new MachineSettingsContractError()
   return value
 }
 function integer(value: unknown, minimum = 0, maximum = Number.MAX_SAFE_INTEGER): number {
@@ -22,12 +23,7 @@ function identifier(value: unknown): string {
 }
 function timestamp(value: unknown): string {
   if (typeof value !== 'string') throw new MachineSettingsContractError()
-  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value)
-  if (!parts || Date.parse(value) === Date.parse('0001-01-01T00:00:00Z')) throw new MachineSettingsContractError('机器采样或设置时间格式无效。')
-  const [, year, month, day, hour, minute, second, zone] = parts
-  const leap = +year % 4 === 0 && (+year % 100 !== 0 || +year % 400 === 0)
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  if (+month < 1 || +month > 12 || +day < 1 || +day > days[+month - 1] || +hour > 23 || +minute > 59 || +second > 59 || (zone !== 'Z' && (+zone.slice(1, 3) > 23 || +zone.slice(4) > 59)) || !Number.isFinite(Date.parse(value))) throw new MachineSettingsContractError('机器采样或设置时间无效。')
+  if (!isValidRfc3339Timestamp(value)) throw new MachineSettingsContractError('机器采样或设置时间无效。')
   return value
 }
 

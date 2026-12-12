@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   Table2,
   Webhook,
+  Workflow,
   Zap,
 } from 'lucide-react'
 import type {
@@ -60,6 +61,8 @@ export function TargetIcon({ kind, size = 14 }: { kind: EventTargetKind | RouteT
       return <Send size={size} aria-hidden="true" />
     case 'case':
       return <Briefcase size={size} aria-hidden="true" />
+    case 'protocol':
+      return <Workflow size={size} aria-hidden="true" />
   }
 }
 

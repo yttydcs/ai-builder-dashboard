@@ -1,4 +1,4 @@
-/* Styles for Resident Duty Rail Badges, Duty Mode Editor, Case Ledger & Handoff Cards */
+/* Styles for Resident Agent Modal, Case Ledger, Case Detail, DecisionPacket & Handoff Cards */
 
 .resident-role-tag {
   font-size: 11px;
@@ -185,271 +185,37 @@
   padding-top: 2px;
 }
 
-/* Duty Mode Five-Question Section */
-.duty-mode-section {
-  display: grid;
-  gap: 10px;
-  margin-top: 4px;
-  min-width: 0;
-}
-
-.duty-mode-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.duty-mode-head-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 220px;
-}
-
-.duty-mode-head-text h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.duty-mode-toggle {
+.resident-checkbox-label {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
+  gap: 6px;
   font-size: 13px;
-  font-weight: 500;
   color: var(--foreground);
   cursor: pointer;
 }
 
-.duty-mode-toggle [data-slot='switch'] {
-  flex-shrink: 0;
-}
-
-.duty-mode-toggle .inline-icon {
-  display: inline;
-  vertical-align: -2px;
-  margin-right: 4px;
-}
-
-.duty-mode-surface {
-  display: grid;
-  gap: 20px;
-  padding-top: 16px;
-  min-width: 0;
-  border-top: 1px solid var(--border);
-}
-
-.duty-question-block {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-
-.duty-question-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.duty-question-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--foreground);
-}
-
-.duty-field-stack {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.duty-field-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted-foreground);
-}
-
-.duty-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.duty-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.duty-grid-2 [data-slot='select-trigger'],
-.duty-grid-3 [data-slot='select-trigger'] {
-  width: 100%;
-}
-
-.duty-intake-list {
-  display: grid;
-  gap: 10px;
-}
-
-.duty-intake-row {
+.resident-permission-box {
   display: grid;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
   background: var(--surface-subtle);
 }
 
-.duty-intake-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.duty-intake-top > input {
-  flex: 1 1 160px;
-  min-width: 0;
-}
-
-.duty-select-wrap {
-  flex: 0 0 168px;
-  min-width: 0;
-}
-
-.duty-select-wrap [data-slot='select-trigger'] {
-  width: 100%;
-}
-
-.duty-severity-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-
-.duty-severity-caption {
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-
-.duty-checkbox-label {
+.resident-permission-head {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
+  font-weight: 600;
   color: var(--foreground);
-  cursor: pointer;
 }
 
-.duty-review-block {
-  display: grid;
-  gap: 10px;
+.resident-automation-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
   padding-top: 4px;
-}
-
-.duty-review-fields {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--surface-subtle);
-}
-
-.duty-dryrun-bar {
-  display: grid;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.duty-dryrun-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.duty-dryrun-preview {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--surface-subtle);
-}
-
-.duty-dryrun-metrics {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.duty-dryrun-metric {
-  display: grid;
-  gap: 2px;
-}
-
-.duty-dryrun-metric-val {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--foreground);
-  font-variant-numeric: tabular-nums;
-}
-
-.duty-dryrun-metric-lbl {
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-
-.duty-dryrun-samples {
-  display: grid;
-  gap: 0;
-}
-
-.duty-dryrun-sample-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-  min-width: 0;
-}
-
-.duty-dryrun-sample-row:last-child {
-  padding-bottom: 0;
-}
-
-.duty-dryrun-sample-title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--foreground);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.duty-dryrun-sample-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.duty-dryrun-sample-stats {
-  font-size: 12px;
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 /* Bound device list */
@@ -518,7 +284,7 @@
   width: 100%;
 }
 
-/* Project detail resident duties & case ledger */
+/* Project detail resident list & case ledger */
 .project-resident-list {
   display: grid;
   gap: 0;
@@ -587,7 +353,7 @@
   flex-shrink: 0;
 }
 
-/* Case Ledger & Detail Drawer */
+/* Case Ledger & Detail */
 .case-ledger-list {
   display: grid;
   border: 1px solid var(--border);
@@ -665,7 +431,7 @@
 
 .case-detail-body {
   display: grid;
-  gap: 18px;
+  gap: 20px;
 }
 
 .case-detail-summary-bar {
@@ -702,61 +468,56 @@
   background: var(--surface-subtle);
 }
 
-.case-finding-list {
+.case-tree-list {
   display: grid;
-  gap: 8px;
-}
-
-.case-finding-item {
-  display: grid;
-  gap: 4px;
-  padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-subtle);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
 }
 
-.case-finding-item.is-blocking {
-  border-color: color-mix(in oklab, var(--destructive) 24%, var(--border));
-}
-
-.case-finding-item.is-blocking .case-finding-head > svg {
-  color: var(--destructive);
-}
-
-.case-finding-item.is-advisory .case-finding-head > svg {
-  color: var(--muted-foreground);
-}
-
-.case-finding-head {
+.case-tree-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--foreground);
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
 }
 
-.case-finding-repro {
-  font-size: 12px;
-  color: var(--muted-foreground);
-  white-space: pre-wrap;
-  word-break: break-word;
+.case-tree-row:last-child {
+  border-bottom: 0;
+}
+
+.case-tree-row:hover {
+  background: var(--surface-subtle);
 }
 
 .case-timeline-list {
   display: grid;
   gap: 8px;
-  max-height: 240px;
+  max-height: 280px;
   overflow-y: auto;
 }
 
 .case-timeline-item {
   display: grid;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 9px 12px;
   border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.case-timeline-item.is-fact {
+  background: color-mix(in oklab, var(--accent) 6%, var(--surface-subtle));
+}
+
+.case-timeline-item.is-claim {
   background: var(--surface-subtle);
 }
 
@@ -770,16 +531,52 @@
   font-variant-numeric: tabular-nums;
 }
 
+.case-timeline-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .case-timeline-summary {
   font-size: 13px;
   color: var(--foreground);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.case-note-section {
+.case-decision-panel {
   display: grid;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid color-mix(in oklab, var(--warning) 32%, var(--border));
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.case-decision-facts {
+  display: grid;
+  gap: 6px;
+}
+
+.case-decision-fact-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.case-field-stack {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.case-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
 }
 
 .case-sticky-actions {
@@ -850,50 +647,8 @@
 }
 
 @media (max-width: 640px) {
-  .resident-modal-grid,
-  .duty-grid-2,
-  .duty-grid-3 {
+  .resident-modal-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .duty-mode-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .duty-mode-head-text {
-    flex: 0 1 auto;
-    width: 100%;
-  }
-
-  .duty-mode-surface {
-    padding-top: 12px;
-  }
-
-  .duty-mode-section .segment-control {
-    display: inline-flex;
-    flex-wrap: nowrap;
-    max-width: 100%;
-  }
-
-  .duty-mode-section .segment-control > button {
-    white-space: nowrap;
-    flex-shrink: 0;
-    padding-inline: 8px;
-  }
-
-  .duty-dryrun-sample-row {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
-
-  .duty-select-wrap {
-    flex: 1 1 100%;
-  }
-
-  .duty-dryrun-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .resident-device-row {

@@ -72,7 +72,6 @@ describe('WorkspaceRail duty alert badges & case attempt filtering', () => {
       sortOrder: 0,
       epoch: 1,
       circuitBroken: true,
-      waitingHumanCaseCount: 2,
       createdAt: '2026-12-10T00:00:00Z',
       updatedAt: '2026-12-10T00:00:00Z',
     }
@@ -124,7 +123,6 @@ describe('WorkspaceRail duty alert badges & case attempt filtering', () => {
     )
 
     expect(screen.getByText('已熔断')).toBeTruthy()
-    expect(screen.getByText('待确认')).toBeTruthy()
     expect(screen.getByText('日常需求对话')).toBeTruthy()
     expect(screen.queryByText('自动调查员 Attempt #1')).toBeNull()
 
@@ -164,59 +162,45 @@ describe('Conversation handoff to background case & inline tracking card', () =>
     updatedAt: '2026-12-10T09:10:00Z',
   }
 
-  it('submits CaseHandoffModal with natural Chinese options and no raw enum parens', async () => {
+  it('submits CaseHandoffModal with published protocol picker and no hardcoded old duty protocols', async () => {
     const onSubmit = vi.fn().mockResolvedValue({
       id: 'case_99',
-      scope: 'project',
-      projectId: 'proj_1',
-      ownerId: 'u1',
-      modeVersion: 0,
-      protocol: 'software-change/v1',
-      activeKey: 'handoff:99',
       title: '重构支付对账模块',
-      status: 'ready',
-      phase: 'implement',
-      occurrences: 1,
-      firstSeenAt: '2026-12-10T09:10:00Z',
-      lastSeenAt: '2026-12-10T09:10:00Z',
-      originKind: 'session',
-      originRef: 'sess_conv_1',
-      attemptSeq: 0,
-      reviewRound: 0,
-      reopenCount: 0,
-      version: 1,
-      createdAt: '2026-12-10T09:10:00Z',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'queued',
+      nodeId: 'implement',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 1,
       updatedAt: '2026-12-10T09:10:00Z',
+      sourceSessionId: 'sess_conv_1',
     } satisfies Case)
     const onClose = vi.fn()
 
     render(
       <CaseHandoffModal
         session={sampleSession}
-        upToSequence={8}
         initialObjective="补齐对账单测并通过类型检查"
+        protocols={[
+          { id: 'code-change/v1', name: '标准代码变更协议', version: 2, attributes: {} },
+          { id: 'incident-auto/v1', name: '故障自动排查', version: 1, attributes: {} },
+        ]}
         onSubmit={onSubmit}
         onClose={onClose}
       />,
     )
 
     expect(document.body.textContent).not.toContain('(L1)')
-    expect(document.body.textContent).not.toContain('(software-change/v1)')
-
-    fireEvent.change(screen.getByLabelText('门禁校验命令（可选）'), {
-      target: { value: 'npm run typecheck && npm run test:run' },
-    })
+    expect(document.body.textContent).not.toContain('software-change/v1')
     fireEvent.click(screen.getByRole('button', { name: '确认转后台处理' }))
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit).toHaveBeenCalledWith({
-      sessionId: 'sess_conv_1',
-      upToSequence: 8,
-      protocol: 'software-change/v1',
+      scope: { scope: 'project', id: 'proj_1' },
+      protocolId: 'code-change/v1',
       title: '重构支付对账模块',
       objective: '补齐对账单测并通过类型检查',
-      gateCommand: 'npm run typecheck && npm run test:run',
-      autonomyLevel: 'L1',
+      sessionId: 'sess_conv_1',
     })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
@@ -228,27 +212,15 @@ describe('Conversation handoff to background case & inline tracking card', () =>
 
     const liveCase: Case = {
       id: 'case_99',
-      scope: 'project',
-      projectId: 'proj_1',
-      ownerId: 'u1',
-      modeVersion: 0,
-      protocol: 'software-change/v1',
-      activeKey: 'handoff:99',
       title: '重构支付对账模块',
-      summary: '已完成代码改动，正在运行门禁测试',
-      status: 'verifying',
-      phase: 'gates',
-      occurrences: 1,
-      firstSeenAt: '2026-12-10T09:10:00Z',
-      lastSeenAt: '2026-12-10T09:12:00Z',
-      originKind: 'session',
-      originRef: 'sess_conv_1',
-      attemptSeq: 1,
-      reviewRound: 0,
-      reopenCount: 0,
-      version: 2,
-      createdAt: '2026-12-10T09:10:00Z',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'running',
+      nodeId: 'verify',
+      attempt: 1,
+      queueReason: 'no_capacity',
+      lastSeq: 4,
       updatedAt: '2026-12-10T09:12:00Z',
+      sourceSessionId: 'sess_conv_1',
     }
 
     const events: SessionEvent[] = [
@@ -270,8 +242,8 @@ describe('Conversation handoff to background case & inline tracking card', () =>
           kind: 'case_handoff',
           caseId: 'case_99',
           title: '重构支付对账模块',
-          status: 'ready',
-          phase: 'implement',
+          status: 'queued',
+          nodeId: 'implement',
         },
         createdAt: '2026-12-10T09:10:00Z',
       },
@@ -298,16 +270,14 @@ describe('Conversation handoff to background case & inline tracking card', () =>
       </ToastProvider>,
     )
 
-    // Header and message-level "转后台处理" actions exist
     const handoffButtons = screen.getAllByRole('button', { name: '转后台处理' })
     expect(handoffButtons.length).toBeGreaterThanOrEqual(2)
     fireEvent.click(handoffButtons[0])
     expect(onHandoffCase).toHaveBeenCalled()
 
-    // Inline card reflects live Case status/phase ("验证中" / "门禁校验")
-    expect(screen.getByText('验证中')).toBeTruthy()
-    expect(screen.getByText('门禁校验')).toBeTruthy()
-    expect(screen.getByText('已完成代码改动，正在运行门禁测试')).toBeTruthy()
+    expect(screen.getByText('执行中')).toBeTruthy()
+    expect(screen.getByText('verify')).toBeTruthy()
+    expect(screen.getByText('暂无空闲执行容量')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '查看事项' }))
     expect(onInspectCase).toHaveBeenCalledWith('case_99', liveCase)
@@ -474,62 +444,47 @@ describe('Event trace case delivery parsing & session inline case auto-refresh p
     expect(screen.getByText('事项')).toBeTruthy()
   })
 
-  it('requests refresh while any linked case is non-closed or newly handed off, and stops once all are closed', () => {
+  it('requests refresh while any linked case is non-terminal or newly handed off, and stops once all are terminal', () => {
     const handoffEvent: SessionEvent = {
       eventId: 'ev_h1',
       sessionId: 'sess_1',
       sequence: 5,
       type: 'notice',
       text: '已转为后台事项',
-      data: { kind: 'case_handoff', caseId: 'case_1', title: '任务 1', status: 'ready', phase: 'implement' },
+      data: { kind: 'case_handoff', caseId: 'case_1', title: '任务 1', status: 'queued', nodeId: 'implement' },
       createdAt: '2026-12-10T10:00:00Z',
     }
     const baseCase: Case = {
       id: 'case_1',
-      scope: 'project',
-      projectId: 'proj_1',
-      ownerId: 'u1',
-      modeVersion: 0,
-      protocol: 'software-change/v1',
-      activeKey: 'k1',
       title: '任务 1',
+      scope: { scope: 'project', id: 'proj_1' },
       status: 'running',
-      phase: 'implement',
-      occurrences: 1,
-      firstSeenAt: '2026-12-10T10:00:00Z',
-      lastSeenAt: '2026-12-10T10:00:00Z',
-      originKind: 'session',
-      originRef: 'sess_1',
-      attemptSeq: 1,
-      reviewRound: 0,
-      reopenCount: 0,
-      version: 1,
-      createdAt: '2026-12-10T10:00:00Z',
+      nodeId: 'implement',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 2,
       updatedAt: '2026-12-10T10:00:00Z',
+      sourceSessionId: 'sess_1',
     }
 
-    // No handoff event and no cases -> no refresh
     expect(sessionNeedsCaseRefresh([], undefined)).toBe(false)
     expect(sessionNeedsCaseRefresh([], [])).toBe(false)
-
-    // Handoff notice present before initial load -> needs refresh
     expect(sessionNeedsCaseRefresh([handoffEvent], undefined)).toBe(true)
 
-    // Active / waiting cases -> keeps refreshing
     expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'running' }])).toBe(true)
-    expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'awaiting_accept' }])).toBe(true)
+    expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'blocked' }])).toBe(true)
     expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'waiting_human' }])).toBe(true)
 
-    // Once all linked cases are closed -> stops refreshing
-    expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'closed' }])).toBe(false)
+    expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'succeeded' }])).toBe(false)
+    expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'failed' }])).toBe(false)
+    expect(sessionNeedsCaseRefresh([handoffEvent], [{ ...baseCase, status: 'canceled' }])).toBe(false)
 
-    // If a second handoff notice arrives after first closed -> resumes refresh
     const secondEvent: SessionEvent = {
       ...handoffEvent,
       eventId: 'ev_h2',
       sequence: 9,
-      data: { kind: 'case_handoff', caseId: 'case_2', title: '任务 2', status: 'ready', phase: 'implement' },
+      data: { kind: 'case_handoff', caseId: 'case_2', title: '任务 2', status: 'queued', nodeId: 'implement' },
     }
-    expect(sessionNeedsCaseRefresh([handoffEvent, secondEvent], [{ ...baseCase, status: 'closed' }])).toBe(true)
+    expect(sessionNeedsCaseRefresh([handoffEvent, secondEvent], [{ ...baseCase, status: 'succeeded' }])).toBe(true)
   })
 })

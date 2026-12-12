@@ -1406,89 +1406,33 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     expect(batch.skipped).toEqual([{ machineId: 'm-3', reason: 'up to date' }])
   })
 
-  it('parses autonomous duty mode, case session fields, managed routes, and calls all case endpoints', async () => {
+  it('calls Wave 4 kernel case, automation, delegation, inbox, and machine case-labels endpoints', async () => {
     const calls: Array<{ url: string; method: string; body?: unknown }> = []
-    const sampleDutyMode = {
-      enabled: true,
-      protocol: 'incident-recovery/v1' as const,
-      objective: '90 秒内完成现场取证与只读根因定位',
-      intake: [
-        {
-          sourceKind: 'project_health' as const,
-          sourceRef: 'proj_1',
-          eventTypes: ['script.run.failed'],
-          severities: ['error' as const, 'critical' as const],
-        },
-      ],
-      identity: {
-        activeKeyTemplate: '{eventType}:{subjectKind}:{subjectId}',
-        coalesceSeconds: 60,
-        reopenWindowSeconds: 3600,
-      },
-      execution: {
-        snapshotScriptId: 'scr_snap',
-        maxAttempts: 3,
-        wakeBudgetPerHour: 6,
-        attemptLeaseSeconds: 900,
-        fallbackChannelId: 'ch_feishu',
-        fallbackTimeoutSeconds: 60,
-      },
-      acceptance: {
-        verifyScriptId: 'scr_verify',
-        judgePaths: ['**/*.test.ts'],
-        reviewerHarnessId: 'claude',
-        maxReviewRounds: 1,
-        operationalEnvelope: '单实例后台服务',
-        observeSeconds: 0,
-        autonomyLevel: 'L1' as const,
-      },
-    }
-    const sampleCase = {
+    const sampleCaseCard = {
       id: 'case_1',
-      scope: 'project',
-      projectId: 'proj_1',
-      ownerId: 'u-1',
-      agentId: 'agt_1',
-      modeVersion: 2,
-      protocol: 'incident-recovery/v1',
-      activeKey: 'script.run.failed:script:scr_1',
-      title: '构建检查脚本运行失败',
-      summary: '依赖下载超时',
+      title: '修复支付超时',
+      scope: { scope: 'project', id: 'proj_1' },
       status: 'waiting_human',
-      phase: 'diagnose',
-      severity: 'error',
-      occurrences: 5,
-      firstSeenAt: '2026-12-10T15:00:00Z',
-      lastSeenAt: '2026-12-10T15:04:00Z',
-      originKind: 'signal',
-      latestSessionId: 's_attempt_1',
-      latestReport: {
-        outcome: 'needs_human',
-        summary: '已定位为上游镜像超时',
-        blockingFindings: [{ category: 'correctness', claim: '空指针崩溃', reproduction: 'go test ./...' }],
-        advisoryFindings: [{ category: 'defensive_suggestion', claim: '建议额外加锁', effectiveStatus: 'advisory', downgradeReason: '超出架构包线' }],
-      },
-      attemptSeq: 1,
-      reviewRound: 0,
-      reopenCount: 0,
-      version: 3,
-      createdAt: '2026-12-10T15:00:00Z',
+      nodeId: 'review',
+      attempt: 2,
+      queueReason: '',
+      lastSeq: 8,
       updatedAt: '2026-12-10T15:04:00Z',
+      sourceSessionId: 's_origin',
     }
-    const sampleSession = {
-      id: 's_attempt_1',
-      projectId: 'proj_1',
-      machineId: 'm-1',
-      harnessId: 'codex',
-      cwd: '/srv/app',
-      title: '故障调查',
-      status: 'idle',
+    const samplePacket = {
+      id: 'case_1:7',
       caseId: 'case_1',
-      caseAttempt: 1,
-      caseRole: 'worker',
-      capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
-      createdAt: '2026-12-10T15:00:00Z',
-      updatedAt: '2026-12-10T15:04:00Z',
+      attempt: 2,
+      nodeId: 'review',
+      expectedSeq: 7,
+      reason: '批准已验收的提交？',
+      facts: [{ seq: 6, kind: 'script_exit', label: '测试验证', value: 0 }],
+      options: [
+        { id: 'approve', label: '批准确认', description: '确认验收结果并完成事项' },
+        { id: 'reject', label: '拒绝', description: '终止本次改动' },
+      ],
+      status: 'pending',
     }
 
     const fetcher = vi.fn(async (input: string, init?: RequestInit) => {
@@ -1499,75 +1443,116 @@ describe('Phase 2 system settings & node OTA API contract', () => {
         return response({
           agents: [{
             id: 'agt_1',
-            scope: 'project',
-            projectId: 'proj_1',
+            scope: 'personal',
             ownerId: 'u-1',
-            name: '项目故障第一时间诊断',
-            roleKind: 'healer',
+            name: '个人总管',
+            roleKind: 'router',
+            automationScopes: ['project_delegate', 'automation_config'],
             enabled: true,
             sortOrder: 0,
-            epoch: 1,
-            mode: sampleDutyMode,
-            modeVersion: 2,
-            openCaseCount: 2,
-            waitingHumanCaseCount: 1,
+            epoch: 2,
             createdAt: '2026-12-10T15:00:00Z',
             updatedAt: '2026-12-10T15:04:00Z',
           }],
         })
       }
-      if (input.includes('/messages/routes') && method === 'GET') {
+      if (input.includes('/cases/case_1/events') && method === 'GET') {
         return response({
-          routes: [{
-            id: 'rt_managed_1',
-            scope: 'project',
-            projectId: 'proj_1',
-            ownerId: 'u-1',
-            name: '自动托管路由',
-            description: '',
-            deliveryClass: 'notification',
-            enabled: true,
-            policy: { cooldownSeconds: 0 },
-            version: 1,
-            managedByAgentId: 'agt_1',
-            managedModeVersion: 2,
-            sources: [],
-            targets: [],
-            createdAt: '2026-12-10T15:00:00Z',
-            updatedAt: '2026-12-10T15:04:00Z',
+          items: [{
+            caseId: 'case_1',
+            seq: 6,
+            attempt: 2,
+            type: 'case.fact_recorded',
+            idempotencyKey: 'k6',
+            payloadHash: '0'.repeat(64),
+            actor: { kind: 'node', id: 'm-1' },
+            payload: { kind: 'script_exit', nodeId: 'verify', values: { exitCode: 0 } },
+            recordedAt: '2026-12-10T15:03:00Z',
           }],
+          nextAfterSeq: 6,
         })
-      }
-      if (input.endsWith('/cases/dry-run') && method === 'POST') {
-        return response({
-          sinceHours: 168,
-          scannedEvents: 142,
-          matchedEvents: 31,
-          casesCreated: 3,
-          mergedOccurrences: 28,
-          estimatedWakes: 4,
-          humanInterrupts: 1,
-          sampleCases: [{ activeKey: 'script.run.failed:script:scr_1', title: '脚本失败', occurrences: 25, estimatedWakes: 2, severity: 'error' }],
-        })
-      }
-      if (input.includes('/cases/handoff') && method === 'POST') {
-        return response({ case: { ...sampleCase, id: 'case_handoff_1', originKind: 'session', originRef: 's_origin' } })
-      }
-      if (input.includes('/cases/case_1/decide') && method === 'POST') {
-        return response({ case: { ...sampleCase, status: 'closed', version: 4 } })
-      }
-      if (input.includes('/cases/case_1/takeover') && method === 'POST') {
-        return response({ case: { ...sampleCase, status: 'waiting_human' }, session: sampleSession })
       }
       if (input.endsWith('/cases/case_1') && method === 'GET') {
         return response({
-          case: sampleCase,
-          links: [{ kind: 'session', ref: 's_origin', scope: 'project', projectId: 'proj_1', caseId: 'case_1', createdAt: '2026-12-10T15:00:00Z' }],
-          timeline: [{ id: 'ev_1', sourceId: 'src_1', summary: '收到故障事件', payload: {}, hopCount: 0, circuitBroken: false, createdAt: '2026-12-10T15:00:00Z' }],
+          case: sampleCaseCard,
+          protocolId: 'code-change/v1',
+          protocolHash: 'a'.repeat(64),
+          configVersion: 3,
+          children: [],
+          dependsOn: [],
+          decisionPacket: samplePacket,
+          integrationBranch: 'aib/case-case_1',
+          candidateCommit: 'abc123456789',
         })
       }
-      if (input.includes('/cases') && method === 'GET') {
-        return response({ cases: [sampleCase] })
+      if (input.includes('/cases/handoff') && method === 'POST') {
+        return response({ ...sampleCaseCard, id: 'case_handoff_1' }, 201)
+      }
+      if (input.includes('/cases/case_1/decide') && method === 'POST') {
+        return response({ caseId: 'case_1', seq: 9, status: 'succeeded' })
+      }
+      if (input.includes('/cases/case_1/takeover') && method === 'POST') {
+        return response({ caseId: 'case_1', seq: 10, status: 'blocked', workspaceId: 'ws_1', branch: 'aib/case-case_1', candidate: 'abc1234' })
+      }
+      if (input.includes('/cases?') && method === 'GET') {
+        return response({ items: [sampleCaseCard], nextCursor: '' })
+      }
+      if (input.includes('/automation/discover') && method === 'GET') {
+        return response({
+          scope: { scope: 'project', id: 'proj_1' },
+          configVersion: 3,
+          items: [{ id: 'code-change/v1', name: '代码变更协议', version: 1, attributes: {} }],
+          nextCursor: '',
+          disabledKinds: ['tables'],
+        })
+      }
+      if (input.endsWith('/automation/validate') && method === 'POST') {
+        return response({ valid: true, candidateHash: 'b'.repeat(64), issues: [], summary: { changes: ['设置协议 code-change/v1'], triggers: [], effects: [] } })
+      }
+      if (input.endsWith('/automation/dry-run') && method === 'POST') {
+        return response({ candidateHash: 'b'.repeat(64), matched: 2, created: 1, merged: 1, trace: [], stops: [{ caseId: 'sim_1', nodeId: 'verify', kind: 'missing_outcome', provenance: 'simulation', recordedAt: '2026-12-10T15:00:00Z' }], simulated: true })
+      }
+      if (input.endsWith('/automation/apply') && method === 'POST') {
+        return response({ draftId: 'draft_1', baseVersion: 3, candidateHash: 'b'.repeat(64), status: 'pending', summaryCard: { changes: ['设置协议 code-change/v1'], triggers: [], effects: [] } }, 202)
+      }
+      if (input.endsWith('/automation/drafts/draft_1/decision') && method === 'POST') {
+        return response({ version: 4, candidateHash: 'b'.repeat(64) })
+      }
+      if (input.endsWith('/automation/rollback') && method === 'POST') {
+        return response({ version: 5, rollbackOf: 2, candidateHash: 'c'.repeat(64) })
+      }
+      if (input.includes('/my/projects') && method === 'GET') {
+        return response({ items: [{ projectId: 'proj_1', name: '核心平台', writable: true }] })
+      }
+      if (input.endsWith('/my/case-delegations') && method === 'POST') {
+        return response({ caseId: 'case_del_1', projectId: 'proj_1', inboxRef: '/api/v1/my/case-inbox/case_del_1' }, 201)
+      }
+      if (input.includes('/my/case-inbox/case_1/read') && method === 'POST') {
+        return response({ caseId: 'case_1' })
+      }
+      if (input.includes('/my/case-inbox') && method === 'GET') {
+        return response({ items: [{ caseId: 'case_1', lastSeq: 8, readSeq: 5, case: sampleCaseCard }], nextCursor: '' })
+      }
+      if (input.includes('/machines/m-1/case-labels') && method === 'PATCH') {
+        return response({
+          machine: {
+            id: 'm-1',
+            ownerId: 'u-1',
+            name: '构建机',
+            metadataVersion: 4,
+            os: 'linux',
+            arch: 'amd64',
+            version: '1.0',
+            instanceId: 'inst_1',
+            capacity: 4,
+            roots: ['/srv'],
+            harnesses: [],
+            lastSeen: '2026-12-10T15:00:00Z',
+            online: true,
+            revoked: false,
+            caseLabels: ['gpu-a100', 'prod'],
+          },
+        })
       }
       return response({})
     })
@@ -1576,42 +1561,71 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     const api = new PlatformApi('https://controller.example')
     await api.me()
 
-    const { agents } = await api.listResidentAgents({ scope: 'project', projectId: 'proj_1' })
-    expect(agents[0].mode?.protocol).toBe('incident-recovery/v1')
-    expect(agents[0].modeVersion).toBe(2)
-    expect(agents[0].openCaseCount).toBe(2)
-    expect(agents[0].waitingHumanCaseCount).toBe(1)
+    const { agents } = await api.listResidentAgents({ scope: 'personal' })
+    expect(agents[0].roleKind).toBe('router')
+    expect(agents[0].automationScopes).toEqual(['project_delegate', 'automation_config'])
 
-    const { routes } = await api.listMessageRoutes({ scope: 'project', projectId: 'proj_1' })
-    expect(routes[0].managedByAgentId).toBe('agt_1')
-    expect(routes[0].managedModeVersion).toBe(2)
-
-    const dryRun = await api.dryRunCases({ scope: 'project', projectId: 'proj_1', sinceHours: 168, mode: sampleDutyMode })
-    expect(dryRun.scannedEvents).toBe(142)
-    expect(dryRun.casesCreated).toBe(3)
-    expect(dryRun.sampleCases[0].occurrences).toBe(25)
-
-    const listed = await api.listCases({ scope: 'project', projectId: 'proj_1', status: 'waiting_human', limit: 50 })
-    expect(listed.cases).toHaveLength(1)
-    expect(listed.cases[0].occurrences).toBe(5)
-    expect(listed.cases[0].latestReport?.advisoryFindings).toHaveLength(1)
+    const listed = await api.listCases({ scope: 'project', scopeId: 'proj_1', status: 'waiting_human', limit: 50 })
+    expect(listed.items).toHaveLength(1)
+    expect(listed.items[0].attempt).toBe(2)
 
     const detail = await api.getCase('case_1')
-    expect(detail.case.id).toBe('case_1')
-    expect(detail.links).toHaveLength(1)
-    expect(detail.timeline).toHaveLength(1)
+    expect(detail.protocolId).toBe('code-change/v1')
+    expect(detail.decisionPacket?.id).toBe('case_1:7')
+    expect(detail.integrationBranch).toBe('aib/case-case_1')
+    expect(detail.candidateCommit).toBe('abc123456789')
 
-    const handedOff = await api.handoffCase({ sessionId: 's_origin', title: '后台修复任务', protocol: 'software-change/v1', autonomyLevel: 'L1' })
-    expect(handedOff.case.id).toBe('case_handoff_1')
+    const evs = await api.listCaseEvents('case_1', { afterSeq: 0, limit: 50 })
+    expect(evs.items).toHaveLength(1)
+    expect(evs.nextAfterSeq).toBe(6)
 
-    const decided = await api.decideCase('case_1', { action: 'accept', note: '验证通过', expectedVersion: 3 })
-    expect(decided.case.status).toBe('closed')
-    expect(decided.case.version).toBe(4)
+    const handedOff = await api.handoffCase({
+      scope: { scope: 'project', id: 'proj_1' },
+      protocolId: 'code-change/v1',
+      title: '后台修复任务',
+      objective: '补齐回归测试',
+      sessionId: 's_origin',
+    })
+    expect(handedOff.id).toBe('case_handoff_1')
+
+    const decided = await api.decideCase('case_1', { packetId: 'case_1:7', expectedSeq: 7, optionId: 'approve', comment: '通过' })
+    expect(decided.status).toBe('succeeded')
 
     const takenOver = await api.takeoverCase('case_1')
-    expect(takenOver.session.caseId).toBe('case_1')
-    expect(takenOver.session.caseAttempt).toBe(1)
-    expect(takenOver.session.caseRole).toBe('worker')
-    expect(calls.some((c) => c.url.includes('/cases?scope=project&projectId=proj_1&status=waiting_human&limit=50'))).toBe(true)
+    expect(takenOver.branch).toBe('aib/case-case_1')
+    expect(takenOver.candidate).toBe('abc1234')
+
+    const inv = await api.discoverAutomation({ scope: 'project', scopeId: 'proj_1', kind: 'protocols' })
+    expect(inv.configVersion).toBe(3)
+    expect(inv.disabledKinds).toEqual(['tables'])
+
+    const val = await api.validateAutomation({ scope: { scope: 'project', id: 'proj_1' }, baseVersion: 3, changes: {} })
+    expect(val.valid).toBe(true)
+
+    const sim = await api.dryRunAutomation({ scope: { scope: 'project', id: 'proj_1' }, baseVersion: 3, changes: {}, simulation: { events: [] } })
+    expect(sim.stops[0].kind).toBe('missing_outcome')
+
+    const draft = await api.applyAutomation({ scope: { scope: 'project', id: 'proj_1' }, baseVersion: 3, changes: {} })
+    expect(draft.draftId).toBe('draft_1')
+
+    const pub = await api.decideAutomationDraft('draft_1', { candidateHash: 'b'.repeat(64), expectedVersion: 3, optionId: 'approve' })
+    expect(pub.version).toBe(4)
+
+    const rolled = await api.rollbackAutomation({ scope: { scope: 'project', id: 'proj_1' }, expectedVersion: 4, targetVersion: 2 })
+    expect(rolled.rollbackOf).toBe(2)
+
+    const myProj = await api.listMyProjects('核心')
+    expect(myProj.items[0].writable).toBe(true)
+
+    const del = await api.delegateCase({ projectId: 'proj_1', protocolId: 'code-change/v1', title: '委派任务', objective: '修复单测' })
+    expect(del.caseId).toBe('case_del_1')
+
+    const inbox = await api.listMyCaseInbox()
+    expect(inbox.items[0].lastSeq).toBe(8)
+    await api.markCaseInboxRead('case_1', 8)
+
+    const updatedMachine = await api.updateMachineCaseLabels('m-1', { expectedVersion: 3, caseLabels: ['gpu-a100', 'prod'] })
+    expect(updatedMachine.caseLabels).toEqual(['gpu-a100', 'prod'])
+    expect(calls.some((c) => c.url.includes('/cases?scope=project&scopeId=proj_1&status=waiting_human&limit=50'))).toBe(true)
   })
 })

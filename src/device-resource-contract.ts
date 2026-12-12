@@ -1,3 +1,4 @@
+import { isPlainObject } from './shared/contract-validators'
 import { parseLibraryLimits, ResourceContractError } from './resource-contract'
 import { parseNativeAccountQuota } from './native-account-contract'
 import type { NativeAccountQuota } from './native-account-contract'
@@ -82,7 +83,7 @@ export type SubscriptionInput = {
   clearCredential?: boolean
 }
 
-function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ResourceContractError('个人资源响应无效。'); return value as Record<string, unknown> }
+function object(value: unknown): Record<string, unknown> { if (!isPlainObject(value)) throw new ResourceContractError('个人资源响应无效。'); return value }
 function text(value: unknown): string { if (typeof value !== 'string') throw new ResourceContractError('个人资源字段无效。'); return value }
 function optional(data: Record<string, unknown>, key: string) { return data[key] === undefined ? {} : { [key]: text(data[key]) } }
 function optionalStrings(data: Record<string, unknown>, key: string): Record<string, string[]> {

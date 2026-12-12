@@ -1,3 +1,5 @@
+import { createContractValidators } from './shared/contract-validators'
+
 export const scriptScopes = ['system', 'project', 'personal'] as const
 export type ScriptScope = (typeof scriptScopes)[number]
 
@@ -283,40 +285,14 @@ export class ScriptContractError extends Error {
   }
 }
 
-function asObject(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new ScriptContractError(`${label}格式无效。`)
-  }
-  return value as Record<string, unknown>
-}
-
-function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new ScriptContractError(`${label}格式无效。`)
-  return value
-}
-
-function asOptionalString(value: unknown, label: string): string | undefined {
-  if (value === undefined || value === null || value === '') return undefined
-  return asString(value, label)
-}
-
-function asIdentifier(value: unknown, label: string): string {
-  const text = asString(value, label).trim()
-  if (!text) throw new ScriptContractError(`${label}缺失。`)
-  return text
-}
-
-function asNumber(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new ScriptContractError(`${label}格式无效。`)
-  }
-  return value
-}
-
-function asArray(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) throw new ScriptContractError(`${label}格式无效。`)
-  return value
-}
+const {
+  asObject,
+  asString,
+  asOptionalString,
+  asIdentifier,
+  asNumber,
+  asArray,
+} = createContractValidators((message) => new ScriptContractError(message))
 
 function normalizeStatus(value: unknown): ScriptRunStatus {
   const raw = asString(value, '运行状态').trim().toLowerCase()

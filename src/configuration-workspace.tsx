@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlatformApi } from './api'
 import type { CloudSkillDetail, CloudSkillLimits, CloudSkillSummary } from './cloud-skill-contract'
 import { CloudSkillWorkbench } from './cloud-skills-workbench'
+import { AutomationWorkbench } from './domains/automation/AutomationWorkbench'
 import { ConfigurationCollapsedRail, ConfigurationTree } from './configuration-tree'
 import type { ConfigurationTreeSelection, ConfigurationView } from './configuration-tree'
 import { ConfigurationVariablesPanel } from './configuration-variables'
@@ -21,8 +22,8 @@ import './private-profiles.css'
 
 function sameSelection(left: ConfigurationTreeSelection, right: ConfigurationTreeSelection) {
   if (left.kind !== right.kind) return false
-  if (left.kind === 'subscriptions' || left.kind === 'variables' || left.kind === 'system') return true
-  if (right.kind === 'subscriptions' || right.kind === 'variables' || right.kind === 'system') return false
+  if (left.kind === 'automation' || left.kind === 'subscriptions' || left.kind === 'variables' || left.kind === 'system') return true
+  if (right.kind === 'automation' || right.kind === 'subscriptions' || right.kind === 'variables' || right.kind === 'system') return false
   return left.category === right.category && (left.kind !== 'configuration' || right.kind !== 'configuration' || left.id === right.id)
 }
 type Props = {
@@ -138,13 +139,13 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
         setVariablesReset(value => value + 1)
       } else if (selection.kind === 'system') {
         setSystemReset(value => value + 1)
-      } else {
-        if (next.kind === 'subscriptions' || next.kind === 'variables' || next.kind === 'system') setLastView(current => ({ kind: 'category', category: current.category }))
+      } else if (selection.kind !== 'automation') {
+        if (next.kind === 'automation' || next.kind === 'subscriptions' || next.kind === 'variables' || next.kind === 'system') setLastView(current => ({ kind: 'category', category: current.category }))
         setReset(value => value + 1)
       }
     }
     setSelection(next)
-    if (next.kind !== 'subscriptions' && next.kind !== 'variables' && next.kind !== 'system') { setLastView(next); expand(next.category, true) }
+    if (next.kind !== 'automation' && next.kind !== 'subscriptions' && next.kind !== 'variables' && next.kind !== 'system') { setLastView(next); expand(next.category, true) }
     setPending(null)
   }
   const openVariables = useCallback((prefill?: { name: string; secret: boolean }) => {
@@ -158,10 +159,11 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       return { kind: 'variables' }
     })
   }, [dirty])
+  const automation = !api.hasLegacyCredential && selection.kind === 'automation'
   const subscriptions = selection.kind === 'subscriptions'
   const variables = selection.kind === 'variables'
   const system = isAdmin && selection.kind === 'system'
-  const libraryVisible = !subscriptions && !variables && !system
+  const libraryVisible = !automation && !subscriptions && !variables && !system
   const cloudVisible = enableCloudSkills && libraryVisible && lastView.category === 'skill'
   function cloudSaved(entry: CloudSkillDetail) {
     if (!catalog) return
@@ -193,6 +195,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       onExpandedChange={expand}
       onSelect={change}
       disabled={navigationBusy}
+      includeAutomation={!api.hasLegacyCredential}
       includeSystem={isAdmin}
       searchInputRef={isCurrent ? searchInputRef : undefined}
     />
@@ -203,6 +206,7 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
       onSelect={change}
       onExpandSearch={expandAndFocusSearch}
       disabled={navigationBusy}
+      includeAutomation={!api.hasLegacyCredential}
       includeSystem={isAdmin}
     />
   )
@@ -217,6 +221,25 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
         <SectionRail ariaLabel="配置分类" mobile>{renderNavigation(false)}</SectionRail>
       </Modal> : null}
     </div> : null}
+    {automation ? (
+      <div className="configuration-module-content">
+        <SectionRail ariaLabel="配置分类" className="library-context" collapsed={railCollapsed} onToggleCollapse={toggleRailCollapse} collapsedContent={collapsedNavigation}>
+          {renderNavigation(true)}
+        </SectionRail>
+        <AutomationWorkbench
+          api={api}
+          active={active && automation}
+          isAdmin={isAdmin}
+          projects={projects}
+          onOpenNavigation={() => setCloudDrawer(true)}
+        />
+        {cloudDrawer && active ? (
+          <Modal title="配置分类" className="workspace-drawer" dismissOnBackdrop close={() => setCloudDrawer(false)}>
+            <SectionRail ariaLabel="配置分类" mobile>{renderNavigation(false)}</SectionRail>
+          </Modal>
+        ) : null}
+      </div>
+    ) : null}
     <div className="configuration-module-content" hidden={!variables}><ConfigurationVariablesPanel key={variablesReset} api={api} active={active && variables} machines={machines} navigation={renderNavigation(variables)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} prefill={variablePrefill} onPrefillHandled={() => setVariablePrefill(null)} onVariablesChange={handleVariablesChange} onDirtyChange={markVariablesDirty} onBusyChange={setVariablesBusy} /></div>
     <div className="configuration-module-content" hidden={!subscriptions}><SubscriptionAccounts key={subscriptionReset} api={api} active={active && subscriptions} navigation={renderNavigation(subscriptions)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} machines={machines} onDirtyChange={markSubscriptionDirty} onBusyChange={setSubscriptionBusy} /></div>
     {isAdmin ? <div className="configuration-module-content" hidden={!system}><SystemSettingsPanel key={systemReset} api={api} active={active && system} navigation={renderNavigation(system)} railCollapsed={railCollapsed} onToggleRailCollapse={toggleRailCollapse} collapsedNavigation={collapsedNavigation} onSettingsChanged={onSystemSettingsChanged} onDirtyChange={markSystemDirty} onBusyChange={setSystemBusy} /></div> : null}

@@ -1,3 +1,5 @@
+import { createContractValidators } from './shared/contract-validators'
+
 export class WorkspaceContractError extends Error {
   constructor(message: string) {
     super(message)
@@ -185,61 +187,27 @@ export function parseWorkspaceInUseDetails(details?: Record<string, unknown>) {
   return { count: typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : sessions.length, sessions }
 }
 
-function asObject(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new WorkspaceContractError(`Controller 返回的${label}格式不正确。`)
-  }
-  return value as Record<string, unknown>
-}
-
-function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string') {
-    throw new WorkspaceContractError(`Controller 返回的${label}缺少文本字段。`)
-  }
-  return value
-}
-
-function asIdentifier(value: unknown, label: string): string {
-  const result = asString(value, label)
-  if (!result.trim()) {
-    throw new WorkspaceContractError(`Controller 返回的${label}为空。`)
-  }
-  return result
-}
-
-function asOptionalString(value: unknown, label: string): string | undefined {
-  if (value === undefined || value === null) return undefined
-  const text = asString(value, label)
-  return text === '' ? undefined : text
-}
-
-function asBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== 'boolean') {
-    throw new WorkspaceContractError(`Controller 返回的${label}状态不正确。`)
-  }
-  return value
-}
-
-function asNonNegativeInt(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-    throw new WorkspaceContractError(`Controller 返回的${label}数值不正确。`)
-  }
-  return value
-}
-
-function asArray(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) {
-    throw new WorkspaceContractError(`Controller 返回的${label}列表不正确。`)
-  }
-  return value
-}
-
-function asOneOf<T extends string>(value: unknown, options: readonly T[], label: string): T {
-  if (typeof value !== 'string' || !options.includes(value as T)) {
-    throw new WorkspaceContractError(`Controller 返回了未知的${label}。`)
-  }
-  return value as T
-}
+const {
+  asObject,
+  asString,
+  asIdentifier,
+  asOptionalString,
+  asBoolean,
+  asNonNegativeInt,
+  asArray,
+  asOneOf,
+} = createContractValidators((message) => new WorkspaceContractError(message), {
+  trimIdentifier: false,
+  messages: {
+    object: (label) => `Controller 返回的${label}格式不正确。`,
+    string: (label) => `Controller 返回的${label}缺少文本字段。`,
+    identifierEmpty: (label) => `Controller 返回的${label}为空。`,
+    boolean: (label) => `Controller 返回的${label}状态不正确。`,
+    integer: (label) => `Controller 返回的${label}数值不正确。`,
+    array: (label) => `Controller 返回的${label}列表不正确。`,
+    oneOf: (label) => `Controller 返回了未知的${label}。`,
+  },
+})
 
 export function parseWorkspaceRepoSnapshot(value: unknown): WorkspaceRepoSnapshot {
   const data = asObject(value, '工作区仓库快照')

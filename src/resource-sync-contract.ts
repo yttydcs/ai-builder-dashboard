@@ -1,3 +1,4 @@
+import { isPlainObject } from './shared/contract-validators'
 import { ResourceContractError } from './resource-contract'
 import type { ConfigurationKind } from './resource-contract'
 
@@ -6,7 +7,7 @@ export type SyncResult = { action: SyncAction; supported: boolean; targets?: Syn
 export type SyncAction = 'targets' | 'preview' | 'apply' | 'rollback'
 export type SyncOperation = { id: string; action: SyncAction; status: 'pending' | 'succeeded' | 'failed' | 'expired'; machineId: string; harnessId: string; targetId?: string; scope?: 'user' | 'workspace'; resourceId?: string; resourceVersion?: number; sourceOperationId?: string; createdAt: string; expiresAt: string; result?: SyncResult; error?: string }
 function invalid(): never { throw new ResourceContractError('同步服务返回了无效结果，请重新预览。') }
-function record(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(); return value as Record<string, unknown> }
+function record(value: unknown): Record<string, unknown> { if (!isPlainObject(value)) invalid(); return value }
 function text(value: unknown, maximum = 1024): string { if (typeof value !== 'string' || value.length > maximum) invalid(); return value }
 function identifier(value: unknown): string { const result = text(value, 256); if (!result) invalid(); return result }
 function flag(value: unknown): boolean { if (typeof value !== 'boolean') invalid(); return value }

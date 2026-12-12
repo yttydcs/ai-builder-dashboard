@@ -14,6 +14,7 @@ import type { PlatformApi } from './api'
 import type { InteractionOption, MessageInteraction, MessageScope } from './message-contract'
 import { interactionStatusLabels, interactionViaLabels } from './message-contract'
 import { formatScopeBadge } from './messages-icons'
+import { PersonalDelegationPanel } from './domains/automation/PersonalDelegationPanel'
 import { useToast } from './toast'
 import type { Project } from './types'
 import { Notice, Tooltip, time } from './ui'
@@ -81,6 +82,7 @@ export function MessagesInboxView({
 }: Props) {
   const toast = useToast()
   const isSiteAdmin = Boolean(api.currentUser?.isSiteAdmin)
+  const [inboxMode, setInboxMode] = useState<'interactions' | 'cases'>('interactions')
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
   const [scopeFilter, setScopeFilter] = useState<string>('')
   const [interactions, setInteractions] = useState<MessageInteraction[]>([])
@@ -260,48 +262,65 @@ export function MessagesInboxView({
           ) : null}
           <h1>待处理</h1>
           {globalOpenCount > 0 ? <Badge variant="warning">{globalOpenCount} 项待办</Badge> : null}
+          {!api.hasLegacyCredential ? (
+            <Tabs value={inboxMode} onValueChange={(v) => setInboxMode(v as 'interactions' | 'cases')}>
+              <TabsList size="sm" aria-label="收件箱模式">
+                <TabsTrigger value="interactions">消息互动</TabsTrigger>
+                <TabsTrigger value="cases">事项与委派</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          ) : null}
         </div>
 
         <div className="messages-toolbar-actions">
-          <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as 'open' | 'resolved' | 'all')}>
-            <TabsList size="sm" aria-label="待处理状态筛选">
-              <TabsTrigger value="open">待处理</TabsTrigger>
-              <TabsTrigger value="resolved">已处理</TabsTrigger>
-              <TabsTrigger value="all">全部</TabsTrigger>
-            </TabsList>
-          </Tabs>
+          {inboxMode === 'interactions' ? (
+            <>
+              <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as 'open' | 'resolved' | 'all')}>
+                <TabsList size="sm" aria-label="待处理状态筛选">
+                  <TabsTrigger value="open">待处理</TabsTrigger>
+                  <TabsTrigger value="resolved">已处理</TabsTrigger>
+                  <TabsTrigger value="all">全部</TabsTrigger>
+                </TabsList>
+              </Tabs>
 
-          {isSiteAdmin || projects.length > 0 ? (
-            <Select
-              value={scopeFilter || ALL_SCOPES_VALUE}
-              onValueChange={(v) => setScopeFilter(v === ALL_SCOPES_VALUE ? '' : v)}
-            >
-              <SelectTrigger size="sm" aria-label="按空间筛选" className="min-w-[116px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {scopeFilterOptions.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              {isSiteAdmin || projects.length > 0 ? (
+                <Select
+                  value={scopeFilter || ALL_SCOPES_VALUE}
+                  onValueChange={(v) => setScopeFilter(v === ALL_SCOPES_VALUE ? '' : v)}
+                >
+                  <SelectTrigger size="sm" aria-label="按空间筛选" className="min-w-[116px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {scopeFilterOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : null}
+
+              <Tooltip content="刷新待处理">
+                <UIButton
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="刷新待处理"
+                  disabled={loading}
+                  onClick={() => void reload()}
+                >
+                  <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+                </UIButton>
+              </Tooltip>
+            </>
           ) : null}
-
-          <Tooltip content="刷新待处理">
-            <UIButton
-              variant="ghost"
-              size="icon-sm"
-              aria-label="刷新待处理"
-              disabled={loading}
-              onClick={() => void reload()}
-            >
-              <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
-            </UIButton>
-          </Tooltip>
         </div>
       </header>
 
       <div className="messages-scroll">
+        {inboxMode === 'cases' ? (
+          <div className="automation-inner">
+            <PersonalDelegationPanel api={api} active={active} onOpenSession={onOpenSession} />
+          </div>
+        ) : (
         <div className="messages-detail-inner is-narrow">
 
         {loadError ? (
@@ -459,6 +478,7 @@ export function MessagesInboxView({
           </div>
         )}
         </div>
+        )}
       </div>
     </>
   )

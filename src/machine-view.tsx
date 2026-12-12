@@ -15,6 +15,7 @@ import type { MachineSection, Resource } from './workspace-state'
 import { resolveMachineSection } from './workspace-state'
 import { ClusterMachineModal } from './cluster-machine-modal'
 import { ClusterMachinePanel } from './cluster-machine-panel'
+import { MachineCaseLabelsSection } from './domains/automation/MachineCaseLabelsSection'
 import { K8sNodeModal } from './k8s-node-modal'
 import { MachineIcon } from './machine-icon'
 import { MachineResourcesDetails } from './machine-resources'
@@ -48,6 +49,7 @@ type MachineViewProps = {
   onStartChat: (context: NewContext) => void; onOpenProject: (id: string) => void; onOpenSession: (session: Session) => void
   onNavigate: (resource: MachineResource) => void; onBack: () => void; onSettings: () => void; onEditDescription?: (machine: Machine) => void; onEditCapacity?: (machine: Machine) => void
   onClusterUpdated?: (machine: Machine) => void
+  onMachineUpdated?: (machine: Machine) => void
   onUpdateMachine?: (machine: Machine) => Promise<void> | void
 }
 
@@ -60,7 +62,7 @@ export function MachineView(props: MachineViewProps) {
 }
 
 function MachineViewContent({ api, hasLegacyCredential = false, machine, resource, projects, projectDetails, sessions, currentUserId, nodeTargetVersion, canManageNodeUpdate = false, accountPools, actions, leadingAction, showTitle = true, active = true,
-  projectError, onLoadProject, onInspect, onCancelInspect, onStartChat, onOpenProject, onOpenSession, onNavigate, onBack, onSettings, onEditDescription, onEditCapacity, onClusterUpdated, onUpdateMachine,
+  projectError, onLoadProject, onInspect, onCancelInspect, onStartChat, onOpenProject, onOpenSession, onNavigate, onBack, onSettings, onEditDescription, onEditCapacity, onClusterUpdated, onMachineUpdated, onUpdateMachine,
 }: MachineViewProps) {
   const toast = useToast()
   const section = resolveMachineSection(resource.section)
@@ -410,6 +412,17 @@ function MachineViewContent({ api, hasLegacyCredential = false, machine, resourc
                 <Notice tone="error">节点更新失败：{machine.updateError}</Notice>
               ) : null}
               <MachineResourcesDetails machine={machine} currentUserId={currentUserId} isLegacy={isLegacy} onEditCapacity={onEditCapacity} />
+              {!isLegacy ? (
+                <MachineCaseLabelsSection
+                  api={api}
+                  machine={machine}
+                  canEdit={Boolean(canManageNodeUpdate && !machine.revoked)}
+                  onUpdated={(updated) => {
+                    onMachineUpdated?.(updated)
+                    onClusterUpdated?.(updated)
+                  }}
+                />
+              ) : null}
               {machine.storage ? (() => {
                 const disk = resolveQuotaSummary({ totalBytes: machine.storage.totalBytes, freeBytes: machine.storage.freeBytes })
                 const extraRoots = machine.storage.allowedRoots.filter((root) => root !== machine.storage!.dataRoot)
