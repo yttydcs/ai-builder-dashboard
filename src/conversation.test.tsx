@@ -109,7 +109,7 @@ describe('session inbox', () => {
     expect(screen.queryByLabelText('排队中的消息')).toBeNull()
   })
 
-  it('steers from the busy composer by click or shortcut while plain Enter queues', async () => {
+  it('steers from the busy composer by Ctrl/Cmd+Enter while plain Enter queues with only two action buttons', async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(Response.json({ mode: 'steer' }))
       .mockResolvedValueOnce(Response.json({ mode: 'interrupt_and_send', commandId: 'cmd' }))
@@ -119,14 +119,14 @@ describe('session inbox', () => {
     render(<Conversation {...baseProps} session={running} busy={false} onAction={vi.fn()}
       onSendMessage={payload => api.sendMessage(session.id, payload)} />)
     const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
-    for (const text of ['点击', '快捷键', '普通回车']) {
+    expect(screen.queryByRole('button', { name: '引导' })).toBeNull()
+    for (const [text, mod] of [['Ctrl快捷键', { ctrlKey: true }], ['Meta快捷键', { metaKey: true }], ['普通回车', {}]] as const) {
       fireEvent.change(input, { target: { value: text } })
-      if (text === '点击') fireEvent.click(screen.getByRole('button', { name: '引导' }))
-      else fireEvent.keyDown(input, { key: 'Enter', ctrlKey: text === '快捷键' })
+      fireEvent.keyDown(input, { key: 'Enter', ...mod })
       await waitFor(() => expect(input.value).toBe(''))
     }
     expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
-      { text: '点击', steer: true }, { text: '快捷键', steer: true }, { text: '普通回车', queueIfBusy: true },
+      { text: 'Ctrl快捷键', steer: true }, { text: 'Meta快捷键', steer: true }, { text: '普通回车', queueIfBusy: true },
     ])
     expect(screen.getByText('待发送 · 1 条')).toBeTruthy()
   })

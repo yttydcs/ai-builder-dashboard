@@ -2754,8 +2754,7 @@
   color: var(--foreground);
 }
 .composer-queue-actions { gap: 2px; flex-shrink: 0 }
-.composer-queue-actions button,
-.composer-steer {
+.composer-queue-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2768,17 +2767,8 @@
   color: var(--muted-foreground);
   flex-shrink: 0;
 }
-.composer-steer {
-  width: var(--composer-control-height);
-  height: var(--composer-control-height);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--foreground);
-}
 .composer-queue-item:is(:hover, :focus-within) button:enabled { color: var(--foreground) }
-.composer-queue-actions button:enabled:is(:hover, :focus-visible),
-.composer-steer:is(:hover, :focus-visible) {
+.composer-queue-actions button:enabled:is(:hover, :focus-visible) {
   background: var(--secondary);
   color: var(--foreground);
 }
