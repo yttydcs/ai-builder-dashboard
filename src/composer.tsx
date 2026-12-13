@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, KeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, BookOpen, FileCode, FileText, Folder, HardDrive, Loader2, Paperclip, RotateCw, ShieldOff, Square, Table2, X } from 'lucide-react'
+import { ArrowUp, BookOpen, FileCode, FileText, Folder, HardDrive, ListPlus, Loader2, Paperclip, RotateCw, ShieldOff, Square, Table2, X } from 'lucide-react'
 import type { ComposerAttachmentItem, Harness, InspectResult, MessageAttachment, MessageInput, MessageReference, Model, SessionContextUsage, Token } from './types'
 import { detectComposerTrigger, detectReferenceTrigger, extractActiveReferences, extractReferencedCloudSkillIds, extractReferencedSkillIds, filterReferenceOptions, formatAttachmentSize, listActiveReferences, normalizePastedFilename, segmentReferenceHighlights } from './composer-helpers'
 import type { ComposerReferenceOption, ReferenceFilterKind } from './composer-helpers'
@@ -1276,15 +1276,23 @@ export function Composer({
             {active || (canQueue && !canSend) ? (
               <>
                 {showQueue && steerMode && (
-                  <button
-                    type="button"
-                    className="composer-steer"
-                    title={`${steerMode === 'steer' ? '引导当前回合' : '中断当前回合并立即发送'} (Ctrl/⌘ + Enter)`}
-                    aria-keyshortcuts="Control+Enter Meta+Enter"
-                    onClick={() => void submitCurrent(undefined, true)}
-                  >
-                    {steerMode === 'steer' ? '引导' : '插队发'}
-                  </button>
+                  <ComposerActionTooltip label={`${steerMode === 'steer' ? '引导当前回合' : '中断当前回合并立即发送'} (Ctrl/⌘ + Enter)`}>
+                    {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
+                      <button
+                        type="button"
+                        className="composer-steer"
+                        aria-label={steerMode === 'steer' ? '引导' : '插队发'}
+                        aria-describedby={ariaDescribedBy}
+                        aria-keyshortcuts="Control+Enter Meta+Enter"
+                        onFocus={onFocus}
+                        onBlur={onBlur}
+                        onKeyDown={onKeyDown}
+                        onClick={() => void submitCurrent(undefined, true)}
+                      >
+                        <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+                      </button>
+                    )}
+                  </ComposerActionTooltip>
                 )}
                 {showQueue ? (
                   <ComposerActionTooltip label="加入排队，当前回合结束后自动发送">
@@ -1301,7 +1309,7 @@ export function Composer({
                         onBlur={onBlur}
                         onKeyDown={onKeyDown}
                       >
-                        <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+                        <ListPlus size={16} strokeWidth={2} aria-hidden="true" />
                       </Button>
                     )}
                   </ComposerActionTooltip>

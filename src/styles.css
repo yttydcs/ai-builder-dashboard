@@ -2759,18 +2759,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  width: 26px;
   height: 26px;
-  min-width: 26px;
-  padding: 0 5px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 12px;
-  white-space: nowrap;
+  flex-shrink: 0;
 }
-.composer-steer { height: var(--composer-control-height); padding: 0 8px }
+.composer-steer {
+  width: var(--composer-control-height);
+  height: var(--composer-control-height);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--foreground);
+}
 .composer-queue-item:is(:hover, :focus-within) button:enabled { color: var(--foreground) }
 .composer-queue-actions button:enabled:is(:hover, :focus-visible),
 .composer-steer:is(:hover, :focus-visible) {
