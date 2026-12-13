@@ -51,7 +51,7 @@ export const scriptCasePurposeCompactLabels: Record<Exclude<ScriptCasePurpose, '
   scoped_write: '审批写',
 }
 
-export const SCRIPT_CASE_METRIC_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+export const SCRIPT_CASE_METRIC_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/
 
 export function isValidScriptCaseMetric(name: string): boolean {
   return SCRIPT_CASE_METRIC_PATTERN.test(name.trim())

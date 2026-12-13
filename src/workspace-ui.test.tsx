@@ -418,7 +418,6 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
     await within(dialog).findByText('合并回源存在冲突，源工作区已保持干净')
     expect(within(dialog).getByText(/repo\/controller：handler\.go/)).toBeTruthy()
 
-    // Branch delete confirmation + 409 WORKSPACE_IN_USE -> force delete
     fireEvent.click(within(dialog).getByRole('button', { name: '删除分支工作区' }))
     expect(within(dialog).getByText(/当前仍有 2 个活跃会话绑定此工作区/)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: '确认删除' }))
@@ -426,7 +425,8 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
     await within(dialog).findByText('当前仍有活跃会话使用该工作区。')
     expect(within(dialog).getByText('服务端新会话')).toBeTruthy()
     expect(within(dialog).getByText(/当前仍有 1 个活跃会话绑定此工作区/)).toBeTruthy()
-    expect(within(dialog).getByRole('button', { name: '强制删除' })).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: '强制删除' })).toBeNull()
+    expect(within(dialog).getByText(/请先关闭活跃会话/)).toBeTruthy()
 
     // Instead click "让 Agent 处理合并" to verify agent prompt delivery
     fireEvent.click(within(dialog).getByRole('button', { name: '让 Agent 处理合并' }))
@@ -437,6 +437,15 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
         }),
       ),
     )
+  })
+
+  it('retries dirty workspace deletion with force only after confirmation', async () => {
+    const onDelete = vi.fn().mockRejectedValueOnce(new ApiError('有改动', 409, 'WORKSPACE_DIRTY'))
+    render(<WorkspaceDetailModal workspace={branchWorkspace} machine={nodeMachine} onDeleteWorkspace={onDelete} close={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '删除分支工作区' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+    fireEvent.click(await screen.findByRole('button', { name: '强制删除' }))
+    await waitFor(() => expect(onDelete.mock.calls).toEqual([[branchWorkspace.id, false], [branchWorkspace.id, true]]))
   })
 
   it('keeps force unavailable for unrelated delete conflicts', async () => {

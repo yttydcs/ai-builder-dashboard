@@ -198,22 +198,17 @@ function parsePendingCaseMetrics(
     .split(/[,，\n]+/)
     .map((part) => part.trim())
     .filter(Boolean)
-  if (tokens.length === 0) return { metrics: [...existing] }
-  const next = [...existing]
-  const seen = new Set(existing)
-  for (const token of tokens) {
-    if (!isValidScriptCaseMetric(token)) {
+  const metrics = [...new Set([...existing, ...tokens])]
+  if (metrics.length > 32) return { metrics, error: '最多可配置 32 个可信指标。' }
+  for (const metric of metrics) {
+    if (!isValidScriptCaseMetric(metric)) {
       return {
-        metrics: [...existing],
-        error: `指标名「${token}」格式无效，需以字母或数字开头，仅可含字母、数字、点、下划线与连字符（最多 64 字符）。`,
+        metrics,
+        error: `指标名「${metric}」格式无效，仅可含英文字母、数字、点、下划线与连字符（1–128 字符，不能为 . 或 ..）。`,
       }
     }
-    if (!seen.has(token)) {
-      seen.add(token)
-      next.push(token)
-    }
   }
-  return { metrics: next }
+  return { metrics }
 }
 
 function CaseMetricsEditor({
@@ -1047,7 +1042,7 @@ function ScriptsWorkspaceInner({
     }
 
     let resolvedCaseMetrics = draft.casePurpose ? draft.caseMetrics : []
-    if (draft.casePurpose && caseMetricsInput.trim()) {
+    if (draft.casePurpose) {
       const parsed = parsePendingCaseMetrics(draft.caseMetrics, caseMetricsInput)
       if (parsed.error) {
         setCaseMetricsError(parsed.error)
@@ -1056,13 +1051,6 @@ function ScriptsWorkspaceInner({
       resolvedCaseMetrics = parsed.metrics
       setCaseMetricsError(null)
     }
-    for (const metric of resolvedCaseMetrics) {
-      if (!isValidScriptCaseMetric(metric)) {
-        setCaseMetricsError(`指标名「${metric}」格式无效，需以字母或数字开头，仅可含字母、数字、点、下划线与连字符（最多 64 字符）。`)
-        return
-      }
-    }
-
     setSaving(true)
     setDetailError(null)
     try {

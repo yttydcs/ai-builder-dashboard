@@ -37,7 +37,7 @@ export type UseResidentAndCaseActionsParams = {
   refreshProjects: () => Promise<void>
   refreshResidentAgents: () => Promise<void>
   ensureOwnerDevicesRef: MutableRefObject<(force?: boolean) => void>
-  loadSessionCases: (sessionId: string, projectId?: string) => void
+  loadSessionCases: (sessionId: string, projectId?: string, caseIds?: string[]) => void
   handleCaseUpdated: (updated: Case) => void
   openRef: MutableRefObject<(resource: Resource, placement?: OpenPlacement) => void>
   toast: ToastLike
@@ -262,7 +262,7 @@ export function useResidentAndCaseActions({
     async (input: HandoffCaseInput): Promise<Case> => {
       const created = await api.handoffCase(input)
       handleCaseUpdated(created)
-      loadSessionCases(input.sessionId, input.scope.scope === 'project' ? input.scope.id : undefined)
+      loadSessionCases(input.sessionId, input.scope.scope === 'project' ? input.scope.id : undefined, [created.id])
       toast.success(`已转为后台事项「${created.title}」`)
       return created
     },

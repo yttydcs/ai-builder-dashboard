@@ -697,8 +697,8 @@ function WorkspaceDetailModalInner({
                 <p className="workspace-modal-hint">
                   将清理关联 Git worktree 并移除该分支工作区目录（不影响源工作区）。
                   {activeNonTerminalCount > 0 ? ` 当前仍有 ${activeNonTerminalCount} 个活跃会话绑定此工作区。` : ''}
-                  {deleteConflict && deleteConflict !== 'dirty' && activeNonTerminalCount > 0 ? ' 强制删除会关闭这些会话。' : ''}
-                  {deleteConflict ? ' 强制删除会丢弃尚未保存的工作区改动。' : ''}
+                  {deleteConflict && deleteConflict !== 'dirty' ? ' 请先关闭活跃会话，再重试删除。' : ''}
+                  {deleteConflict === 'dirty' ? ' 强制删除会丢弃尚未保存的工作区改动。' : ''}
                 </p>
                 {deleteConflict && deleteConflict !== 'dirty' && deleteConflict.sessions.length > 0 ? (
                   <ul className="workspace-conflict-repos">
@@ -715,10 +715,10 @@ function WorkspaceDetailModalInner({
                   variant="danger"
                   size="sm"
                   disabled={deleteBusy}
-                  onClick={() => void handleDelete(deleteConflict !== null)}
+                  onClick={() => void handleDelete(deleteConflict === 'dirty')}
                 >
                   {deleteBusy ? <LoaderCircle size={13} className="account-spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}
-                  {deleteBusy ? '删除中…' : deleteConflict ? '强制删除' : '确认删除'}
+                  {deleteBusy ? '删除中…' : deleteConflict === 'dirty' ? '强制删除' : '确认删除'}
                 </Button>
               </div>
             </Notice>

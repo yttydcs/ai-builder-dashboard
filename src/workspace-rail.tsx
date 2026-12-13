@@ -8,7 +8,7 @@ import type { OpenPlacement, Resource } from './workspace-state'
 import { ActionMenu, Button, ContextMenu, statusNames } from './ui'
 import type { ActionMenuItem } from './ui'
 import { canCreateProjectSession, canManageProject } from './composer-helpers'
-import { isBusySession } from './session-state'
+import { isBusySession, terminalStatuses } from './session-state'
 import { HarnessIcon } from './harness-icon'
 import { harnessLabel } from './harness-label'
 import { SessionActivity } from './session-activity'
@@ -770,10 +770,10 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           ]
         : (onArchiveSession ? [{
             id: 'archive',
-            label: isBusySession(session) ? '归档对话（进行中）' : '归档对话',
+            label: !terminalStatuses.has(session.status) ? '归档对话（进行中）' : '归档对话',
             icon: <Archive size={13} />,
             dividerBefore: true,
-            disabled: isBusySession(session),
+            disabled: !terminalStatuses.has(session.status),
             onSelect: () => onArchiveSession(session),
           }] : [])
     return [

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StatusDot } from './messages-icons'
 import { PlatformApi } from './api'
 import { EmailActionConfirmView } from './email-action-confirm-view'
 import { InformationWorkspace } from './memory-workspace'
@@ -362,6 +363,11 @@ function stubEmptyDefaults(api: PlatformApi) {
   vi.spyOn(api, 'listIdentityBindings').mockResolvedValue({ bindings: [] })
   vi.spyOn(api, 'listChannelSends').mockResolvedValue({ sends: [] })
 }
+
+it('labels status dots without exposing a tooltip title', () => {
+  render(<StatusDot tone="online" label="已启用" />)
+  expect(screen.getByLabelText('已启用').hasAttribute('title')).toBe(false)
+})
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')

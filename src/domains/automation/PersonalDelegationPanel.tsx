@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { CheckCheck, ExternalLink, FolderSearch, RefreshCw, Send } from 'lucide-react'
 import { ApiError } from '@/api'
@@ -64,6 +64,8 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
   const formId = useId()
 
   const [inbox, setInbox] = useState<CaseInboxEntry[]>([])
+  const [inboxCursor, setInboxCursor] = useState('')
+  const inboxRequest = useRef<AbortController | null>(null)
   const [inboxLoading, setInboxLoading] = useState(false)
   const [inboxError, setInboxError] = useState<string | null>(null)
   const [markingReadId, setMarkingReadId] = useState<string | null>(null)
@@ -90,17 +92,23 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
   const [formError, setFormError] = useState<string | null>(null)
 
   const loadInbox = useCallback(
-    async (signal?: AbortSignal) => {
+    async (cursor?: string) => {
       if (api.hasLegacyCredential) return
+      inboxRequest.current?.abort()
+      const controller = new AbortController()
+      inboxRequest.current = controller
+      const { signal } = controller
       setInboxLoading(true)
       setInboxError(null)
       try {
-        const res = await api.listMyCaseInbox({ limit: 50 }, signal)
-        if (!signal?.aborted) setInbox(res.items)
+        const res = await api.listMyCaseInbox({ limit: 50, cursor }, signal)
+        if (signal.aborted) return
+        setInbox((prev) => cursor ? [...prev, ...res.items] : res.items)
+        setInboxCursor(res.nextCursor)
       } catch (caught) {
-        if (!signal?.aborted) setInboxError(errorMessage(caught))
+        if (!signal.aborted) setInboxError(errorMessage(caught))
       } finally {
-        if (!signal?.aborted) setInboxLoading(false)
+        if (!signal.aborted) setInboxLoading(false)
       }
     },
     [api],
@@ -108,9 +116,8 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
 
   useEffect(() => {
     if (!active) return
-    const controller = new AbortController()
-    void loadInbox(controller.signal)
-    return () => controller.abort()
+    void loadInbox()
+    return () => inboxRequest.current?.abort()
   }, [active, loadInbox])
 
   useEffect(() => {
@@ -167,13 +174,14 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
       return
     }
     const controller = new AbortController()
+    setWorkspaces([])
     setWorkspacesLoading(true)
     setWorkspacesError(null)
     void api
       .listWorkspaces({ projectId: selectedProject.projectId }, controller.signal)
       .then((list) => {
         if (controller.signal.aborted) return
-        const usable = list.filter((ws) => ws.status !== 'deleting')
+        const usable = list.filter((ws) => ws.status === 'ready' && !ws.needsRebuild)
         setWorkspaces(usable)
         setWorkspacesError(null)
         setWorkspaceId((cur) => (cur !== NO_WORKSPACE && usable.some((ws) => ws.id === cur) ? cur : NO_WORKSPACE))
@@ -290,7 +298,7 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
       setFormError('请选择目标项目已发布的自动化协议。')
       return
     }
-    const effectiveWorkspaceId = workspaceId && workspaceId !== NO_WORKSPACE ? workspaceId : undefined
+    const effectiveWorkspaceId = workspaces.some((ws) => ws.id === workspaceId) ? workspaceId : undefined
     if (requiresWorkspace && !effectiveWorkspaceId) {
       setFormError('所选协议要求绑定项目工作区，请先选择目标工作区。')
       return
@@ -619,6 +627,11 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
               <p className="muted-note">收件箱为空。通过个人入口委派的跨项目后台事项进展会汇总在这里。</p>
             </div>
           )}
+          {inboxCursor ? (
+            <UIButton type="button" variant="ghost" size="sm" disabled={inboxLoading} onClick={() => void loadInbox(inboxCursor)}>
+              加载更多
+            </UIButton>
+          ) : null}
         </div>
       </section>
 

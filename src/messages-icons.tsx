@@ -145,7 +145,7 @@ export function StatusDot({
   tone: 'online' | 'error' | 'warning' | 'outbound-only' | 'idle' | 'running'
   label: string
 }) {
-  return <span className={`msg-status-dot is-${tone}`} title={label} aria-label={label} />
+  return <span className={`msg-status-dot is-${tone}`} aria-label={label} />
 }
 
 export function routeStatusTone(enabled: boolean): 'online' | 'idle' {

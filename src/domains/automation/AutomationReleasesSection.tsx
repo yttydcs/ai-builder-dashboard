@@ -93,7 +93,7 @@ export const AutomationReleasesSection = memo(function AutomationReleasesSection
 
   const disabledSet = new Set(disabledKinds)
   const usableWorkspaces = useMemo(
-    () => workspaces.filter((ws) => ws.status !== 'deleting'),
+    () => workspaces.filter((ws) => ws.status === 'ready' && !ws.needsRebuild),
     [workspaces],
   )
 
@@ -145,7 +145,7 @@ export const AutomationReleasesSection = memo(function AutomationReleasesSection
       return
     }
     const effectiveWorkspaceId =
-      scope.scope === 'project' && runWorkspaceId && runWorkspaceId !== NO_WORKSPACE
+      scope.scope === 'project' && usableWorkspaces.some((ws) => ws.id === runWorkspaceId)
         ? runWorkspaceId
         : undefined
     if (runRequiresWorkspace && !effectiveWorkspaceId) {

@@ -376,15 +376,15 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.getByText('没有匹配的工作区资源')).toBeTruthy()
   })
 
-  it('archives active sessions from the menu, disables archive while busy, collapses archived items, and searches across archived sessions', () => {
+  it('archives only terminal sessions from the menu, collapses archived items, and searches across archived sessions', () => {
     const onArchiveSession = vi.fn()
     const onUnarchiveSession = vi.fn()
     const archivedSession: Session = { ...firstSession, id: 'session-archived', title: '历史归档会话', archivedAt: '2026-11-30T08:00:00Z' }
-    const runningSession: Session = { ...firstSession, id: 'session-running', title: '正在执行会话', status: 'running' }
+    const ended: Session = { ...firstSession, id: 'ended', title: '已中断会话', status: 'interrupted' }
     render(
       <WorkspaceRail
         {...props()}
-        sessions={[firstSession, runningSession, archivedSession]}
+        sessions={[firstSession, ended, archivedSession]}
         onArchiveSession={onArchiveSession}
         onUnarchiveSession={onUnarchiveSession}
       />,
@@ -395,13 +395,11 @@ describe('workspace resource rail accessibility, permanent search and navigation
     const archivedToggle = screen.getByRole('button', { name: /已归档/ })
     expect(archivedToggle.getAttribute('aria-expanded')).toBe('false')
 
-    // Active idle session can be archived
-    fireEvent.click(screen.getByRole('button', { name: `${firstSession.title} 打开方式` }))
+    fireEvent.click(screen.getByRole('button', { name: `${ended.title} 打开方式` }))
     fireEvent.click(screen.getByRole('menuitem', { name: '归档对话' }))
-    expect(onArchiveSession).toHaveBeenCalledExactlyOnceWith(firstSession)
+    expect(onArchiveSession).toHaveBeenCalledExactlyOnceWith(ended)
 
-    // Busy session disables archive menu item
-    fireEvent.click(screen.getByRole('button', { name: `${runningSession.title} 打开方式` }))
+    fireEvent.click(screen.getByRole('button', { name: `${firstSession.title} 打开方式` }))
     expect((screen.getByRole('menuitem', { name: '归档对话（进行中）' }) as HTMLButtonElement).disabled).toBe(true)
 
     // Expanding archived section reveals archived item and unarchive action
@@ -926,7 +924,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
     const onToggleResidentAgentEnabled = vi.fn()
     const onDeleteResidentAgent = vi.fn()
 
-    const projectSession: Session = { ...firstSession, id: 'sess-proj', projectId: project.id, title: '项目研发会话' }
+    const projectSession: Session = { ...firstSession, id: 'sess-proj', projectId: project.id, title: '项目研发会话', status: 'error' }
     const archivedSession: Session = { ...firstSession, id: 'sess-arch', title: '已归档会话', archivedAt: '2026-11-30T08:00:00Z' }
     const offlineMachine: Machine = { ...secondMachine, id: 'machine-offline', name: '离线服务器 C', online: false }
     const agent: ResidentAgent = {

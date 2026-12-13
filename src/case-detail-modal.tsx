@@ -132,11 +132,13 @@ export function CaseDetailModal({
   const [navStack, setNavStack] = useState<string[]>([])
   const activeCaseId = navStack.length > 0 ? navStack[navStack.length - 1] : caseId
 
-  const [detail, setDetail] = useState<CaseDetailResponse | null>(() =>
+  const [loadedDetail, setDetail] = useState<CaseDetailResponse | null>(() =>
     initialCase && activeCaseId === initialCase.id
       ? { case: initialCase, protocolId: '', protocolHash: '', configVersion: 0, children: [], dependsOn: [] }
       : null,
   )
+  const detail = loadedDetail?.case.id === activeCaseId ? loadedDetail : null
+  const lastSeqRef = useRef(0)
   const [events, setEvents] = useState<CaseEvent[]>([])
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all')
   const [loading, setLoading] = useState(Boolean(onLoadDetail))
@@ -164,6 +166,7 @@ export function CaseDetailModal({
     setActionError(null)
     setConflictNotice(null)
     setTakeoverInfo(null)
+    lastSeqRef.current = 0
     setEvents([])
   }, [activeCaseId])
 
@@ -181,16 +184,32 @@ export function CaseDetailModal({
     const controller = new AbortController()
     setLoading(true)
     setLoadError(null)
+    async function loadEvents() {
+      const incoming: CaseEvent[] = []
+      let afterSeq = lastSeqRef.current
+      while (eventLoader && !controller.signal.aborted) {
+        const page = await eventLoader(activeCaseId, afterSeq, controller.signal)
+        incoming.push(...page.items)
+        if (page.items.length < 100 || page.nextAfterSeq <= afterSeq) break
+        afterSeq = page.nextAfterSeq
+      }
+      return incoming
+    }
     void Promise.all([
       loader(activeCaseId, controller.signal),
-      eventLoader ? eventLoader(activeCaseId, 0, controller.signal) : Promise.resolve<CaseEventsResponse | null>(null),
+      loadEvents(),
     ])
       .then(([detailRes, eventsRes]) => {
         if (controller.signal.aborted) return
         setDetail(detailRes)
         updatedRef.current?.(detailRes.case)
-        if (eventsRes) {
-          setEvents(eventsRes.items)
+        if (eventsRes.length) {
+          for (const event of eventsRes) lastSeqRef.current = Math.max(lastSeqRef.current, event.seq)
+          setEvents((previous) => {
+            const bySeq = new Map(previous.map((event) => [event.seq, event]))
+            for (const event of eventsRes) bySeq.set(event.seq, event)
+            return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+          })
         }
       })
       .catch((caught) => {
@@ -217,6 +236,7 @@ export function CaseDetailModal({
   }, [activeCaseId, childIdSet, triggerReload])
 
   const item = detail?.case ?? (activeCaseId === initialCase?.id ? initialCase : null)
+  const actionsDisabled = loading || !detail || Boolean(actionBusy)
   const packet = detail?.decisionPacket
   const children = detail?.children ?? []
   const dependsOn = detail?.dependsOn ?? []
@@ -228,7 +248,7 @@ export function CaseDetailModal({
   )
 
   async function submitDecision(option: DecisionOption) {
-    if (!item || !packet || !onDecide || actionBusy) return
+    if (!item || !packet || !onDecide || actionsDisabled) return
     setActionBusy(`decide:${option.id}`)
     setActionError(null)
     setConflictNotice(null)
@@ -254,7 +274,7 @@ export function CaseDetailModal({
   }
 
   async function handleRetry() {
-    if (!item || !onRetry || actionBusy) return
+    if (!item || !onRetry || actionsDisabled) return
     setActionBusy('retry')
     setActionError(null)
     try {
@@ -269,7 +289,7 @@ export function CaseDetailModal({
   }
 
   async function handleCancel() {
-    if (!item || !onCancel || actionBusy) return
+    if (!item || !onCancel || actionsDisabled) return
     setActionBusy('cancel')
     setActionError(null)
     try {
@@ -284,7 +304,7 @@ export function CaseDetailModal({
   }
 
   async function handleTakeover() {
-    if (!item || !onTakeover || actionBusy) return
+    if (!item || !onTakeover || actionsDisabled) return
     setActionBusy('takeover')
     setActionError(null)
     try {
@@ -540,7 +560,7 @@ export function CaseDetailModal({
                     <Textarea
                       id={commentId}
                       rows={2}
-                      disabled={Boolean(actionBusy)}
+                      disabled={actionsDisabled}
                       placeholder="填写审批意见、重试原因或取消说明…"
                       value={comment}
                       onChange={(event) => {
@@ -559,7 +579,7 @@ export function CaseDetailModal({
                             variant={decisionButtonVariant(option)}
                             size="sm"
                             title={option.description || undefined}
-                            disabled={Boolean(actionBusy)}
+                            disabled={actionsDisabled}
                             onClick={() => void submitDecision(option)}
                           >
                             <CheckCircle2 size={13} />
@@ -572,7 +592,7 @@ export function CaseDetailModal({
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={Boolean(actionBusy)}
+                        disabled={actionsDisabled}
                         onClick={() => void handleRetry()}
                       >
                         <RotateCcw size={13} />
@@ -584,7 +604,7 @@ export function CaseDetailModal({
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={Boolean(actionBusy)}
+                        disabled={actionsDisabled}
                         onClick={() => void handleTakeover()}
                       >
                         <Hand size={13} />
@@ -596,7 +616,7 @@ export function CaseDetailModal({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        disabled={Boolean(actionBusy)}
+                        disabled={actionsDisabled}
                         onClick={() => void handleCancel()}
                       >
                         <XCircle size={13} />

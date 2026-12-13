@@ -2342,8 +2342,8 @@ function ConversationInner({
               size="sm"
               className="icon-button conversation-archive-btn"
               aria-label="归档对话"
-              title={isBusySession(session) ? '进行中的对话暂不可归档' : '归档对话'}
-              disabled={isBusySession(session) || effectiveBusy}
+              title={!isTerminal ? '请先结束对话再归档' : '归档对话'}
+              disabled={!isTerminal || effectiveBusy}
               onClick={onArchive}
             >
               <Archive size={14} />

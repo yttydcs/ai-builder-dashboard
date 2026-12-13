@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Menu, RefreshCw, Sparkles } from 'lucide-react'
 import type { PlatformApi } from '@/api'
 import {
@@ -77,6 +77,11 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
   const [disabledKinds, setDisabledKinds] = useState<string[]>([])
   const [drafts, setDrafts] = useState<AutomationDraft[]>([])
   const [releases, setReleases] = useState<AutomationReleaseRecord[]>([])
+  const [draftCursor, setDraftCursor] = useState('')
+  const [releaseCursor, setReleaseCursor] = useState('')
+  const reqSeqRef = useRef(0)
+  const requestRef = useRef<AbortController | null>(null)
+  const scopeRef = useRef<ScopeRef | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [inspectCase, setInspectCase] = useState<Case | null>(null)
@@ -109,8 +114,15 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
   }, [activeScope, isAdmin, projects])
 
   const loadScopeData = useCallback(
-    async (signal?: AbortSignal) => {
-      if (api.hasLegacyCredential) return
+    async (more?: { tab: 'drafts' | 'releases'; cursor: string }) => {
+      const sameScope = () => scopeRef.current?.scope === activeScope.scope && scopeRef.current.id === activeScope.id
+      if (api.hasLegacyCredential || !sameScope()) return
+      requestRef.current?.abort()
+      const controller = new AbortController()
+      requestRef.current = controller
+      const { signal } = controller
+      const seq = ++reqSeqRef.current
+      const isCurrent = () => !signal.aborted && seq === reqSeqRef.current && sameScope()
       setLoading(true)
       setLoadError(null)
       const params = {
@@ -118,6 +130,20 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
         ...(activeScope.id ? { scopeId: activeScope.id } : {}),
       }
       try {
+        if (more?.tab === 'drafts') {
+          const page = await api.listAutomationDrafts({ ...params, limit: 50, cursor: more.cursor }, signal)
+          if (!isCurrent()) return
+          setDrafts((prev) => [...prev, ...page.items])
+          setDraftCursor(page.nextCursor)
+          return
+        }
+        if (more?.tab === 'releases') {
+          const page = await api.listAutomationReleases({ ...params, limit: 50, cursor: more.cursor }, signal)
+          if (!isCurrent()) return
+          setReleases((prev) => [...prev, ...page.items])
+          setReleaseCursor(page.nextCursor)
+          return
+        }
         const [profInv, protoInv, routeInv, draftRes, relRes] = await Promise.all([
           api.discoverAutomation({ ...params, kind: 'profiles' }, signal),
           api.discoverAutomation({ ...params, kind: 'protocols' }, signal),
@@ -125,11 +151,12 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
           api.listAutomationDrafts({ ...params, limit: 50 }, signal),
           api.listAutomationReleases({ ...params, limit: 50 }, signal),
         ])
+        if (!isCurrent()) return
         const [scriptsRes, machinesRes] = await Promise.allSettled([
           api.discoverAutomation({ ...params, kind: 'scripts' }, signal),
           api.discoverAutomation({ ...params, kind: 'machines' }, signal),
         ])
-        if (signal?.aborted) return
+        if (!isCurrent()) return
         setConfigVersion(protoInv.configVersion)
         setDiscoveredScope(protoInv.scope)
         setProfiles(profInv.items)
@@ -140,10 +167,12 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
         setDisabledKinds(protoInv.disabledKinds)
         setDrafts(draftRes.items)
         setReleases(relRes.items)
+        setDraftCursor(draftRes.nextCursor)
+        setReleaseCursor(relRes.nextCursor)
       } catch (caught) {
-        if (!signal?.aborted) setLoadError(errorMessage(caught))
+        if (isCurrent()) setLoadError(errorMessage(caught))
       } finally {
-        if (!signal?.aborted) setLoading(false)
+        if (isCurrent()) setLoading(false)
       }
     },
     [api, activeScope],
@@ -163,10 +192,25 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
 
   useEffect(() => {
     if (!active) return
-    const controller = new AbortController()
-    void loadScopeData(controller.signal)
-    return () => controller.abort()
-  }, [active, loadScopeData])
+    scopeRef.current = activeScope
+    setConfigVersion(0)
+    setDiscoveredScope(null)
+    setProfiles([])
+    setProtocols([])
+    setRoutes([])
+    setScripts([])
+    setDiscoveredMachines([])
+    setDisabledKinds([])
+    setDrafts([])
+    setReleases([])
+    setDraftCursor('')
+    setReleaseCursor('')
+    void loadScopeData()
+    return () => {
+      scopeRef.current = null
+      requestRef.current?.abort()
+    }
+  }, [active, activeScope, loadScopeData])
 
   useEffect(() => {
     if (!active || activeScope.scope !== 'project' || !activeScope.id || api.hasLegacyCredential || typeof api.listWorkspaces !== 'function') {
@@ -175,6 +219,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
       return
     }
     const controller = new AbortController()
+    setWorkspaces([])
     setWorkspacesLoading(true)
     void api
       .listWorkspaces({ projectId: activeScope.id }, controller.signal)
@@ -246,14 +291,13 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
   )
 
   const templateScope: ScopeRef = useMemo(() => {
-    if (discoveredScope && discoveredScope.scope === activeScope.scope && discoveredScope.id) {
-      return discoveredScope
-    }
-    if (activeScope.scope === 'personal' && api.currentUser?.id) {
-      return { scope: 'personal', id: api.currentUser.id }
-    }
-    return activeScope
+    const target = activeScope.scope === 'personal' && api.currentUser?.id
+      ? { scope: 'personal' as const, id: api.currentUser.id }
+      : activeScope
+    return discoveredScope?.scope === target.scope && discoveredScope.id === target.id ? discoveredScope : target
   }, [activeScope, discoveredScope, api.currentUser?.id])
+
+  const cursor = tab === 'drafts' ? draftCursor : releaseCursor
 
   return (
     <div className="automation-shell">
@@ -336,6 +380,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
 
           {tab === 'releases' ? (
             <AutomationReleasesSection
+              key={effectiveScopeKey}
               scope={activeScope}
               configVersion={configVersion}
               profiles={profiles}
@@ -355,6 +400,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
             />
           ) : tab === 'drafts' ? (
             <AutomationDraftsSection
+              key={effectiveScopeKey}
               scope={templateScope}
               configVersion={configVersion}
               drafts={drafts}
@@ -384,6 +430,11 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
           ) : (
             <PersonalDelegationPanel api={api} active={active} onOpenSession={onOpenSession} />
           )}
+          {tab !== 'personal' && cursor ? (
+            <UIButton type="button" variant="ghost" size="sm" disabled={loading} onClick={() => void loadScopeData({ tab, cursor })}>
+              加载更多
+            </UIButton>
+          ) : null}
         </div>
       </div>
 

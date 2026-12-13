@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
+import { isTerminalCaseStatus } from '@/kernel-contract'
 import { ApiError } from '@/api'
 import type { PlatformApi } from '@/api'
 import type {
@@ -387,7 +388,7 @@ export function useShellProjectData({
   )
 
   const loadSessionCases = useCallback(
-    (sessionId: string, projectId?: string) => {
+    (sessionId: string, projectId?: string, caseIds?: string[]) => {
       if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified) return
       if (inFlightSessionCaseIdsRef.current.has(sessionId)) return
       loadedSessionCaseIdsRef.current.add(sessionId)
@@ -398,11 +399,20 @@ export function useShellProjectData({
       const params = projectId
         ? { scope: 'project' as const, scopeId: projectId, limit: 100 }
         : { scope: 'personal' as const, limit: 100 }
-      void api.listCases(params, signal)
-        .then((res) => {
+      const request = caseIds?.length
+        ? Promise.allSettled(caseIds.map((id) => api.getCase(id, signal))).then((results) =>
+            results.flatMap((result) => result.status === 'fulfilled' ? [result.value.case] : []),
+          )
+        : api.listCases(params, signal).then((res) => res.items)
+      void request
+        .then((items) => {
           if (api.identityKey !== expectedIdentity || signal.aborted) return
-          const matched = res.items.filter((item) => item.sourceSessionId === sessionId)
-          setSessionCasesBySession((prev) => ({ ...prev, [sessionId]: matched }))
+          const matched = items.filter((item) => item.sourceSessionId === sessionId)
+          setSessionCasesBySession((prev) => {
+            const cases = new Map((prev[sessionId] ?? []).map((item) => [item.id, item]))
+            for (const item of matched) cases.set(item.id, item)
+            return { ...prev, [sessionId]: [...cases.values()] }
+          })
         })
         .catch(() => {
           // Non-fatal if session has no cases or endpoint is unavailable.
@@ -543,7 +553,7 @@ export function useLiveSessionCasesSync({
   seenSessionNoticeCaseKeysRef: MutableRefObject<Set<string>>
   lastSessionCaseFetchAtRef: MutableRefObject<Map<string, number>>
   refreshResidentAgents: () => Promise<void>
-  loadSessionCases: (sessionId: string, projectId?: string) => void
+  loadSessionCases: (sessionId: string, projectId?: string, caseIds?: string[]) => void
 }) {
   useEffect(() => {
     if (publicShareToken || authPhase !== 'authenticated' || api.hasLegacyCredential) return
@@ -590,6 +600,20 @@ export function useLiveSessionCasesSync({
     sessionCasesBySession,
   ])
 
+  const liveData = useRef({ eventsBySession, sessionCasesBySession })
+  liveData.current = { eventsBySession, sessionCasesBySession }
+  const refreshSession = useCallback((sid: string) => {
+    const data = liveData.current
+    const known = data.sessionCasesBySession[sid] ?? []
+    const ids = new Set(extractSessionCaseHandoffIds(data.eventsBySession[sid]))
+    for (const item of known) {
+      if (isTerminalCaseStatus(item.status)) ids.delete(item.id)
+      else ids.add(item.id)
+    }
+    const session = platformSessions.find((s) => s.id === sid)
+    loadSessionCases(sid, session?.projectId, [...ids])
+  }, [loadSessionCases, platformSessions])
+
   const liveCaseSessionKey = liveCaseSessionIds.join('|')
 
   useEffect(() => {
@@ -606,11 +630,10 @@ export function useLiveSessionCasesSync({
         }
       }
       if (!loadedSessionCaseIdsRef.current.has(sid) || hasNewNotice) {
-        const matchedSession = platformSessions.find((s) => s.id === sid)
-        loadSessionCases(sid, matchedSession?.projectId)
+        refreshSession(sid)
       }
     }
-  }, [liveCaseSessionKey, loadSessionCases, eventsBySession, platformSessions, loadedSessionCaseIdsRef, seenSessionNoticeCaseKeysRef])
+  }, [liveCaseSessionKey, refreshSession, eventsBySession, loadedSessionCaseIdsRef, seenSessionNoticeCaseKeysRef])
 
   useEffect(() => {
     if (!liveCaseSessionKey) return
@@ -618,8 +641,7 @@ export function useLiveSessionCasesSync({
     const refreshAll = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       for (const sid of ids) {
-        const matchedSession = platformSessions.find((s) => s.id === sid)
-        loadSessionCases(sid, matchedSession?.projectId)
+        refreshSession(sid)
       }
     }
     const timer = window.setInterval(refreshAll, 4500)
@@ -633,7 +655,7 @@ export function useLiveSessionCasesSync({
       window.removeEventListener('focus', refreshAll)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [liveCaseSessionKey, loadSessionCases, platformSessions])
+  }, [liveCaseSessionKey, refreshSession])
 
   useEffect(() => {
     if (!liveCaseSessionKey) return
@@ -643,9 +665,8 @@ export function useLiveSessionCasesSync({
     for (const sid of ids) {
       const last = lastSessionCaseFetchAtRef.current.get(sid) ?? 0
       if (now - last >= 1000) {
-        const matchedSession = platformSessions.find((s) => s.id === sid)
-        loadSessionCases(sid, matchedSession?.projectId)
+        refreshSession(sid)
       }
     }
-  }, [liveCaseSessionKey, loadSessionCases, platformSessions, lastSessionCaseFetchAtRef])
+  }, [liveCaseSessionKey, refreshSession, lastSessionCaseFetchAtRef])
 }

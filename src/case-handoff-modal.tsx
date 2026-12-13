@@ -187,7 +187,7 @@ export function CaseHandoffModal({
   }, [canPickWorkspace, providedWorkspaces, onLoadWorkspaces, projectId])
 
   const usableWorkspaces = useMemo(
-    () => workspaces.filter((ws) => ws.status !== 'deleting'),
+    () => workspaces.filter((ws) => ws.status === 'ready' && !ws.needsRebuild),
     [workspaces],
   )
 

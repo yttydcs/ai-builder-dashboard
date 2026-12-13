@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlatformApi } from './api'
 import { CaseHandoffModal, sessionNeedsCaseRefresh } from './case-handoff-modal'
+import { useShellProjectData } from './shell/use-shell-auth-and-data'
 import { Conversation } from './conversation'
 import type { MessageRoute } from './message-contract'
 import { deliveryTargetKindLabels, parseEventDelivery, parseEventTrace } from './message-contract'
@@ -233,7 +234,12 @@ describe('Conversation handoff to background case & inline tracking card', () =>
         updatedAt: '2026-12-10T01:00:00Z',
       },
     ]
-    const onLoadWorkspaces = vi.fn().mockResolvedValue(projectWorkspaces)
+    const onLoadWorkspaces = vi.fn().mockResolvedValue([
+      { ...projectWorkspaces[0], id: 'building', status: 'provisioning' },
+      { ...projectWorkspaces[0], id: 'broken', status: 'error' },
+      { ...projectWorkspaces[0], id: 'stale', needsRebuild: true },
+      ...projectWorkspaces,
+    ])
     const onSubmit = vi.fn().mockResolvedValue({
       id: 'case_ws_1',
       title: '重构支付对账模块',
@@ -696,6 +702,27 @@ describe('Event trace case delivery parsing & session inline case auto-refresh p
 
     expect(await screen.findByText('重构支付对账模块')).toBeTruthy()
     expect(screen.getByText('事项')).toBeTruthy()
+  })
+
+  it('loads a linked case directly even when it is outside the first list page', async () => {
+    const linked = { id: 'case_101', sourceSessionId: 'sess_1', status: 'failed' }
+    const api = {
+      accountVerified: true,
+      projects: async () => [],
+      listResidentAgents: async () => ({ agents: [] }),
+      listCases: vi.fn(),
+      getCase: vi.fn(async () => ({ case: linked })),
+    } as unknown as PlatformApi
+    const identityAbortRef = { current: new AbortController() }
+    const { result } = renderHook(() => useShellProjectData({
+      api, identityAbortRef, authPhase: 'authenticated', identityKey: 'user', accountLocked: false,
+      activeUser: null, isSiteAdmin: false, publicShareToken: null, section: 'workspace',
+      devicesVisited: false, toast: { error: vi.fn() },
+    }))
+    await act(async () => result.current.loadSessionCases('sess_1', 'proj_1', ['case_101']))
+    expect(api.getCase).toHaveBeenCalledWith('case_101', identityAbortRef.current.signal)
+    expect(api.listCases).not.toHaveBeenCalled()
+    expect(result.current.sessionCasesBySession.sess_1).toEqual([linked])
   })
 
   it('requests refresh while any linked case is non-terminal or newly handed off, and stops once all are terminal', () => {

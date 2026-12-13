@@ -78,15 +78,12 @@ function pickHarnessAndModel(machines: readonly AutomationInventoryItem[]): { ha
 
 function pickAutomationScript(
   scripts: readonly AutomationInventoryItem[],
-  preferReadOnly = true,
+  runOn: 'fleet' | 'workspace',
 ): { id: string; version: number; matched: boolean; name?: string } {
-  const enabled = scripts.filter((item) => {
-    const purpose = extractScriptAttributes(item.attributes).casePurpose
-    return purpose === 'read_only' || purpose === 'isolated_write' || purpose === 'scoped_write'
+  const preferred = scripts.find((item) => {
+    const { casePurpose, execMode } = extractScriptAttributes(item.attributes)
+    return casePurpose === 'read_only' && (runOn !== 'fleet' || execMode !== 'repo')
   })
-  const preferred = preferReadOnly
-    ? enabled.find((item) => extractScriptAttributes(item.attributes).casePurpose === 'read_only') ?? enabled[0]
-    : enabled[0]
   if (preferred) {
     return {
       id: preferred.id,
@@ -174,7 +171,7 @@ export function buildBuiltinAutomationTemplate(
   }
 
   if (templateId === 'script-inspection') {
-    const scriptRef = pickAutomationScript(scripts, true)
+    const scriptRef = pickAutomationScript(scripts, 'fleet')
     return {
       changes: {
         profiles: [],
@@ -210,13 +207,13 @@ export function buildBuiltinAutomationTemplate(
       },
       hint: scriptRef.matched
         ? `已自动绑定当前空间已开放自动化的脚本「${scriptRef.name || scriptRef.id}」(v${scriptRef.version})。`
-        : '当前空间尚未发现已启用自动化用途（casePurpose）的脚本，请先在「脚本」页开启用途后替换 REPLACE_WITH_ENABLED_SCRIPT_ID。',
+        : '当前空间缺少可在机器上运行的只读脚本，请在「脚本」页配置「独立运行」模式的只读脚本后替换 REPLACE_WITH_ENABLED_SCRIPT_ID。',
     }
   }
 
   const label = pickMachineLabel(machines)
   const { harnessId, modelId } = pickHarnessAndModel(machines)
-  const verifyScript = pickAutomationScript(scripts, true)
+  const verifyScript = pickAutomationScript(scripts, 'workspace')
   const notes: string[] = []
   if (ctx.scope.scope !== 'project') {
     notes.push('代码修改与验收协议需在「项目空间」下发布，并绑定项目工作区运行。')

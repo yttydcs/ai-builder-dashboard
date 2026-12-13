@@ -16,6 +16,7 @@ import type {
 import { ToastProvider } from '@/toast'
 import type { Machine, Project, ProjectDetail, Workspace } from '@/types'
 import { ProjectView } from '@/project-view'
+import { buildBuiltinAutomationTemplate } from './automation-templates'
 import { AutomationWorkbench } from './AutomationWorkbench'
 import { MachineCaseLabelsSection } from './MachineCaseLabelsSection'
 import { PersonalDelegationPanel } from './PersonalDelegationPanel'
@@ -194,6 +195,29 @@ describe('Wave 4 CaseDetailModal: child tree, Fact vs Claim timeline, DecisionPa
     expect(await screen.findByRole('button', { name: '返回上级事项' })).toBeTruthy()
   })
 
+  it('hides parent actions while the child detail is pending', async () => {
+    const load = vi.fn().mockResolvedValueOnce(parentDetail).mockReturnValue(new Promise(() => {}))
+    render(<CaseDetailModal caseId={parentCase.id} onLoadDetail={load} onDecide={vi.fn()} onCancel={vi.fn()} onClose={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: '批准确认' })).toBeTruthy()
+    fireEvent.click(screen.getByText('拆分子模块 A'))
+    expect(screen.queryByRole('button', { name: '批准确认' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '取消事项' })).toBeNull()
+  })
+
+  it('follows the ledger cursor and merges overlapping live events in sequence order', async () => {
+    const event = (seq: number) => ({ ...parentEvents.items[0], seq, payload: { summary: `记录-${seq}` } })
+    const load = vi.fn()
+      .mockResolvedValueOnce({ items: Array.from({ length: 100 }, (_, i) => event(i + 1)), nextAfterSeq: 100 })
+      .mockResolvedValueOnce({ items: [event(101)], nextAfterSeq: 101 })
+      .mockResolvedValueOnce({ items: [event(103), event(101), event(102)], nextAfterSeq: 103 })
+    render(<CaseDetailModal caseId={parentCase.id} onLoadDetail={async () => parentDetail} onLoadEvents={load} onClose={vi.fn()} />)
+    expect(await screen.findByText('记录-101')).toBeTruthy()
+    act(() => publishKernelHintBatch({ hints: [{ kind: 'case', id: parentCase.id, seq: 103 }] }))
+    await screen.findByText('记录-103')
+    expect(load.mock.calls.map((args) => args[1])).toEqual([0, 100, 101])
+    expect(screen.getAllByText(/^记录-10[123]$/).map((el) => el.textContent)).toEqual(['记录-101', '记录-102', '记录-103'])
+  })
+
   it('localizes merge_conflict auto-retry exhaustion to natural Chinese without leaking raw enum tokens', async () => {
     const conflictCase: Case = {
       id: 'case_conflict_parent',
@@ -285,6 +309,61 @@ describe('Wave 4 AutomationWorkbench: releases rollback, draft approval, validat
     myRole: 'owner',
   }
 
+  it('rejects write scripts and repo-only scripts for fleet inspection', () => {
+    const result = buildBuiltinAutomationTemplate('script-inspection', {
+      scope: { scope: 'personal' },
+      scripts: [
+        { id: 'write', name: '修改', attributes: { casePurpose: 'scoped_write' } },
+        { id: 'repo', name: '仓库', attributes: { casePurpose: 'read_only', execMode: 'repo' } },
+      ],
+    })
+    expect(JSON.stringify(result.changes)).toContain('REPLACE_WITH_ENABLED_SCRIPT_ID')
+    expect(result.hint).toContain('只读脚本')
+  })
+
+  it('aborts a manual project refresh on a hint and ignores late results after switching projects', async () => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    let delay = false
+    const signals: AbortSignal[] = []
+    const discoverAutomation = async ({ scopeId, kind }: { scopeId: string; kind: string }, signal: AbortSignal) => {
+      if (delay && scopeId === 'proj_1') {
+        if (kind === 'protocols') signals.push(signal)
+        await pending
+      }
+      return {
+        scope: { scope: 'project', id: scopeId }, configVersion: 1, disabledKinds: [],
+        items: kind === 'profiles' ? [{ id: 'worker', name: `岗位-${scopeId}`, attributes: {} }] : [],
+      }
+    }
+    const list = async () => ({ items: [], nextCursor: '' })
+    const api = { discoverAutomation, listAutomationReleases: list, listAutomationDrafts: list } as unknown as PlatformApi
+    const projects = [sampleProject, { ...sampleProject, id: 'proj_2', name: '第二项目' }]
+    const view = (id: string) => (
+      <ToastProvider>
+        <AutomationWorkbench api={api} active projects={projects} focusScope={{ scope: { scope: 'project', id }, nonce: 1 }} />
+      </ToastProvider>
+    )
+    const { rerender } = render(view('proj_1'))
+    await screen.findByText('岗位-proj_1')
+    delay = true
+    fireEvent.click(screen.getByRole('button', { name: '刷新自动化配置' }))
+    act(() => publishKernelHintBatch({ hints: [{ kind: 'draft', id: 'd', seq: 1 }] }))
+    expect(signals[0].aborted).toBe(true)
+    expect(signals[1].aborted).toBe(false)
+    rerender(view('proj_2'))
+    await screen.findByText('岗位-proj_2')
+    expect(signals[1].aborted).toBe(true)
+    await act(async () => release())
+    expect(screen.queryByText('岗位-proj_1')).toBeNull()
+    expect(screen.getByText('岗位-proj_2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '草案审批' }))
+    fireEvent.click(screen.getByRole('button', { name: '校验与预演新草案' }))
+    fireEvent.click(screen.getByRole('button', { name: /只读调查（Agent）/ }))
+    const editor = screen.getByLabelText(/变更集内容/) as HTMLTextAreaElement
+    expect(JSON.parse(editor.value).profiles[0].scope).toEqual({ scope: 'project', id: 'proj_2' })
+  })
+
   it('displays published profiles/protocols/routes, approves drafts, handles rollback, and runs validate/dry-run', async () => {
     const releases: AutomationReleaseRecord[] = [
       {
@@ -326,10 +405,10 @@ describe('Wave 4 AutomationWorkbench: releases rollback, draft approval, validat
         nextCursor: '',
         disabledKinds: [],
       })),
-      listAutomationDrafts: vi.fn(async () => ({ items: [pendingDraft], nextCursor: '' })),
+      listAutomationDrafts: vi.fn(async ({ cursor }) => ({ items: cursor ? [] : [pendingDraft], nextCursor: cursor ? '' : 'draft-page' })),
       getAutomationDraft: vi.fn(async () => ({ ...pendingDraft, candidate: { baseVersion: 2 } })),
       decideAutomationDraft: vi.fn(async () => ({ version: 3, candidateHash: pendingDraft.candidateHash })),
-      listAutomationReleases: vi.fn(async () => ({ items: releases, nextCursor: '' })),
+      listAutomationReleases: vi.fn(async ({ cursor }) => ({ items: [releases[cursor ? 1 : 0]], nextCursor: cursor ? '' : 'release-page' })),
       rollbackAutomation: vi.fn(async () => ({ version: 3, rollbackOf: 1, candidateHash: 'e'.repeat(64) })),
       validateAutomation: vi.fn(async () => ({
         valid: false,
@@ -359,6 +438,11 @@ describe('Wave 4 AutomationWorkbench: releases rollback, draft approval, validat
     expect(screen.getByText('代码变更协议')).toBeTruthy()
     expect(screen.getByText('版本 v2')).toBeTruthy()
 
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+    await screen.findByRole('button', { name: '回滚到此版本' })
+    expect(mockApi.listAutomationReleases).toHaveBeenCalledWith(expect.objectContaining({ cursor: 'release-page' }), expect.any(AbortSignal))
+    expect(screen.getByText('版本 v2')).toBeTruthy()
+
     // Trigger Rollback to v1
     fireEvent.click(screen.getByRole('button', { name: '回滚到此版本' }))
     fireEvent.click(await screen.findByRole('button', { name: '确认回滚' }))
@@ -373,6 +457,9 @@ describe('Wave 4 AutomationWorkbench: releases rollback, draft approval, validat
     // Switch to Drafts tab -> run validate & dry-run -> approve draft
     fireEvent.click(screen.getByRole('button', { name: '草案审批' }))
     expect(await screen.findByText('设置协议 code-change/v1')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull())
+    expect(mockApi.listAutomationDrafts).toHaveBeenCalledWith(expect.objectContaining({ cursor: 'draft-page' }), expect.any(AbortSignal))
 
     fireEvent.click(screen.getByRole('button', { name: '校验与预演新草案' }))
     fireEvent.click(screen.getByRole('button', { name: '运行校验' }))
@@ -414,7 +501,7 @@ describe('Wave 4 PersonalDelegationPanel & MachineCaseLabelsSection', () => {
 
     const mockApi = {
       hasLegacyCredential: false,
-      listMyCaseInbox: vi.fn(async () => ({ items: [inboxEntry], nextCursor: '' })),
+      listMyCaseInbox: vi.fn(async ({ cursor }) => ({ items: cursor ? [] : [inboxEntry], nextCursor: cursor ? '' : 'inbox-page' })),
       markCaseInboxRead: vi.fn(async () => {
         throw new ApiError('Not found', 404, 'NOT_FOUND')
       }),
@@ -445,6 +532,10 @@ describe('Wave 4 PersonalDelegationPanel & MachineCaseLabelsSection', () => {
     )
 
     expect(await screen.findByText('跨项目排查网关 502')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull())
+    expect(mockApi.listMyCaseInbox).toHaveBeenCalledWith(expect.objectContaining({ cursor: 'inbox-page' }), expect.any(AbortSignal))
 
     // Ambiguous project query opens candidate selector with read-only viewer disabled
     fireEvent.change(screen.getByLabelText(/目标项目/), { target: { value: '核心网关' } })
@@ -645,6 +736,8 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
     },
   ]
 
+  sampleWorkspaces.unshift({ ...sampleWorkspaces[0], id: 'stale', name: '待重建', needsRebuild: true })
+
   it('fills 3 valid builtin templates with discovered labels/scripts, shows rich discover summaries, and runs a published protocol with workspace', async () => {
     const createdCase: Case = {
       id: 'case_quick_1',
@@ -844,7 +937,9 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
 
     // Select workspace and submit -> forwards workspaceId
     fireEvent.click(screen.getByRole('combobox', { name: '目标项目工作区' }))
-    fireEvent.click(await screen.findByRole('option', { name: /主工作区/ }))
+    const ready = await screen.findByRole('option', { name: /主工作区/ })
+    expect(screen.queryByRole('option', { name: /待重建/ })).toBeNull()
+    fireEvent.click(ready)
     fireEvent.click(screen.getByRole('button', { name: '创建跨项目事项' }))
     await waitFor(() =>
       expect(mockApi.delegateCase).toHaveBeenCalledWith({

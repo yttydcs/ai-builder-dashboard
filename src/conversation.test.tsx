@@ -391,7 +391,7 @@ describe('composer and header experience', () => {
     const view = render(
       <Conversation
         {...baseProps}
-        session={session}
+        session={{ ...session, status: 'closed' }}
         busy={false}
         onAction={vi.fn()}
         onArchive={onArchive}
@@ -406,16 +406,12 @@ describe('composer and header experience', () => {
     fireEvent.click(screen.getByRole('button', { name: '归档对话' }))
     expect(onArchive).toHaveBeenCalledOnce()
 
-    view.rerender(
-      <Conversation
-        {...baseProps}
-        session={{ ...session, status: 'running' }}
-        busy={false}
-        onAction={vi.fn()}
-        onArchive={onArchive}
-      />,
-    )
-    expect((screen.getByRole('button', { name: '归档对话' }) as HTMLButtonElement).disabled).toBe(true)
+    for (const status of ['idle', 'disconnected', 'running'] as const) {
+      view.rerender(
+        <Conversation {...baseProps} session={{ ...session, status }} busy={false} onAction={vi.fn()} onArchive={onArchive} />,
+      )
+      expect((screen.getByRole('button', { name: '归档对话' }) as HTMLButtonElement).disabled).toBe(true)
+    }
 
     view.rerender(
       <Conversation

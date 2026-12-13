@@ -1,3 +1,4 @@
+import { isValidScriptCaseMetric } from './script-contract'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PlatformApi } from './api'
@@ -597,6 +598,13 @@ describe('Phase 3 Scripts module', () => {
     })
   })
 
+  it('matches EntityID boundaries for script metrics', () => {
+    expect(isValidScriptCaseMetric('_'.repeat(128))).toBe(true)
+    for (const invalid of ['.', '..', 'x'.repeat(129), 'a/b', '中文']) {
+      expect(isValidScriptCaseMetric(invalid)).toBe(false)
+    }
+  })
+
   it('configures script casePurpose and caseMetrics with validation, chip editing, and purpose badges', async () => {
     const api = makeApi()
     const enabledSummary: ScriptSummary = {
@@ -647,9 +655,14 @@ describe('Phase 3 Scripts module', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加' }))
     expect(screen.getByText(/格式无效/)).toBeTruthy()
 
+    const names = Array.from({ length: 32 }, (_, i) => `_m${i}`)
+    fireEvent.change(metricInput, { target: { value: names.join(',') } })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    expect(screen.getByText(/最多可配置 32/)).toBeTruthy()
+
     // Remove old chip and add valid comma-separated metrics
     fireEvent.click(screen.getByRole('button', { name: '移除指标 exit_ok' }))
-    fireEvent.change(metricInput, { target: { value: 'latency_ms, pass.rate' } })
+    fireEvent.change(metricInput, { target: { value: 'latency_ms, pass.rate, latency_ms' } })
     fireEvent.click(screen.getByRole('button', { name: '添加' }))
     expect(screen.getByText('latency_ms')).toBeTruthy()
     expect(screen.getByText('pass.rate')).toBeTruthy()
