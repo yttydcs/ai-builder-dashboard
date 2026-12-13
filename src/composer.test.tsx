@@ -456,7 +456,7 @@ describe('Composer UI interactions', () => {
     })
   })
 
-  it('allows busy follow-up queuing alongside Interrupt when active and canQueue are enabled', () => {
+  it('shows a single action button: Stop when active and empty, Send/Queue when non-empty, disabled Send when idle and empty', () => {
     const onSubmit = vi.fn()
     const onInterrupt = vi.fn()
     const view = render(
@@ -488,9 +488,25 @@ describe('Composer UI interactions', () => {
         onInterrupt={onInterrupt}
       />,
     )
-    expect(screen.getByRole('button', { name: '停止回合' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '停止回合' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '加入排队' }))
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: '结束后顺便跑单测', queueIfBusy: true })
+
+    view.rerender(
+      <Composer
+        value=""
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        placeholder="空闲"
+        canSend
+        canQueue={false}
+        active={false}
+        canInterrupt={false}
+        onInterrupt={onInterrupt}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '停止回合' })).toBeNull()
+    expect((screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('highlights active @ references inline, supports chip removal, and injects dropped workspace @ references', () => {

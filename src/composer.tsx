@@ -1273,48 +1273,46 @@ export function Composer({
             <div className="composer-submit-group">
             <ContextUsageIndicator usage={contextUsage} onHandoff={onContextHandoff} disabled={disabled} />
             {trailingAction}
-            {active || (canQueue && !canSend) ? (
-              <>
-                {showQueue ? (
-                  <ComposerActionTooltip label={steerMode ? `加入排队（${steerMode === 'steer' ? 'Ctrl/⌘+Enter 引导当前回合' : 'Ctrl/⌘+Enter 插队立即发送'}）` : '加入排队，当前回合结束后自动发送'}>
-                    {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
-                      <Button
-                        key="queue"
-                        type="submit"
-                        variant="primary"
-                        className="composer-send-button composer-queue-button"
-                        style={{ padding: 0 }}
-                        aria-label={queueLabel}
-                        aria-describedby={ariaDescribedBy}
-                        onFocus={onFocus}
-                        onBlur={onBlur}
-                        onKeyDown={onKeyDown}
-                      >
-                        <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
-                      </Button>
-                    )}
-                  </ComposerActionTooltip>
-                ) : null}
-                {active && <ComposerActionTooltip label="停止当前回合">
-                  {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
-                    <Button
-                      key="interrupt"
-                      variant="default"
-                      className="composer-stop-button"
-                      style={{ padding: 0 }}
-                      disabled={!canInterrupt}
-                      aria-label="停止回合"
-                      aria-describedby={ariaDescribedBy}
-                      onFocus={onFocus}
-                      onBlur={onBlur}
-                      onKeyDown={onKeyDown}
-                      onClick={onInterrupt}
-                    >
-                      <Square size={12} fill="currentColor" aria-hidden="true" />
-                    </Button>
-                  )}
-                </ComposerActionTooltip>}
-              </>
+            {active && !hasSubmittableContent ? (
+              <ComposerActionTooltip label="停止当前回合">
+                {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
+                  <Button
+                    key="interrupt"
+                    variant="default"
+                    className="composer-stop-button"
+                    style={{ padding: 0 }}
+                    disabled={!canInterrupt}
+                    aria-label="停止回合"
+                    aria-describedby={ariaDescribedBy}
+                    onFocus={onFocus}
+                    onBlur={onBlur}
+                    onKeyDown={onKeyDown}
+                    onClick={onInterrupt}
+                  >
+                    <Square size={12} fill="currentColor" aria-hidden="true" />
+                  </Button>
+                )}
+              </ComposerActionTooltip>
+            ) : canQueue && !canSend ? (
+              <ComposerActionTooltip label={hasUploadingAttachments ? '等待附件上传完成' : steerMode ? `加入排队（${steerMode === 'steer' ? 'Ctrl/⌘+Enter 引导当前回合' : 'Ctrl/⌘+Enter 插队立即发送'}）` : '加入排队，当前回合结束后自动发送'}>
+                {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
+                  <Button
+                    key="queue"
+                    type="submit"
+                    variant="primary"
+                    className="composer-send-button composer-queue-button"
+                    style={{ padding: 0 }}
+                    disabled={!showQueue}
+                    aria-label={queueLabel}
+                    aria-describedby={ariaDescribedBy}
+                    onFocus={onFocus}
+                    onBlur={onBlur}
+                    onKeyDown={onKeyDown}
+                  >
+                    <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+                  </Button>
+                )}
+              </ComposerActionTooltip>
             ) : (
               <ComposerActionTooltip label={hasUploadingAttachments ? '等待附件上传完成' : submitLabel}>
                 {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
