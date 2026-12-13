@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { CheckCheck, ExternalLink, FolderSearch, RefreshCw, Send } from 'lucide-react'
 import { ApiError } from '@/api'
@@ -23,10 +23,13 @@ import type {
   CaseInboxEntry,
   VisibleProject,
 } from '@/kernel-contract'
-import { caseQueueReasonLabel } from '@/kernel-contract'
+import { caseQueueReasonLabel, extractProtocolAttributes } from '@/kernel-contract'
 import { useToast } from '@/toast'
+import type { Workspace } from '@/workspace-contract'
 import { Modal, Notice, time } from '@/ui'
 import { errorMessage } from '@/use-platform'
+
+const NO_WORKSPACE = '__none__'
 
 export type PersonalDelegationPanelProps = {
   api: PlatformApi
@@ -73,7 +76,14 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
 
   const [protocols, setProtocols] = useState<AutomationInventoryItem[]>([])
   const [protocolsLoading, setProtocolsLoading] = useState(false)
+  const [protocolsError, setProtocolsError] = useState<string | null>(null)
+  const [protocolsReloadTick, setProtocolsReloadTick] = useState(0)
   const [protocolId, setProtocolId] = useState('')
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [workspacesLoading, setWorkspacesLoading] = useState(false)
+  const [workspacesError, setWorkspacesError] = useState<string | null>(null)
+  const [workspacesReloadTick, setWorkspacesReloadTick] = useState(0)
+  const [workspaceId, setWorkspaceId] = useState(NO_WORKSPACE)
   const [title, setTitle] = useState('')
   const [objective, setObjective] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -115,29 +125,81 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
   useEffect(() => {
     if (!selectedProject || !selectedProject.writable || api.hasLegacyCredential) {
       setProtocols([])
+      setProtocolsError(null)
       setProtocolId('')
       return
     }
     const controller = new AbortController()
     setProtocolsLoading(true)
+    setProtocolsError(null)
     void api
       .discoverAutomation({ scope: 'project', scopeId: selectedProject.projectId, kind: 'protocols' }, controller.signal)
       .then((inv) => {
         if (controller.signal.aborted) return
         setProtocols(inv.items)
+        setProtocolsError(null)
         setProtocolId((cur) => (inv.items.some((item) => item.id === cur) ? cur : (inv.items[0]?.id ?? '')))
       })
-      .catch(() => {
+      .catch((caught) => {
         if (!controller.signal.aborted) {
           setProtocols([])
           setProtocolId('')
+          setProtocolsError(errorMessage(caught))
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) setProtocolsLoading(false)
       })
     return () => controller.abort()
-  }, [api, selectedProject])
+  }, [api, selectedProject, protocolsReloadTick])
+
+  useEffect(() => {
+    if (
+      !selectedProject ||
+      !selectedProject.writable ||
+      api.hasLegacyCredential ||
+      typeof api.listWorkspaces !== 'function'
+    ) {
+      setWorkspaces([])
+      setWorkspacesError(null)
+      setWorkspacesLoading(false)
+      setWorkspaceId(NO_WORKSPACE)
+      return
+    }
+    const controller = new AbortController()
+    setWorkspacesLoading(true)
+    setWorkspacesError(null)
+    void api
+      .listWorkspaces({ projectId: selectedProject.projectId }, controller.signal)
+      .then((list) => {
+        if (controller.signal.aborted) return
+        const usable = list.filter((ws) => ws.status !== 'deleting')
+        setWorkspaces(usable)
+        setWorkspacesError(null)
+        setWorkspaceId((cur) => (cur !== NO_WORKSPACE && usable.some((ws) => ws.id === cur) ? cur : NO_WORKSPACE))
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) {
+          setWorkspaces([])
+          setWorkspaceId(NO_WORKSPACE)
+          setWorkspacesError(errorMessage(caught))
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setWorkspacesLoading(false)
+      })
+    return () => controller.abort()
+  }, [api, selectedProject, workspacesReloadTick])
+
+  const selectedProtocol = useMemo(
+    () => protocols.find((item) => item.id === protocolId) ?? null,
+    [protocols, protocolId],
+  )
+  const selectedProtocolAttrs = useMemo(
+    () => extractProtocolAttributes(selectedProtocol?.attributes),
+    [selectedProtocol],
+  )
+  const requiresWorkspace = selectedProtocolAttrs.requiresWorkspace === true
 
   async function resolveProjectByQuery() {
     if (searchingProjects) return
@@ -228,6 +290,11 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
       setFormError('请选择目标项目已发布的自动化协议。')
       return
     }
+    const effectiveWorkspaceId = workspaceId && workspaceId !== NO_WORKSPACE ? workspaceId : undefined
+    if (requiresWorkspace && !effectiveWorkspaceId) {
+      setFormError('所选协议要求绑定项目工作区，请先选择目标工作区。')
+      return
+    }
     if (!title.trim() || !objective.trim()) {
       setFormError('请填写委派标题与明确目标。')
       return
@@ -240,6 +307,7 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
         protocolId: protocolId.trim(),
         title: title.trim(),
         objective: objective.trim(),
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       })
       toast.success(`已委派至项目「${target.name}」`)
       setTitle('')
@@ -326,26 +394,105 @@ export const PersonalDelegationPanel = memo(function PersonalDelegationPanel({
             </FormField>
 
             {selectedProject ? (
-              <FormField label="执行协议" required>
-                {protocolsLoading ? (
-                  <p className="muted-note" role="status">正在读取目标项目已发布协议…</p>
-                ) : protocols.length > 0 ? (
-                  <Select value={protocolId} disabled={submitting} onValueChange={setProtocolId}>
-                    <SelectTrigger aria-label="目标项目执行协议">
-                      <SelectValue placeholder="选择已发布协议" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {protocols.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          {item.name && item.name !== item.id ? `${item.name} · ${item.id}` : item.id}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Notice tone="warning">目标项目尚未发布可用协议，请先在该项目中发布协议。</Notice>
-                )}
-              </FormField>
+              <>
+                <FormField label="执行协议" required>
+                  {protocolsLoading ? (
+                    <p className="muted-note" role="status">正在读取目标项目已发布协议…</p>
+                  ) : protocolsError ? (
+                    <Notice tone="error">
+                      <span>读取目标项目协议失败：{protocolsError}</span>
+                      <UIButton
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setProtocolsReloadTick((n) => n + 1)}
+                      >
+                        重试
+                      </UIButton>
+                    </Notice>
+                  ) : protocols.length > 0 ? (
+                    <div className="grid gap-1.5">
+                      <Select
+                        value={protocolId}
+                        disabled={submitting}
+                        onValueChange={(next) => {
+                          setProtocolId(next)
+                          setFormError(null)
+                        }}
+                      >
+                        <SelectTrigger aria-label="目标项目执行协议">
+                          <SelectValue placeholder="选择已发布协议" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {protocols.map((item) => (
+                            <SelectItem key={item.id} value={item.id}>
+                              {item.name && item.name !== item.id ? `${item.name} · ${item.id}` : item.id}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {selectedProtocolAttrs.autonomy || requiresWorkspace ? (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          {selectedProtocolAttrs.autonomy ? (
+                            <Badge variant="secondary">{selectedProtocolAttrs.autonomy}</Badge>
+                          ) : null}
+                          {requiresWorkspace ? <Badge variant="outline">需选择工作区</Badge> : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <Notice tone="warning">目标项目尚未发布可用协议，请先在该项目中发布协议。</Notice>
+                  )}
+                </FormField>
+
+                {workspacesLoading || workspacesError || workspaces.length > 0 || requiresWorkspace ? (
+                  <FormField
+                    label={requiresWorkspace ? '目标工作区' : '目标工作区（选填）'}
+                    required={requiresWorkspace}
+                    hint={requiresWorkspace ? '当前所选协议需要工作区，请选择目标工作区后再委派。' : undefined}
+                  >
+                    {workspacesLoading ? (
+                      <p className="muted-note" role="status">正在读取目标项目工作区…</p>
+                    ) : workspacesError ? (
+                      <Notice tone="error">
+                        <span>读取目标项目工作区失败：{workspacesError}</span>
+                        <UIButton
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setWorkspacesReloadTick((n) => n + 1)}
+                        >
+                          重试
+                        </UIButton>
+                      </Notice>
+                    ) : workspaces.length > 0 ? (
+                      <Select
+                        value={workspaceId}
+                        disabled={submitting}
+                        onValueChange={(next) => {
+                          setWorkspaceId(next)
+                          setFormError(null)
+                        }}
+                      >
+                        <SelectTrigger aria-label="目标项目工作区">
+                          <SelectValue placeholder="选择目标工作区" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NO_WORKSPACE}>不指定工作区</SelectItem>
+                          {workspaces.map((ws) => (
+                            <SelectItem key={ws.id} value={ws.id}>
+                              {ws.name}
+                              {ws.branchName ? ` (${ws.branchName})` : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Notice tone="warning">所选协议需要工作区，但目标项目暂无可用工作区。</Notice>
+                    )}
+                  </FormField>
+                ) : null}
+              </>
             ) : null}
 
             <FormField label="事项标题" htmlFor={`${formId}-title`} required>

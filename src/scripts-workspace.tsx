@@ -21,6 +21,8 @@ import {
   Search,
   Terminal,
   Trash2,
+  Workflow,
+  X,
 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { ContentEditor } from './content-editor'
@@ -38,7 +40,12 @@ import {
   SCRIPT_TIMEOUT_MIN_SECONDS,
   formatRunDuration,
   isScriptRunActive,
+  isValidScriptCaseMetric,
   isValidScriptTimeoutSeconds,
+  scriptCasePurposeCompactLabels,
+  scriptCasePurposeLabels,
+  scriptCasePurposes,
+  scriptCasePurposeShortLabels,
   scriptConcurrencyPolicies,
   scriptConcurrencyPolicyLabels,
   scriptExecutionModeLabels,
@@ -49,6 +56,7 @@ import {
   validEnvKey,
 } from './script-contract'
 import type {
+  ScriptCasePurpose,
   ScriptConcurrencyPolicy,
   ScriptCreateInput,
   ScriptDetail,
@@ -112,6 +120,7 @@ type MilestoneDraft = {
 }
 
 const NO_FAILURE_SOURCE = '__none__'
+const CASE_PURPOSE_NONE = '__none__'
 
 type ScriptEditorDraft = {
   name: string
@@ -123,6 +132,8 @@ type ScriptEditorDraft = {
   concurrencyPolicy: ScriptConcurrencyPolicy
   timeoutSeconds: string
   onFailureSourceId: string
+  casePurpose: ScriptCasePurpose
+  caseMetrics: string[]
   cronEnabled: boolean
   cronExpr: string
   cronTz: string
@@ -157,6 +168,151 @@ const concurrencyOptions: ChoiceOption<ScriptConcurrencyPolicy>[] = scriptConcur
   label: scriptConcurrencyPolicyLabels[value],
 }))
 
+const casePurposeDescriptions: Record<ScriptCasePurpose, string> = {
+  '': '仅支持手动、定时或事件触发',
+  read_only: '只读排查、检查与验收，可用于 L0 协议',
+  isolated_write: '在隔离工作树中修改代码，须在工作区运行',
+  scoped_write: '受控外部写入，执行前须经人工审批门禁',
+}
+
+const casePurposeOptions: ChoiceOption<string>[] = scriptCasePurposes.map((value) => ({
+  value: value === '' ? CASE_PURPOSE_NONE : value,
+  label: value === '' ? scriptCasePurposeLabels[value] : `${scriptCasePurposeLabels[value]} (${value})`,
+  description: casePurposeDescriptions[value],
+}))
+
+function toCasePurposeSelectValue(purpose: ScriptCasePurpose): string {
+  return purpose === '' ? CASE_PURPOSE_NONE : purpose
+}
+
+function fromCasePurposeSelectValue(value: string): ScriptCasePurpose {
+  if (value === 'read_only' || value === 'isolated_write' || value === 'scoped_write') return value
+  return ''
+}
+
+function parsePendingCaseMetrics(
+  existing: readonly string[],
+  rawInput: string,
+): { metrics: string[]; error?: string } {
+  const tokens = rawInput
+    .split(/[,，\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (tokens.length === 0) return { metrics: [...existing] }
+  const next = [...existing]
+  const seen = new Set(existing)
+  for (const token of tokens) {
+    if (!isValidScriptCaseMetric(token)) {
+      return {
+        metrics: [...existing],
+        error: `指标名「${token}」格式无效，需以字母或数字开头，仅可含字母、数字、点、下划线与连字符（最多 64 字符）。`,
+      }
+    }
+    if (!seen.has(token)) {
+      seen.add(token)
+      next.push(token)
+    }
+  }
+  return { metrics: next }
+}
+
+function CaseMetricsEditor({
+  id,
+  metrics,
+  inputValue,
+  disabled,
+  error,
+  onInputChange,
+  onChange,
+  onErrorChange,
+}: {
+  id: string
+  metrics: readonly string[]
+  inputValue: string
+  disabled: boolean
+  error: string | null
+  onInputChange: (value: string) => void
+  onChange: (next: string[]) => void
+  onErrorChange: (message: string | null) => void
+}) {
+  function commitInput() {
+    const parsed = parsePendingCaseMetrics(metrics, inputValue)
+    if (parsed.error) {
+      onErrorChange(parsed.error)
+      return
+    }
+    onErrorChange(null)
+    if (parsed.metrics.length !== metrics.length) {
+      onChange(parsed.metrics)
+    }
+    onInputChange('')
+  }
+
+  return (
+    <FormField
+      label="可信指标白名单（选填）"
+      htmlFor={id}
+      hint="脚本输出最后一行 JSON 中的同名数值会自动沉淀为可信指标，供规则门禁校验。"
+    >
+      <div className="scripts-metrics-editor">
+        {metrics.length > 0 ? (
+          <div className="scripts-metric-chips" role="list" aria-label="已配置可信指标">
+            {metrics.map((metric) => (
+              <span key={metric} role="listitem" className="scripts-metric-chip mono">
+                <span>{metric}</span>
+                {!disabled ? (
+                  <button
+                    type="button"
+                    aria-label={`移除指标 ${metric}`}
+                    onClick={() => {
+                      onChange(metrics.filter((item) => item !== metric))
+                      onErrorChange(null)
+                    }}
+                  >
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {!disabled ? (
+          <div className="flex items-center gap-2">
+            <Input
+              id={id}
+              className="font-mono text-xs"
+              placeholder="输入指标名（支持逗号分隔），例如 latency_ms, error_count"
+              value={inputValue}
+              onChange={(event) => {
+                onInputChange(event.target.value)
+                if (error) onErrorChange(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  commitInput()
+                }
+              }}
+            />
+            <UIButton
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!inputValue.trim()}
+              onClick={commitInput}
+            >
+              <Plus size={13} />添加
+            </UIButton>
+          </div>
+        ) : metrics.length === 0 ? (
+          <p className="muted-note">未限制额外指标（仅沉淀退出码）</p>
+        ) : null}
+        {error ? <p className="text-xs text-destructive m-0">{error}</p> : null}
+      </div>
+    </FormField>
+  )
+}
+
 const timezoneOptions: ChoiceOption<string>[] = COMMON_TIMEZONES.map((tz) => ({
   value: tz,
   label: tz,
@@ -180,6 +336,8 @@ function draftFromDetail(detail: ScriptDetail): ScriptEditorDraft {
     concurrencyPolicy: detail.concurrencyPolicy,
     timeoutSeconds: String(detail.timeoutSeconds || SCRIPT_TIMEOUT_DEFAULT_SECONDS),
     onFailureSourceId: detail.onFailureSourceId || NO_FAILURE_SOURCE,
+    casePurpose: detail.casePurpose ?? '',
+    caseMetrics: [...(detail.caseMetrics ?? [])],
     cronEnabled: detail.cronEnabled,
     cronExpr: detail.cronExpr ?? '',
     cronTz: detail.cronTz || 'Asia/Shanghai',
@@ -270,6 +428,10 @@ function CreateScriptModal({
   const [branch, setBranch] = useState('')
   const [machineId, setMachineId] = useState(AUTO_SCRIPT_MACHINE)
   const [concurrencyPolicy, setConcurrencyPolicy] = useState<ScriptConcurrencyPolicy>('queue')
+  const [casePurpose, setCasePurpose] = useState<ScriptCasePurpose>('')
+  const [caseMetrics, setCaseMetrics] = useState<string[]>([])
+  const [caseMetricsInput, setCaseMetricsInput] = useState('')
+  const [caseMetricsError, setCaseMetricsError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -286,6 +448,18 @@ function CreateScriptModal({
       setError('请填写脚本名称。')
       return
     }
+    let resolvedMetrics = caseMetrics
+    if (casePurpose && caseMetricsInput.trim()) {
+      const parsed = parsePendingCaseMetrics(caseMetrics, caseMetricsInput)
+      if (parsed.error) {
+        setCaseMetricsError(parsed.error)
+        return
+      }
+      resolvedMetrics = parsed.metrics
+      setCaseMetrics(resolvedMetrics)
+      setCaseMetricsInput('')
+      setCaseMetricsError(null)
+    }
     setBusy(true)
     setError(null)
     try {
@@ -301,6 +475,8 @@ function CreateScriptModal({
         concurrencyPolicy,
         timeoutSeconds: SCRIPT_TIMEOUT_DEFAULT_SECONDS,
         cronEnabled: false,
+        ...(casePurpose ? { casePurpose } : {}),
+        ...(casePurpose && resolvedMetrics.length > 0 ? { caseMetrics: resolvedMetrics } : {}),
         code: SCRIPT_STARTER_CODE[runtime],
       }
       const res = await api.createScript(payload)
@@ -380,6 +556,33 @@ function CreateScriptModal({
               onChange={setConcurrencyPolicy}
             />
           </FormField>
+        </div>
+        <div className="scripts-case-config-box">
+          <FormField label="自动化（Case）用途">
+            <SelectControl
+              label="自动化（Case）用途"
+              value={toCasePurposeSelectValue(casePurpose)}
+              options={casePurposeOptions}
+              disabled={busy}
+              onChange={(next) => {
+                const purpose = fromCasePurposeSelectValue(next)
+                setCasePurpose(purpose)
+                if (!purpose) setCaseMetricsError(null)
+              }}
+            />
+          </FormField>
+          {casePurpose ? (
+            <CaseMetricsEditor
+              id={`${formId}-case-metrics`}
+              metrics={caseMetrics}
+              inputValue={caseMetricsInput}
+              disabled={busy}
+              error={caseMetricsError}
+              onInputChange={setCaseMetricsInput}
+              onChange={setCaseMetrics}
+              onErrorChange={setCaseMetricsError}
+            />
+          ) : null}
         </div>
         <div className="dialog-actions">
           <UIButton variant="ghost" disabled={busy} onClick={onClose}>取消</UIButton>
@@ -526,6 +729,8 @@ function ScriptsWorkspaceInner({
   const [baselineHash, setBaselineHash] = useState('')
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [caseMetricsInput, setCaseMetricsInput] = useState('')
+  const [caseMetricsError, setCaseMetricsError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
   // Runs state
@@ -546,7 +751,11 @@ function ScriptsWorkspaceInner({
   const pendingSearchFocusRef = useRef(false)
   const lastFocusNonceRef = useRef<number | null>(focusTarget?.nonce ?? null)
 
-  const dirty = Boolean(detail && draft && serializeDraftForDirty(draft) !== baselineHash)
+  const dirty = Boolean(
+    detail &&
+    draft &&
+    (serializeDraftForDirty(draft) !== baselineHash || Boolean(draft.casePurpose && caseMetricsInput.trim())),
+  )
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
 
@@ -652,12 +861,16 @@ function ScriptsWorkspaceInner({
       setDraft(null)
       setBaselineHash('')
       setDetailError(null)
+      setCaseMetricsInput('')
+      setCaseMetricsError(null)
       setDetailLoading(false)
       return
     }
     const controller = new AbortController()
     setDetailLoading(true)
     setDetailError(null)
+    setCaseMetricsInput('')
+    setCaseMetricsError(null)
     void api.script(selectedScriptId, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return
@@ -833,6 +1046,23 @@ function ScriptsWorkspaceInner({
       milestoneInputs.push({ id, label })
     }
 
+    let resolvedCaseMetrics = draft.casePurpose ? draft.caseMetrics : []
+    if (draft.casePurpose && caseMetricsInput.trim()) {
+      const parsed = parsePendingCaseMetrics(draft.caseMetrics, caseMetricsInput)
+      if (parsed.error) {
+        setCaseMetricsError(parsed.error)
+        return
+      }
+      resolvedCaseMetrics = parsed.metrics
+      setCaseMetricsError(null)
+    }
+    for (const metric of resolvedCaseMetrics) {
+      if (!isValidScriptCaseMetric(metric)) {
+        setCaseMetricsError(`指标名「${metric}」格式无效，需以字母或数字开头，仅可含字母、数字、点、下划线与连字符（最多 64 字符）。`)
+        return
+      }
+    }
+
     setSaving(true)
     setDetailError(null)
     try {
@@ -847,6 +1077,8 @@ function ScriptsWorkspaceInner({
         concurrencyPolicy: draft.concurrencyPolicy,
         timeoutSeconds: timeoutNum,
         onFailureSourceId: draft.onFailureSourceId === NO_FAILURE_SOURCE ? '' : draft.onFailureSourceId,
+        casePurpose: draft.casePurpose,
+        caseMetrics: draft.casePurpose ? resolvedCaseMetrics : [],
         cronEnabled: draft.cronEnabled,
         cronExpr: draft.cronEnabled ? draft.cronExpr.trim() : '',
         cronTz: draft.cronTz || 'Asia/Shanghai',
@@ -858,6 +1090,8 @@ function ScriptsWorkspaceInner({
       const nextDraft = draftFromDetail(res.script)
       setDraft(nextDraft)
       setBaselineHash(serializeDraftForDirty(nextDraft))
+      setCaseMetricsInput('')
+      setCaseMetricsError(null)
       upsertSummaryInLists(res.script)
       toast.success('已保存脚本配置')
     } catch (caught) {
@@ -1057,12 +1291,25 @@ function ScriptsWorkspaceInner({
                 key={script.id}
                 nodeKey={`script:${script.id}`}
                 label={script.name}
-                tooltip={`${script.name} · ${scriptRuntimeLabels[script.runtime]}`}
+                tooltip={
+                  script.casePurpose
+                    ? `${script.name} · ${scriptRuntimeLabels[script.runtime]} · ${scriptCasePurposeShortLabels[script.casePurpose]}`
+                    : `${script.name} · ${scriptRuntimeLabels[script.runtime]}`
+                }
                 icon={<Terminal size={13} aria-hidden="true" />}
                 selected={selection.scriptId === script.id}
                 meta={
-                  script.lastRunStatus ? (
-                    <span className={`script-nav-dot script-nav-dot-${script.lastRunStatus}`} aria-hidden="true" />
+                  script.casePurpose || script.lastRunStatus ? (
+                    <span className="scripts-nav-meta">
+                      {script.casePurpose ? (
+                        <span className="scripts-nav-purpose-tag">
+                          {scriptCasePurposeCompactLabels[script.casePurpose]}
+                        </span>
+                      ) : null}
+                      {script.lastRunStatus ? (
+                        <span className={`script-nav-dot script-nav-dot-${script.lastRunStatus}`} aria-hidden="true" />
+                      ) : null}
+                    </span>
                   ) : undefined
                 }
                 onSelect={() => requestSelection({ kind: 'personal', scriptId: script.id })}
@@ -1127,12 +1374,25 @@ function ScriptsWorkspaceInner({
                       key={script.id}
                       nodeKey={`script:${script.id}`}
                       label={script.name}
-                      tooltip={`${script.name} · ${scriptRuntimeLabels[script.runtime]}`}
+                      tooltip={
+                        script.casePurpose
+                          ? `${script.name} · ${scriptRuntimeLabels[script.runtime]} · ${scriptCasePurposeShortLabels[script.casePurpose]}`
+                          : `${script.name} · ${scriptRuntimeLabels[script.runtime]}`
+                      }
                       icon={<FileCode2 size={13} aria-hidden="true" />}
                       selected={selection.scriptId === script.id}
                       meta={
-                        script.lastRunStatus ? (
-                          <span className={`script-nav-dot script-nav-dot-${script.lastRunStatus}`} aria-hidden="true" />
+                        script.casePurpose || script.lastRunStatus ? (
+                          <span className="scripts-nav-meta">
+                            {script.casePurpose ? (
+                              <span className="scripts-nav-purpose-tag">
+                                {scriptCasePurposeCompactLabels[script.casePurpose]}
+                              </span>
+                            ) : null}
+                            {script.lastRunStatus ? (
+                              <span className={`script-nav-dot script-nav-dot-${script.lastRunStatus}`} aria-hidden="true" />
+                            ) : null}
+                          </span>
                         ) : undefined
                       }
                       onSelect={() => requestSelection({ kind: 'project', projectId: project.id, scriptId: script.id })}
@@ -1190,6 +1450,20 @@ function ScriptsWorkspaceInner({
                           <Clock size={11} aria-hidden="true" />
                           {detail.cronExpr}
                         </Badge>
+                      ) : null}
+                      {detail.casePurpose ? (
+                        <Tooltip
+                          content={
+                            detail.caseMetrics && detail.caseMetrics.length > 0
+                              ? `已开放给自动化（${scriptCasePurposeLabels[detail.casePurpose]}）· 可信指标：${detail.caseMetrics.join(', ')}`
+                              : `已开放给自动化（${scriptCasePurposeLabels[detail.casePurpose]}）`
+                          }
+                        >
+                          <Badge variant="outline">
+                            <Workflow size={11} aria-hidden="true" />
+                            {scriptCasePurposeShortLabels[detail.casePurpose]}
+                          </Badge>
+                        </Tooltip>
                       ) : null}
                       {!permissions.canEdit ? (
                         <Badge variant="secondary" className="rounded-full">
@@ -1770,6 +2044,47 @@ function ScriptsWorkspaceInner({
                         ) : (
                           <p className="muted-note">暂未预设步骤（运行中也可以动态上报进度）</p>
                         )}
+                      </section>
+
+                      <section className="scripts-grouped-section" aria-label="自动化（Case）配置">
+                        <div className="scripts-section-head">
+                          <h2 className="scripts-section-title">
+                            <Workflow size={14} aria-hidden="true" />
+                            <span>自动化（Case）配置</span>
+                          </h2>
+                          {draft.casePurpose ? (
+                            <Badge variant="outline">{scriptCasePurposeShortLabels[draft.casePurpose]}</Badge>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">未开放给自动化协议</span>
+                          )}
+                        </div>
+                        <div className="grid gap-3">
+                          <FormField label="自动化用途">
+                            <SelectControl
+                              label="自动化用途"
+                              value={toCasePurposeSelectValue(draft.casePurpose)}
+                              options={casePurposeOptions}
+                              disabled={!permissions.canEdit || saving}
+                              onChange={(next) => {
+                                const casePurpose = fromCasePurposeSelectValue(next)
+                                setDraft({ ...draft, casePurpose })
+                                if (!casePurpose) setCaseMetricsError(null)
+                              }}
+                            />
+                          </FormField>
+                          {draft.casePurpose ? (
+                            <CaseMetricsEditor
+                              id={`${formId}-case-metrics`}
+                              metrics={draft.caseMetrics}
+                              inputValue={caseMetricsInput}
+                              disabled={!permissions.canEdit || saving}
+                              error={caseMetricsError}
+                              onInputChange={setCaseMetricsInput}
+                              onChange={(caseMetrics) => setDraft({ ...draft, caseMetrics })}
+                              onErrorChange={setCaseMetricsError}
+                            />
+                          ) : null}
+                        </div>
                       </section>
                         </div>
                       </section>

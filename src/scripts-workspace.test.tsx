@@ -596,4 +596,73 @@ describe('Phase 3 Scripts module', () => {
       expect(writeText).toHaveBeenCalledWith('PAGE-1-START\nPAGE-1-END\nPAGE-2-MID\nPAGE-2-WARN\nPAGE-3-FINAL\n')
     })
   })
+
+  it('configures script casePurpose and caseMetrics with validation, chip editing, and purpose badges', async () => {
+    const api = makeApi()
+    const enabledSummary: ScriptSummary = {
+      ...repoScriptSummary,
+      casePurpose: 'read_only',
+      caseMetrics: ['exit_ok'],
+    }
+    const enabledDetail: ScriptDetail = {
+      ...repoScriptDetail,
+      casePurpose: 'read_only',
+      caseMetrics: ['exit_ok'],
+    }
+    vi.spyOn(api, 'scripts').mockImplementation(async (params) => {
+      if (params?.scope === 'project' && params.projectId === 'project_1') return { scripts: [enabledSummary] }
+      return { scripts: [] }
+    })
+    vi.spyOn(api, 'eventSources').mockResolvedValue({ sources: [] })
+    vi.spyOn(api, 'script').mockResolvedValue({
+      script: enabledDetail,
+      permissions: { canEdit: true, canRun: true },
+    })
+    const updateSpy = vi.spyOn(api, 'updateScript').mockResolvedValue({
+      script: {
+        ...enabledDetail,
+        version: 3,
+        casePurpose: 'isolated_write',
+        caseMetrics: ['latency_ms', 'pass.rate'],
+      },
+    })
+
+    render(<ScriptsWorkspace api={api} active projects={sampleProjects} machines={sampleMachines} />)
+
+    const rail = within(screen.getByRole('complementary', { name: '脚本导航' }))
+    expect(await rail.findByText('只读')).toBeTruthy()
+    fireEvent.click(rail.getByRole('button', { name: /CI 单元测试/ }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'CI 单元测试' })).toBeTruthy()
+    expect(screen.getAllByText('自动化 · 只读验收').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('exit_ok')).toBeTruthy()
+
+    // Switch purpose to isolated_write
+    fireEvent.click(screen.getByRole('button', { name: /自动化用途/ }))
+    fireEvent.click(screen.getByRole('option', { name: /隔离工作树写入/ }))
+
+    // Reject invalid metric format
+    const metricInput = screen.getByLabelText(/可信指标白名单/)
+    fireEvent.change(metricInput, { target: { value: '_invalid metric' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    expect(screen.getByText(/格式无效/)).toBeTruthy()
+
+    // Remove old chip and add valid comma-separated metrics
+    fireEvent.click(screen.getByRole('button', { name: '移除指标 exit_ok' }))
+    fireEvent.change(metricInput, { target: { value: 'latency_ms, pass.rate' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    expect(screen.getByText('latency_ms')).toBeTruthy()
+    expect(screen.getByText('pass.rate')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        'scr_ci_1',
+        expect.objectContaining({
+          casePurpose: 'isolated_write',
+          caseMetrics: ['latency_ms', 'pass.rate'],
+        }),
+      )
+    })
+  })
 })

@@ -6,7 +6,7 @@ import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from '.
 import { CaseLedgerPanel } from './case-ledger-panel'
 import { buildResidentAgentTree, flattenResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
 import type { MemoryLibrary, MemoryScope, MemoryScopeInfo } from './memory-contract'
-import { scriptRuntimeLabels } from './script-contract'
+import { scriptCasePurposeShortLabels, scriptRuntimeLabels } from './script-contract'
 import type { ScriptRun, ScriptSummary } from './script-contract'
 import { ScriptStatusBadge } from './script-run-console'
 import { credentialTypeLabels, deviceTypeLabels, subscriptionProviderLabels } from './device-resource-contract'
@@ -251,6 +251,15 @@ function parentDirectoryPath(currentCwd: string, roots: readonly string[], os?: 
   return parent
 }
 
+function isWorkspaceProbeNotFound(caught: unknown): boolean {
+  return (
+    typeof caught === 'object' &&
+    caught !== null &&
+    'status' in caught &&
+    (caught as { status?: unknown }).status === 404
+  )
+}
+
 function WorkspaceDirectoryBrowser({
   machine,
   selectedPath,
@@ -270,6 +279,7 @@ function WorkspaceDirectoryBrowser({
   const [probe, setProbe] = useState<WorkspaceProbeResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notInitialized, setNotInitialized] = useState(false)
   const [selectingPath, setSelectingPath] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const detailAbortRef = useRef<AbortController | null>(null)
@@ -283,6 +293,7 @@ function WorkspaceDirectoryBrowser({
     setBrowseCwd('')
     setProbe(null)
     setError(null)
+    setNotInitialized(false)
     setSelectingPath(null)
     detailAbortRef.current?.abort()
   }, [machineId])
@@ -294,11 +305,13 @@ function WorkspaceDirectoryBrowser({
       setProbe(null)
       setLoading(false)
       setError(null)
+      setNotInitialized(false)
       return
     }
     const controller = new AbortController()
     setLoading(true)
     setError(null)
+    setNotInitialized(false)
     void probeWorkspaceRef.current(
       machineId,
       { ...(browseCwd ? { cwd: browseCwd } : {}), ...(projectId ? { projectId } : {}) },
@@ -310,7 +323,12 @@ function WorkspaceDirectoryBrowser({
       .catch((caught) => {
         if (!controller.signal.aborted) {
           setProbe(null)
-          setError(errorMessage(caught))
+          if (isWorkspaceProbeNotFound(caught)) {
+            setNotInitialized(true)
+            setError(null)
+          } else {
+            setError(errorMessage(caught))
+          }
         }
       })
       .finally(() => {
@@ -388,6 +406,8 @@ function WorkspaceDirectoryBrowser({
 
       {loading ? (
         <p className="dir-browser-status" role="status">正在读取目录…</p>
+      ) : notInitialized ? (
+        <p className="dir-browser-status">尚未初始化工作区，可在下方手动输入路径或先初始化目录。</p>
       ) : error ? (
         <p className="dir-browser-status">无法读取远程目录（{error}），可在下方手动输入路径。</p>
       ) : probe && probe.entries.length > 0 ? (
@@ -579,7 +599,7 @@ function ProjectViewInner({
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [confirmError, setConfirmError] = useState<string | null>(null)
 
-  const [locationProbes, setLocationProbes] = useState<Record<string, { detail?: WorkspaceProbeDetail; loading: boolean }>>({})
+  const [locationProbes, setLocationProbes] = useState<Record<string, { detail?: WorkspaceProbeDetail; loading: boolean; notInitialized?: boolean }>>({})
 
   const [memoryModalOpen, setMemoryModalOpen] = useState(false)
   const [memoryModalMode, setMemoryModalMode] = useState<'existing' | 'create'>('existing')
@@ -1001,14 +1021,21 @@ function ProjectViewInner({
             probeRequestedRef.current.delete(target.key)
             return
           }
-          setLocationProbes((current) => ({ ...current, [target.locId]: { detail: result.workspace, loading: false } }))
+          setLocationProbes((current) => ({ ...current, [target.locId]: { detail: result.workspace, loading: false, notInitialized: false } }))
         })
-        .catch(() => {
+        .catch((caught) => {
           if (controller.signal.aborted || activeProjectIdRef.current !== project.id) {
             probeRequestedRef.current.delete(target.key)
             return
           }
-          setLocationProbes((current) => ({ ...current, [target.locId]: { ...current[target.locId], loading: false } }))
+          setLocationProbes((current) => ({
+            ...current,
+            [target.locId]: {
+              ...current[target.locId],
+              loading: false,
+              notInitialized: isWorkspaceProbeNotFound(caught) ? true : current[target.locId]?.notInitialized,
+            },
+          }))
         })
     }
     return () => {
@@ -1780,6 +1807,7 @@ function ProjectViewInner({
     const isSyncing = effectiveSyncStatus === 'syncing'
     const hasWorkspaceMeta = Boolean(
       isManaged ||
+      probeState?.notInitialized ||
       (workspace && (
         workspace.gitBranch ||
         totalDirtyCount > 0 ||
@@ -1836,6 +1864,9 @@ function ProjectViewInner({
                     <span>{syncStatusLabels[effectiveSyncStatus]}</span>
                   </span>
                 </Tooltip>
+              ) : null}
+              {probeState?.notInitialized && !workspace ? (
+                <span className="dir-meta-tag">尚未初始化工作区</span>
               ) : null}
               {workspace?.gitBranch ? (
                 <Tooltip content={workspace.gitRemoteUrl || `Git 分支：${workspace.gitBranch}`}>
@@ -2372,6 +2403,9 @@ function ProjectViewInner({
                                 <strong>{script.name}</strong>
                                 <span className="muted-tag">{scriptRuntimeLabels[script.runtime]}</span>
                                 <span className="muted-tag">{script.executionMode === 'repo' ? 'CI/CD' : '沙箱'}</span>
+                                {script.casePurpose ? (
+                                  <span className="muted-tag">{scriptCasePurposeShortLabels[script.casePurpose]}</span>
+                                ) : null}
                                 {script.cronEnabled && script.cronExpr ? (
                                   <span className="muted-tag">
                                     <Clock size={11} aria-hidden="true" />

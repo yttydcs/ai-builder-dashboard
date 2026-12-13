@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, ConversationStartError, normalizeOrigin, parseGitDiffResponse, parseInspectResult, parseMachine, parseNodeReleasesResponse, parseResidentAgent, parseSession, parseSystemSettings, PlatformApi, sessionAttachmentUrl } from './api'
 import { parseEventSource, parseMessageChannel, parseMessageRoute, parsePlatformEvent } from './message-contract'
-import { parseScriptRun, parseScriptSummary } from './script-contract'
+import { parseScriptDetail, parseScriptRun, parseScriptSummary } from './script-contract'
+import { extractMachineAttributes, extractProtocolAttributes, extractScriptAttributes } from './kernel-contract'
 import { parseTableSummary } from './table-contract'
 import type { Session } from './types'
 
@@ -1627,5 +1628,137 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     const updatedMachine = await api.updateMachineCaseLabels('m-1', { expectedVersion: 3, caseLabels: ['gpu-a100', 'prod'] })
     expect(updatedMachine.caseLabels).toEqual(['gpu-a100', 'prod'])
     expect(calls.some((c) => c.url.includes('/cases?scope=project&scopeId=proj_1&status=waiting_human&limit=50'))).toBe(true)
+  })
+
+  it('parses script casePurpose/caseMetrics with backward-compatible defaults, extracts discover attributes, and forwards workspaceId on case delegation', async () => {
+    const legacy = parseScriptSummary({
+      id: 'scr_legacy',
+      scope: 'personal',
+      name: '旧版脚本',
+      runtime: 'python',
+      execMode: 'inline',
+      concurrencyPolicy: 'queue',
+    })
+    expect(legacy.casePurpose).toBe('')
+    expect(legacy.caseMetrics).toEqual([])
+
+    const enriched = parseScriptDetail({
+      id: 'scr_auto',
+      scope: 'project',
+      projectId: 'proj_1',
+      name: '巡检脚本',
+      runtime: 'shell',
+      execMode: 'inline',
+      concurrencyPolicy: 'queue',
+      casePurpose: 'read_only',
+      caseMetrics: ['latency_ms', 'error_rate', 'latency_ms'],
+      code: 'echo "{}"',
+      envVars: [],
+    })
+    expect(enriched.casePurpose).toBe('read_only')
+    expect(enriched.caseMetrics).toEqual(['latency_ms', 'error_rate'])
+
+    expect(() =>
+      parseScriptSummary({
+        id: 'scr_bad',
+        scope: 'personal',
+        name: '异常用途脚本',
+        runtime: 'shell',
+        execMode: 'inline',
+        concurrencyPolicy: 'queue',
+        casePurpose: 'root_write',
+      }),
+    ).toThrow()
+
+    expect(extractProtocolAttributes({ autonomy: 'L1', requiresWorkspace: true })).toEqual({
+      autonomy: 'L1',
+      requiresWorkspace: true,
+    })
+    expect(extractProtocolAttributes({})).toEqual({})
+    expect(extractScriptAttributes({ casePurpose: 'read_only', caseMetrics: ['healthy', 'latency_ms'] })).toEqual({
+      casePurpose: 'read_only',
+      caseMetrics: ['healthy', 'latency_ms'],
+    })
+    expect(
+      extractMachineAttributes({
+        online: true,
+        os: 'linux',
+        caseLabels: ['os:linux', 'gpu'],
+        harnesses: ['codex', 'claude'],
+      }),
+    ).toEqual({
+      online: true,
+      os: 'linux',
+      caseLabels: ['os:linux', 'gpu'],
+      harnesses: ['codex', 'claude'],
+    })
+
+    const sentBodies: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
+        sentBodies.push({ url: input, body })
+        if (input.endsWith('/scripts') && init?.method === 'POST') {
+          return response({
+            script: {
+              id: 'scr_created',
+              scope: 'project',
+              projectId: 'proj_1',
+              ownerId: 'u1',
+              name: body.name,
+              description: '',
+              runtime: body.runtime,
+              execMode: body.execMode,
+              concurrencyPolicy: body.concurrencyPolicy,
+              timeoutSeconds: body.timeoutSeconds,
+              cronEnabled: false,
+              casePurpose: body.casePurpose,
+              caseMetrics: body.caseMetrics,
+              version: 1,
+              code: body.code,
+              envVars: [],
+              createdAt: '2026-12-13T00:00:00Z',
+              updatedAt: '2026-12-13T00:00:00Z',
+            },
+          })
+        }
+        if (input.endsWith('/my/case-delegations') && init?.method === 'POST') {
+          return response({
+            caseId: 'case_ws_1',
+            projectId: body.projectId,
+            inboxRef: '/api/v1/my/case-inbox/case_ws_1',
+          })
+        }
+        return response({ error: { message: 'not found' } }, 404)
+      }),
+    )
+
+    const api = new PlatformApi('https://controller.example.test', 'token-sample')
+    const created = await api.createScript({
+      scope: 'project',
+      projectId: 'proj_1',
+      name: '健康巡检',
+      runtime: 'python',
+      execMode: 'inline',
+      concurrencyPolicy: 'queue',
+      timeoutSeconds: 60,
+      cronEnabled: false,
+      casePurpose: 'read_only',
+      caseMetrics: ['healthy'],
+      code: 'print(\'{"healthy": 1}\')',
+    })
+    expect(created.script.casePurpose).toBe('read_only')
+    expect(created.script.caseMetrics).toEqual(['healthy'])
+
+    const delegated = await api.delegateCase({
+      projectId: 'proj_1',
+      protocolId: 'code-change/v1',
+      title: '修复构建',
+      objective: '补齐单测',
+      workspaceId: 'ws_main_1',
+    })
+    expect(delegated.caseId).toBe('case_ws_1')
+    expect(sentBodies.find((entry) => entry.url.endsWith('/my/case-delegations'))?.body.workspaceId).toBe('ws_main_1')
   })
 })

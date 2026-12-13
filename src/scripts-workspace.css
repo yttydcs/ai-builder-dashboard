@@ -519,6 +519,71 @@
   font-style: italic;
 }
 
+.scripts-case-config-box {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.scripts-metrics-editor {
+  display: grid;
+  gap: 8px;
+}
+
+.scripts-metric-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scripts-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--foreground);
+}
+
+.scripts-metric-chip button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+}
+
+.scripts-metric-chip button:hover {
+  color: var(--destructive);
+}
+
+.scripts-nav-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.scripts-nav-purpose-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
 @media (max-width: 860px) {
   .scripts-runs-stage {
     grid-template-columns: 1fr;

@@ -1,5 +1,5 @@
 import { memo, useId, useState } from 'react'
-import { CheckCircle2, Eye, FlaskConical, Play, Send, ShieldCheck, XCircle } from 'lucide-react'
+import { CheckCircle2, Eye, FlaskConical, Play, Send, ShieldCheck, Sparkles, XCircle } from 'lucide-react'
 import { ApiError } from '@/api'
 import { Badge, Textarea, UIButton } from '@/components/ui'
 import type {
@@ -7,6 +7,7 @@ import type {
   AutomationDraft,
   AutomationDraftDetail,
   AutomationDryRunInput,
+  AutomationInventoryItem,
   AutomationSimulation,
   AutomationValidation,
   ScopeRef,
@@ -14,11 +15,18 @@ import type {
 import { automationDraftStatusLabels } from '@/kernel-contract'
 import { Modal, Notice } from '@/ui'
 import { errorMessage } from '@/use-platform'
+import {
+  BUILTIN_AUTOMATION_TEMPLATES,
+  buildBuiltinAutomationTemplate,
+} from './automation-templates'
+import type { BuiltinAutomationTemplateId } from './automation-templates'
 
 export type AutomationDraftsSectionProps = {
   scope: ScopeRef
   configVersion: number
   drafts: readonly AutomationDraft[]
+  scripts?: readonly AutomationInventoryItem[]
+  machines?: readonly AutomationInventoryItem[]
   canPublish: boolean
   loading: boolean
   onInspectDraft: (draftId: string) => Promise<AutomationDraftDetail>
@@ -59,8 +67,11 @@ function draftStatusVariant(status: AutomationDraft['status']): 'warning' | 'suc
 }
 
 export const AutomationDraftsSection = memo(function AutomationDraftsSection({
+  scope,
   configVersion,
   drafts,
+  scripts = [],
+  machines = [],
   canPublish,
   loading,
   onInspectDraft,
@@ -80,9 +91,21 @@ export const AutomationDraftsSection = memo(function AutomationDraftsSection({
   const [workbenchOpen, setWorkbenchOpen] = useState(false)
   const [changesJson, setChangesJson] = useState(DEFAULT_CHANGES_TEMPLATE)
   const [simEventsJson, setSimEventsJson] = useState(DEFAULT_SIM_EVENTS_TEMPLATE)
+  const [activeTemplateId, setActiveTemplateId] = useState<BuiltinAutomationTemplateId | null>(null)
+  const [templateHint, setTemplateHint] = useState<string | null>(null)
   const [validation, setValidation] = useState<AutomationValidation | null>(null)
   const [simulation, setSimulation] = useState<AutomationSimulation | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
+
+  function applyBuiltinTemplate(templateId: BuiltinAutomationTemplateId) {
+    const built = buildBuiltinAutomationTemplate(templateId, { scope, machines, scripts })
+    setChangesJson(JSON.stringify(built.changes, null, 2))
+    setActiveTemplateId(templateId)
+    setTemplateHint(built.hint ?? null)
+    setPreviewError(null)
+    setValidation(null)
+    setSimulation(null)
+  }
 
   function parseChangesJson(): AutomationChangeSet | null {
     try {
@@ -215,6 +238,34 @@ export const AutomationDraftsSection = memo(function AutomationDraftsSection({
         {workbenchOpen ? (
           <div className="automation-panel" role="region" aria-label="配置校验与预演工作台">
             <div className="automation-panel-body">
+              <div className="grid gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <Sparkles size={13} aria-hidden="true" />
+                    内置模板（点击一键填入，可继续手动微调）
+                  </span>
+                </div>
+                <div className="automation-template-grid" role="group" aria-label="内置自动化模板">
+                  {BUILTIN_AUTOMATION_TEMPLATES.map((tpl) => {
+                    const selected = activeTemplateId === tpl.id
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        disabled={Boolean(busyKey)}
+                        className={`automation-template-card${selected ? ' is-selected' : ''}`}
+                        onClick={() => applyBuiltinTemplate(tpl.id)}
+                      >
+                        <span className="automation-template-title">{tpl.title}</span>
+                        <span className="automation-template-flow mono">{tpl.flow}</span>
+                        <span className="automation-template-desc">{tpl.description}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {templateHint ? <Notice tone="info">{templateHint}</Notice> : null}
+              </div>
+
               {previewError ? <Notice tone="error">{previewError}</Notice> : null}
               <div className="grid gap-1.5">
                 <label htmlFor={changesInputId} className="text-xs font-medium text-muted-foreground">
@@ -222,7 +273,7 @@ export const AutomationDraftsSection = memo(function AutomationDraftsSection({
                 </label>
                 <Textarea
                   id={changesInputId}
-                  rows={6}
+                  rows={10}
                   className="font-mono text-xs"
                   disabled={Boolean(busyKey)}
                   value={changesJson}

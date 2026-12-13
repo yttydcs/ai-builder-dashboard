@@ -293,6 +293,96 @@ export type AutomationInventoryItem = {
   attributes: Record<string, unknown>
 }
 
+export type ProtocolAutonomy = 'L0' | 'L1' | 'L2'
+
+export const protocolAutonomyLabels: Record<ProtocolAutonomy, string> = {
+  L0: 'L0 · 只读自动',
+  L1: 'L1 · 需人工审批',
+  L2: 'L2 · 自主执行',
+}
+
+export type ProtocolDiscoverAttributes = {
+  autonomy?: string
+  requiresWorkspace?: boolean
+}
+
+export type ScriptDiscoverAttributes = {
+  casePurpose?: '' | 'read_only' | 'isolated_write' | 'scoped_write'
+  caseMetrics: string[]
+  execMode?: string
+  runtime?: string
+}
+
+export type MachineDiscoverAttributes = {
+  caseLabels: string[]
+  os?: string
+  harnesses: string[]
+  online?: boolean
+}
+
+function readStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    let text = ''
+    if (typeof item === 'string') {
+      text = item.trim()
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const candidate = (item as Record<string, unknown>).id ?? (item as Record<string, unknown>).name
+      if (typeof candidate === 'string') text = candidate.trim()
+    }
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    out.push(text)
+  }
+  return out
+}
+
+export function extractProtocolAttributes(attrs?: Record<string, unknown>): ProtocolDiscoverAttributes {
+  if (!attrs) return {}
+  const autonomy = typeof attrs.autonomy === 'string' && attrs.autonomy.trim() ? attrs.autonomy.trim() : undefined
+  const requiresWorkspace = typeof attrs.requiresWorkspace === 'boolean' ? attrs.requiresWorkspace : undefined
+  return {
+    ...(autonomy ? { autonomy } : {}),
+    ...(requiresWorkspace !== undefined ? { requiresWorkspace } : {}),
+  }
+}
+
+export function extractScriptAttributes(attrs?: Record<string, unknown>): ScriptDiscoverAttributes {
+  if (!attrs) return { caseMetrics: [] }
+  const rawPurpose = typeof attrs.casePurpose === 'string' ? attrs.casePurpose.trim() : ''
+  const casePurpose =
+    rawPurpose === 'read_only' || rawPurpose === 'isolated_write' || rawPurpose === 'scoped_write'
+      ? rawPurpose
+      : rawPurpose === ''
+        ? ''
+        : undefined
+  const caseMetrics = readStringList(attrs.caseMetrics)
+  const execMode = typeof attrs.execMode === 'string' && attrs.execMode.trim() ? attrs.execMode.trim() : undefined
+  const runtime = typeof attrs.runtime === 'string' && attrs.runtime.trim() ? attrs.runtime.trim() : undefined
+  return {
+    ...(casePurpose !== undefined ? { casePurpose } : {}),
+    caseMetrics,
+    ...(execMode ? { execMode } : {}),
+    ...(runtime ? { runtime } : {}),
+  }
+}
+
+export function extractMachineAttributes(attrs?: Record<string, unknown>): MachineDiscoverAttributes {
+  if (!attrs) return { caseLabels: [], harnesses: [] }
+  const caseLabels = readStringList(attrs.caseLabels)
+  const os = typeof attrs.os === 'string' && attrs.os.trim() ? attrs.os.trim() : undefined
+  const harnesses = readStringList(attrs.harnesses)
+  const online = typeof attrs.online === 'boolean' ? attrs.online : undefined
+  return {
+    caseLabels,
+    ...(os ? { os } : {}),
+    harnesses,
+    ...(online !== undefined ? { online } : {}),
+  }
+}
+
 export type AutomationInventory = {
   scope: ScopeRef
   configVersion: number

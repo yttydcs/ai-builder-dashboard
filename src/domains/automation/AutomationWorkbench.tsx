@@ -9,15 +9,18 @@ import {
   SelectValue,
   UIButton,
 } from '@/components/ui'
+import { CaseDetailModal } from '@/case-detail-modal'
 import { subscribeKernelHints } from '@/kernel-hints'
 import type {
   AutomationDraft,
   AutomationInventoryItem,
   AutomationReleaseRecord,
+  Case,
+  CreateCaseInput,
   ScopeRef,
 } from '@/kernel-contract'
 import { useToast } from '@/toast'
-import type { Project } from '@/types'
+import type { Project, Workspace } from '@/types'
 import { Notice, SegmentedControl } from '@/ui'
 import { errorMessage } from '@/use-platform'
 import { AutomationDraftsSection } from './AutomationDraftsSection'
@@ -34,6 +37,7 @@ export type AutomationWorkbenchProps = {
   projects?: readonly Project[]
   onOpenNavigation?: () => void
   onOpenSession?: (sessionId: string) => void
+  onOpenCase?: (item: Case) => void
 }
 
 export const AutomationWorkbench = memo(function AutomationWorkbench({
@@ -43,20 +47,27 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
   projects = [],
   onOpenNavigation,
   onOpenSession,
+  onOpenCase,
 }: AutomationWorkbenchProps) {
   const toast = useToast()
   const [tab, setTab] = useState<AutomationTab>('releases')
   const [scopeKey, setScopeKey] = useState<string>('personal')
 
   const [configVersion, setConfigVersion] = useState(0)
+  const [discoveredScope, setDiscoveredScope] = useState<ScopeRef | null>(null)
   const [profiles, setProfiles] = useState<AutomationInventoryItem[]>([])
   const [protocols, setProtocols] = useState<AutomationInventoryItem[]>([])
   const [routes, setRoutes] = useState<AutomationInventoryItem[]>([])
+  const [scripts, setScripts] = useState<AutomationInventoryItem[]>([])
+  const [machines, setMachines] = useState<AutomationInventoryItem[]>([])
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [workspacesLoading, setWorkspacesLoading] = useState(false)
   const [disabledKinds, setDisabledKinds] = useState<string[]>([])
   const [drafts, setDrafts] = useState<AutomationDraft[]>([])
   const [releases, setReleases] = useState<AutomationReleaseRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [inspectCase, setInspectCase] = useState<Case | null>(null)
 
   const scopeOptions = useMemo(() => {
     const items: Array<{ value: string; label: string }> = [
@@ -101,11 +112,18 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
           api.listAutomationDrafts({ ...params, limit: 50 }, signal),
           api.listAutomationReleases({ ...params, limit: 50 }, signal),
         ])
+        const [scriptsRes, machinesRes] = await Promise.allSettled([
+          api.discoverAutomation({ ...params, kind: 'scripts' }, signal),
+          api.discoverAutomation({ ...params, kind: 'machines' }, signal),
+        ])
         if (signal?.aborted) return
         setConfigVersion(protoInv.configVersion)
+        setDiscoveredScope(protoInv.scope)
         setProfiles(profInv.items)
         setProtocols(protoInv.items)
         setRoutes(routeInv.items)
+        setScripts(scriptsRes.status === 'fulfilled' ? scriptsRes.value.items : [])
+        setMachines(machinesRes.status === 'fulfilled' ? machinesRes.value.items : [])
         setDisabledKinds(protoInv.disabledKinds)
         setDrafts(draftRes.items)
         setReleases(relRes.items)
@@ -124,6 +142,28 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
     void loadScopeData(controller.signal)
     return () => controller.abort()
   }, [active, loadScopeData])
+
+  useEffect(() => {
+    if (!active || activeScope.scope !== 'project' || !activeScope.id || api.hasLegacyCredential || typeof api.listWorkspaces !== 'function') {
+      setWorkspaces([])
+      setWorkspacesLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    setWorkspacesLoading(true)
+    void api
+      .listWorkspaces({ projectId: activeScope.id }, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setWorkspaces(list)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setWorkspaces([])
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setWorkspacesLoading(false)
+      })
+    return () => controller.abort()
+  }, [active, activeScope.scope, activeScope.id, api])
 
   useEffect(() => {
     if (!active) return
@@ -159,6 +199,36 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
     },
     [api, loadScopeData, toast],
   )
+
+  const handleRunProtocol = useCallback(
+    async (input: CreateCaseInput) => {
+      const created = await api.createCase(input)
+      toast.success(`已触发事项「${created.title}」(${created.id})`)
+      return created
+    },
+    [api, toast],
+  )
+
+  const handleOpenCase = useCallback(
+    (item: Case) => {
+      if (onOpenCase) {
+        onOpenCase(item)
+      } else {
+        setInspectCase(item)
+      }
+    },
+    [onOpenCase],
+  )
+
+  const templateScope: ScopeRef = useMemo(() => {
+    if (discoveredScope && discoveredScope.scope === activeScope.scope && discoveredScope.id) {
+      return discoveredScope
+    }
+    if (activeScope.scope === 'personal' && api.currentUser?.id) {
+      return { scope: 'personal', id: api.currentUser.id }
+    }
+    return activeScope
+  }, [activeScope, discoveredScope, api.currentUser?.id])
 
   return (
     <div className="automation-shell">
@@ -230,21 +300,30 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
 
           {tab === 'releases' ? (
             <AutomationReleasesSection
+              scope={activeScope}
               configVersion={configVersion}
               profiles={profiles}
               protocols={protocols}
               routes={routes}
+              scripts={scripts}
+              machines={machines}
+              workspaces={workspaces}
+              workspacesLoading={workspacesLoading}
               disabledKinds={disabledKinds}
               releases={releases}
               canPublish={canPublish}
               loading={loading}
               onRollback={handleRollback}
+              onRunProtocol={typeof api.createCase === 'function' ? handleRunProtocol : undefined}
+              onOpenCase={handleOpenCase}
             />
           ) : tab === 'drafts' ? (
             <AutomationDraftsSection
-              scope={activeScope}
+              scope={templateScope}
               configVersion={configVersion}
               drafts={drafts}
+              scripts={scripts}
+              machines={machines}
               canPublish={canPublish}
               loading={loading}
               onInspectDraft={(id) => api.getAutomationDraft(id)}
@@ -271,6 +350,21 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
           )}
         </div>
       </div>
+
+      {inspectCase ? (
+        <CaseDetailModal
+          caseId={inspectCase.id}
+          initialCase={inspectCase}
+          onLoadDetail={(id, signal) => api.getCase(id, signal)}
+          onLoadEvents={(id, afterSeq, signal) => api.listCaseEvents(id, { afterSeq, limit: 100 }, signal)}
+          onDecide={(id, input) => api.decideCase(id, input)}
+          onRetry={(id, reason) => api.retryCase(id, reason)}
+          onCancel={(id, reason) => api.cancelCase(id, reason)}
+          onTakeover={(id) => api.takeoverCase(id)}
+          onOpenSession={onOpenSession}
+          onClose={() => setInspectCase(null)}
+        />
+      ) : null}
     </div>
   )
 })

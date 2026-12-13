@@ -54,8 +54,12 @@ export type {
   HandoffCaseInput,
   KernelScope,
   ListCasesParams,
+  MachineDiscoverAttributes,
+  ProtocolAutonomy,
+  ProtocolDiscoverAttributes,
   ResidentAutomationScope,
   ScopeRef,
+  ScriptDiscoverAttributes,
   UpdateMachineCaseLabelsInput,
   VersionedRef,
   VisibleProject,
@@ -69,13 +73,31 @@ export {
   caseQueueReasonLabels,
   caseStatusLabels,
   caseStatuses,
+  extractMachineAttributes,
+  extractProtocolAttributes,
+  extractScriptAttributes,
   isTerminalCaseStatus,
   kernelScopeLabels,
   kernelScopes,
+  protocolAutonomyLabels,
   residentAutomationScopeLabels,
   residentAutomationScopes,
   terminalCaseStatuses,
 } from './kernel-contract'
+export type {
+  ScriptCasePurpose,
+  ScriptCreateInput,
+  ScriptDetail,
+  ScriptSummary,
+  ScriptUpdateInput,
+} from './script-contract'
+export {
+  isValidScriptCaseMetric,
+  scriptCasePurposeCompactLabels,
+  scriptCasePurposeLabels,
+  scriptCasePurposes,
+  scriptCasePurposeShortLabels,
+} from './script-contract'
 export type { NodeStorageReport } from './storage-contract'
 export type {
   CreateBranchWorkspaceInput,

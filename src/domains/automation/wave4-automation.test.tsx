@@ -14,7 +14,8 @@ import type {
   CaseInboxEntry,
 } from '@/kernel-contract'
 import { ToastProvider } from '@/toast'
-import type { Machine, Project } from '@/types'
+import type { Machine, Project, ProjectDetail, Workspace } from '@/types'
+import { ProjectView } from '@/project-view'
 import { AutomationWorkbench } from './AutomationWorkbench'
 import { MachineCaseLabelsSection } from './MachineCaseLabelsSection'
 import { PersonalDelegationPanel } from './PersonalDelegationPanel'
@@ -615,5 +616,315 @@ describe('Wave 4 PersonalDelegationPanel & MachineCaseLabelsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: '提交配置草案' }))
     await waitFor(() => expect(mockApi.applyAutomation).toHaveBeenCalledTimes(1))
     expect(mockApi.updateMessageRoute).not.toHaveBeenCalled()
+  })
+})
+
+describe('Day-1 Automation UX: builtin templates, quick run, rich discover attributes, delegation workspace & workspace-probe 404', () => {
+  const sampleProject: Project = {
+    id: 'proj_1',
+    name: '核心服务',
+    ownerId: 'u1',
+    createdAt: '2026-12-10T00:00:00Z',
+    updatedAt: '2026-12-10T00:00:00Z',
+    myRole: 'owner',
+  }
+
+  const sampleWorkspaces: Workspace[] = [
+    {
+      id: 'ws_main_1',
+      projectId: 'proj_1',
+      machineId: 'm_1',
+      name: '主工作区',
+      kind: 'main',
+      path: '/srv/core',
+      branchName: 'main',
+      status: 'ready',
+      isDefault: true,
+      createdAt: '2026-12-10T00:00:00Z',
+      updatedAt: '2026-12-12T00:00:00Z',
+    },
+  ]
+
+  it('fills 3 valid builtin templates with discovered labels/scripts, shows rich discover summaries, and runs a published protocol with workspace', async () => {
+    const createdCase: Case = {
+      id: 'case_quick_1',
+      title: '巡检核心接口',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'queued',
+      nodeId: 'inspect',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 1,
+      updatedAt: '2026-12-13T05:00:00Z',
+    }
+    const mockApi = {
+      hasLegacyCredential: false,
+      currentUser: { id: 'u1', email: 'u1@example.test', name: 'Alex' },
+      discoverAutomation: vi.fn(async ({ kind, scope, scopeId }: { kind: string; scope: 'personal' | 'project' | 'system'; scopeId?: string }): Promise<AutomationInventory> => ({
+        scope: scope === 'project' ? { scope: 'project', id: scopeId } : { scope: 'personal', id: 'u1' },
+        configVersion: 3,
+        items:
+          kind === 'profiles'
+            ? [{ id: 'worker', name: '工程岗位', version: 1, attributes: {} }]
+            : kind === 'protocols'
+              ? [
+                  {
+                    id: 'code-change/v1',
+                    name: '代码修改验收',
+                    version: 1,
+                    attributes: { autonomy: 'L1', requiresWorkspace: true },
+                  },
+                ]
+              : kind === 'scripts'
+                ? [
+                    {
+                      id: 'scr_health',
+                      name: '接口健康巡检',
+                      version: 4,
+                      attributes: { casePurpose: 'read_only', caseMetrics: ['healthy', 'latency_ms'] },
+                    },
+                  ]
+                : kind === 'machines'
+                  ? [
+                      {
+                        id: 'm_win',
+                        name: '开发机 Windows',
+                        version: 2,
+                        attributes: {
+                          online: true,
+                          os: 'windows',
+                          caseLabels: ['win-dev'],
+                          harnesses: ['codex', 'claude'],
+                        },
+                      },
+                    ]
+                  : [],
+        nextCursor: '',
+        disabledKinds: [],
+      })),
+      listAutomationDrafts: vi.fn(async () => ({ items: [], nextCursor: '' })),
+      listAutomationReleases: vi.fn(async () => ({ items: [], nextCursor: '' })),
+      listWorkspaces: vi.fn(async () => sampleWorkspaces),
+      createCase: vi.fn(async () => createdCase),
+      getCase: vi.fn(async (): Promise<CaseDetailResponse> => ({
+        case: createdCase,
+        protocolId: 'code-change/v1',
+        protocolHash: 'a'.repeat(64),
+        configVersion: 3,
+        children: [],
+        dependsOn: [],
+      })),
+      listCaseEvents: vi.fn(async (): Promise<CaseEventsResponse> => ({ items: [], nextAfterSeq: 0 })),
+    } as unknown as PlatformApi
+
+    render(
+      <ToastProvider>
+        <AutomationWorkbench api={mockApi} active={true} projects={[sampleProject]} />
+      </ToastProvider>,
+    )
+
+    // Switch to project scope to exercise workspace binding on quick-run
+    fireEvent.click(screen.getByRole('combobox', { name: '配置作用域' }))
+    fireEvent.click(await screen.findByRole('option', { name: '项目 · 核心服务' }))
+
+    // Rich discover summaries render protocol autonomy/requiresWorkspace, machine labels/harnesses, and script casePurpose/caseMetrics
+    expect(await screen.findByText('代码修改验收')).toBeTruthy()
+    expect(screen.getByText('L1')).toBeTruthy()
+    expect(screen.getByText('需工作区')).toBeTruthy()
+    expect(screen.getByText('开发机 Windows')).toBeTruthy()
+    expect(screen.getByText('win-dev')).toBeTruthy()
+    expect(screen.getByText('接口健康巡检')).toBeTruthy()
+    expect(screen.getByText('latency_ms')).toBeTruthy()
+
+    await waitFor(() => expect(mockApi.listWorkspaces).toHaveBeenCalledWith({ projectId: 'proj_1' }, expect.any(AbortSignal)))
+
+    // Quick-run published protocol with required workspace pre-selected
+    fireEvent.click(screen.getByRole('button', { name: '立即运行 代码修改验收' }))
+    expect(screen.getByText(/该协议需要绑定项目工作区才能执行/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(/事项标题/), { target: { value: '巡检核心接口' } })
+    fireEvent.change(screen.getByLabelText(/任务目标/), { target: { value: '检查接口延迟与错误率' } })
+    fireEvent.click(screen.getByRole('button', { name: '立即运行' }))
+    await waitFor(() =>
+      expect(mockApi.createCase).toHaveBeenCalledWith({
+        scope: { scope: 'project', id: 'proj_1' },
+        protocolId: 'code-change/v1',
+        title: '巡检核心接口',
+        objective: '检查接口延迟与错误率',
+        workspaceId: 'ws_main_1',
+      }),
+    )
+    expect(await screen.findByText('case_quick_1')).toBeTruthy()
+
+    // Switch to Drafts tab -> verify all 3 built-in templates produce valid JSON changesets
+    fireEvent.click(screen.getByRole('button', { name: '草案审批' }))
+    fireEvent.click(screen.getByRole('button', { name: '校验与预演新草案' }))
+    const editor = screen.getByLabelText(/变更集内容/) as HTMLTextAreaElement
+
+    // 1) 只读调查（Agent）
+    fireEvent.click(screen.getByRole('button', { name: /只读调查（Agent）/ }))
+    const tpl1 = JSON.parse(editor.value)
+    expect(tpl1.profiles[0].defaults.canWriteCode).toBe(false)
+    expect(tpl1.profiles[0].defaults.preferences[0].accountPoolId).toBeUndefined()
+    expect(tpl1.profiles[0].defaults.machineLabels).toEqual(['win-dev'])
+    expect(tpl1.protocols[0].nodes.investigate.next.reported).toBe('$succeeded')
+
+    // 2) 脚本巡检（Exec + 规则门禁）
+    fireEvent.click(screen.getByRole('button', { name: /脚本巡检（Exec \+ 规则门禁）/ }))
+    const tpl2 = JSON.parse(editor.value)
+    expect(tpl2.protocols[0].nodes.inspect.machineLabels).toEqual(['os:linux'])
+    expect(tpl2.protocols[0].nodes.inspect.script).toEqual({ id: 'scr_health', version: 4 })
+    expect(tpl2.protocols[0].nodes.verify_exit.checks[0]).toEqual({ kind: 'exitCode', from: 'inspect', equals: 0 })
+
+    // 3) 代码修改与验收（Agent + 测试 + 人工批准）
+    fireEvent.click(screen.getByRole('button', { name: /代码修改与验收/ }))
+    const tpl3 = JSON.parse(editor.value)
+    expect(tpl3.profiles[0].defaults.canWriteCode).toBe(true)
+    expect(tpl3.protocols[0].nodes.verify.runOn).toBe('workspace')
+    expect(tpl3.protocols[0].nodes.accept.checks).toEqual([
+      { kind: 'exitCode', from: 'verify', equals: 0 },
+      { kind: 'judgePathsUnchanged' },
+    ])
+    expect(tpl3.protocols[0].nodes.review.mode).toBe('human')
+  })
+
+  it('shows protocol load error with retry button, requires workspace when protocol demands it, and passes workspaceId on delegation', async () => {
+    let protoAttempt = 0
+    const mockApi = {
+      hasLegacyCredential: false,
+      listMyCaseInbox: vi.fn(async () => ({ items: [], nextCursor: '' })),
+      listMyProjects: vi.fn(async () => ({
+        items: [{ projectId: 'proj_1', name: '核心服务', writable: true }],
+      })),
+      discoverAutomation: vi.fn(async () => {
+        protoAttempt += 1
+        if (protoAttempt === 1) throw new ApiError('上游暂时不可用', 503, 'UPSTREAM_ERROR')
+        return {
+          scope: { scope: 'project', id: 'proj_1' },
+          configVersion: 2,
+          items: [
+            {
+              id: 'code-change/v1',
+              name: '代码变更协议',
+              version: 2,
+              attributes: { autonomy: 'L1', requiresWorkspace: true },
+            },
+          ],
+          nextCursor: '',
+          disabledKinds: [],
+        }
+      }),
+      listWorkspaces: vi.fn(async () => sampleWorkspaces),
+      delegateCase: vi.fn(async () => ({
+        caseId: 'case_del_ws',
+        projectId: 'proj_1',
+        inboxRef: '/api/v1/my/case-inbox/case_del_ws',
+      })),
+    } as unknown as PlatformApi
+
+    render(
+      <ToastProvider>
+        <PersonalDelegationPanel api={mockApi} active={true} />
+      </ToastProvider>,
+    )
+
+    fireEvent.change(screen.getByLabelText(/目标项目/), { target: { value: '核心服务' } })
+    fireEvent.click(screen.getByRole('button', { name: '查找项目' }))
+
+    // Protocol load failure shows explicit error + retry button instead of empty warning
+    expect(await screen.findByText(/读取目标项目协议失败：上游暂时不可用/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('需选择工作区')).toBeTruthy()
+
+    // Submitting without workspace shows validation error because requiresWorkspace is true
+    fireEvent.change(screen.getByLabelText(/事项标题/), { target: { value: '修复工作区任务' } })
+    fireEvent.change(screen.getByLabelText(/目标说明/), { target: { value: '完成测试并验收' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建跨项目事项' }))
+    expect(await screen.findByText(/所选协议要求绑定项目工作区/)).toBeTruthy()
+    expect(mockApi.delegateCase).not.toHaveBeenCalled()
+
+    // Select workspace and submit -> forwards workspaceId
+    fireEvent.click(screen.getByRole('combobox', { name: '目标项目工作区' }))
+    fireEvent.click(await screen.findByRole('option', { name: /主工作区/ }))
+    fireEvent.click(screen.getByRole('button', { name: '创建跨项目事项' }))
+    await waitFor(() =>
+      expect(mockApi.delegateCase).toHaveBeenCalledWith({
+        projectId: 'proj_1',
+        protocolId: 'code-change/v1',
+        title: '修复工作区任务',
+        objective: '完成测试并验收',
+        workspaceId: 'ws_main_1',
+      }),
+    )
+  })
+
+  it('gracefully degrades 404 from probeMachineWorkspace to "尚未初始化工作区" in ProjectView', async () => {
+    const machine: Machine = {
+      id: 'm_1',
+      ownerId: 'u1',
+      name: '开发节点',
+      os: 'linux',
+      arch: 'amd64',
+      version: '1.0',
+      instanceId: 'inst_1',
+      capacity: 4,
+      roots: ['/srv'],
+      harnesses: [],
+      lastSeen: '2026-12-13T00:00:00Z',
+      online: true,
+      revoked: false,
+      workspaceProbe: true,
+    }
+    const detail: ProjectDetail = {
+      project: sampleProject,
+      members: [
+        {
+          user: { id: 'u1', email: 'u1@example.test', name: 'Owner' },
+          role: 'owner',
+          joinedAt: '2026-12-10T00:00:00Z',
+        },
+      ],
+      locations: [
+        {
+          id: 'loc_1',
+          projectId: 'proj_1',
+          machineId: 'm_1',
+          machineName: '开发节点',
+          cwd: '/srv/uninitialized',
+          mode: 'attached',
+          createdAt: '2026-12-10T00:00:00Z',
+        },
+      ],
+    }
+    const onProbeWorkspace = vi.fn(async () => {
+      throw new ApiError('Workspace not found', 404, 'NOT_FOUND')
+    })
+
+    render(
+      <ToastProvider>
+        <ProjectView
+          project={sampleProject}
+          detail={detail}
+          detailLoading={false}
+          detailError={null}
+          currentUserId="u1"
+          origin="https://controller.example"
+          machines={[machine]}
+          sessions={[]}
+          onRefresh={vi.fn()}
+          onStartChat={vi.fn()}
+          onOpenSession={vi.fn()}
+          onOpenHarnesses={vi.fn()}
+          onAddLocation={vi.fn()}
+          onRemoveLocation={vi.fn()}
+          onCreateInvitation={vi.fn()}
+          onRevokeInvitation={vi.fn()}
+          onRemoveMember={vi.fn()}
+          onProbeWorkspace={onProbeWorkspace}
+        />
+      </ToastProvider>,
+    )
+
+    expect(await screen.findByText('尚未初始化工作区')).toBeTruthy()
+    expect(screen.queryByText(/Workspace not found/)).toBeNull()
   })
 })

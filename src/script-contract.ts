@@ -29,6 +29,34 @@ export const scriptConcurrencyPolicyLabels: Record<ScriptConcurrencyPolicy, stri
   parallel: '允许同时运行',
 }
 
+export const scriptCasePurposes = ['', 'read_only', 'isolated_write', 'scoped_write'] as const
+export type ScriptCasePurpose = (typeof scriptCasePurposes)[number]
+
+export const scriptCasePurposeLabels: Record<ScriptCasePurpose, string> = {
+  '': '不开放给自动化',
+  read_only: '只读调查与验收',
+  isolated_write: '隔离工作树写入',
+  scoped_write: '需人工审批写入',
+}
+
+export const scriptCasePurposeShortLabels: Record<Exclude<ScriptCasePurpose, ''>, string> = {
+  read_only: '自动化 · 只读验收',
+  isolated_write: '自动化 · 隔离写入',
+  scoped_write: '自动化 · 审批写入',
+}
+
+export const scriptCasePurposeCompactLabels: Record<Exclude<ScriptCasePurpose, ''>, string> = {
+  read_only: '只读',
+  isolated_write: '隔离写',
+  scoped_write: '审批写',
+}
+
+export const SCRIPT_CASE_METRIC_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+export function isValidScriptCaseMetric(name: string): boolean {
+  return SCRIPT_CASE_METRIC_PATTERN.test(name.trim())
+}
+
 export const scriptRunStatuses = [
   'queued',
   'starting',
@@ -137,6 +165,8 @@ export type ScriptSummary = {
   cronExpr?: string
   cronTz?: string
   onFailureSourceId?: string
+  casePurpose?: ScriptCasePurpose
+  caseMetrics?: string[]
   milestones?: ScriptMilestoneDef[]
   version: number
   lastRunStatus?: ScriptRunStatus
@@ -175,6 +205,8 @@ export type ScriptCreateInput = {
   cronExpr?: string
   cronTz?: string
   onFailureSourceId?: string
+  casePurpose?: ScriptCasePurpose
+  caseMetrics?: string[]
   code: string
   envVars?: ScriptEnvVarInput[]
   milestones?: ScriptMilestoneDef[]
@@ -194,6 +226,8 @@ export type ScriptUpdateInput = {
   cronExpr?: string
   cronTz?: string
   onFailureSourceId?: string
+  casePurpose?: ScriptCasePurpose
+  caseMetrics?: string[]
   code?: string
   envVars?: ScriptEnvVarInput[]
   milestones?: ScriptMilestoneDef[]
@@ -414,6 +448,23 @@ export function parseScriptSummary(value: unknown): ScriptSummary {
     : normalizeStatus(data.lastRunStatus)
   const branchVal = asOptionalString(data.repoBranch ?? data.branch, '分支')
   const onFailureSourceId = asOptionalString(data.onFailureSourceId, '失败事件源')
+  const casePurposeRaw = data.casePurpose === undefined || data.casePurpose === null
+    ? ''
+    : asString(data.casePurpose, '自动化用途').trim()
+  if (!(scriptCasePurposes as readonly string[]).includes(casePurposeRaw)) {
+    throw new ScriptContractError(`不支持的自动化用途：${casePurposeRaw}`)
+  }
+  const casePurpose = casePurposeRaw as ScriptCasePurpose
+  const caseMetrics: string[] = []
+  if (data.caseMetrics !== undefined && data.caseMetrics !== null) {
+    const seenMetrics = new Set<string>()
+    for (const item of asArray(data.caseMetrics, '可信指标白名单')) {
+      const metric = asString(item, '可信指标名称').trim()
+      if (!metric || seenMetrics.has(metric)) continue
+      seenMetrics.add(metric)
+      caseMetrics.push(metric)
+    }
+  }
   const milestones = parseScriptMilestoneDefs(data.milestones)
 
   return {
@@ -433,6 +484,8 @@ export function parseScriptSummary(value: unknown): ScriptSummary {
     ...(asOptionalString(data.cronExpr, 'Cron 表达式') ? { cronExpr: asOptionalString(data.cronExpr, 'Cron 表达式') } : {}),
     ...(asOptionalString(data.cronTz, 'Cron 时区') ? { cronTz: asOptionalString(data.cronTz, 'Cron 时区') } : {}),
     ...(onFailureSourceId ? { onFailureSourceId } : {}),
+    casePurpose,
+    caseMetrics,
     ...(milestones.length > 0 ? { milestones } : {}),
     version: data.version === undefined ? 1 : asNumber(data.version, '脚本版本'),
     ...(lastRunStatus ? { lastRunStatus } : {}),
