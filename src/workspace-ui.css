@@ -201,23 +201,37 @@
   gap: 5px;
   min-width: 36px;
   max-width: 240px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: 999px;
-  background: var(--surface-subtle, #f8fafc);
-  color: var(--foreground, #0f172a);
+  min-height: 28px;
+  height: 28px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground, #64748b);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   line-height: 18px;
   cursor: pointer;
   flex-shrink: 1;
-  transition: background 110ms ease, border-color 110ms ease;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.workspace-pane-split .conversation-workspace-btn {
+  min-height: 26px;
+  height: 26px;
+  padding: 3px 6px;
+  gap: 4px;
 }
 
 .conversation-workspace-btn:hover:not(:disabled) {
   background: var(--secondary, #f1f5f9);
-  border-color: var(--border-strong, #cbd5e1);
+  color: var(--foreground, #0f172a);
+  border-color: transparent;
+}
+
+.conversation-workspace-btn:active:not(:disabled) {
+  background: var(--accent-soft, #e2e8f0);
 }
 
 .conversation-workspace-btn:focus-visible {
@@ -227,7 +241,7 @@
 
 .conversation-workspace-btn > svg {
   flex-shrink: 0;
-  color: var(--muted-foreground, #64748b);
+  color: currentColor;
 }
 
 .conversation-workspace-btn.is-branch > svg {
@@ -240,16 +254,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
+  color: var(--foreground, #0f172a);
 }
 
 .conversation-workspace-branch {
   min-width: 0;
   max-width: 112px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--muted, #f1f5f9);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground, #64748b);
   font-size: 11px;
+  line-height: 17px;
 }
 
 /* Workspace Detail Modal */
