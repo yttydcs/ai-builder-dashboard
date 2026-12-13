@@ -14,6 +14,7 @@ import type {
   Project,
   ProjectDetail,
   ResidentAgent,
+  ScopeRef,
   Session,
   SessionEvent,
   StartConversationInput,
@@ -255,6 +256,7 @@ export type ShellModalsProps = {
   ) => Promise<void>
   onConfirmRolloverResidentAgent: (agent: ResidentAgent, note: string) => Promise<void>
   onHandoffCaseSubmit: (input: HandoffCaseInput) => Promise<Case>
+  onOpenAutomation?: (scope: ScopeRef) => void
   onDecideCase: (caseId: string, input: DecideCaseInput) => Promise<CaseActionResult>
   onRetryCase: (caseId: string, reason: string) => Promise<CaseActionResult>
   onCancelCase: (caseId: string, reason: string) => Promise<CaseActionResult>
@@ -280,7 +282,7 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
     purgeArchivedTargets, purgingArchived, setPurgeArchivedTargets, onConfirmPurgeArchived,
     resetScopedState, setApi, setAuthPhase, setProfileOverride, runInspect, onOpen,
     onSaveResidentAgent, onConfirmRolloverResidentAgent,
-    onHandoffCaseSubmit, onDecideCase, onRetryCase, onCancelCase, onTakeoverCase, onCaseUpdated,
+    onHandoffCaseSubmit, onOpenAutomation, onDecideCase, onRetryCase, onCancelCase, onTakeoverCase, onCaseUpdated,
   } = props
 
   const dialogMachine = view === 'machine' ? machines.find((machine) => machine.id === machineId) : undefined
@@ -488,6 +490,10 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
               )
               return inv.items
             }}
+            onLoadWorkspaces={(targetProjectId, signal) =>
+              api.listWorkspaces({ projectId: targetProjectId }, signal)
+            }
+            onOpenAutomation={onOpenAutomation}
             onSubmit={onHandoffCaseSubmit}
             onClose={() => setCaseHandoffTarget(null)}
           />

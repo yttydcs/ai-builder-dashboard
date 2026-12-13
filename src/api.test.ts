@@ -604,6 +604,21 @@ describe('Controller boundary', () => {
     await api.open({ machineId: 'machine-1', harnessId: 'codex', cwd: '/srv/repo', title: 'WT', worktree: true })
     const openCall = fetcher.mock.calls.find(([url, init]) => String(url).endsWith('/sessions') && init?.method === 'POST')
     expect(JSON.parse(String(openCall?.[1]?.body))).toMatchObject({ worktree: true })
+
+    await api.createSession({
+      machineId: 'machine-1',
+      harnessId: 'codex',
+      cwd: '/srv/repo',
+      title: '自动化配置助手',
+      automationScopes: ['automation_config'],
+      autoApprove: true,
+    })
+    const sessionCalls = fetcher.mock.calls.filter(([url, init]) => String(url).endsWith('/sessions') && init?.method === 'POST')
+    expect(JSON.parse(String(sessionCalls.at(-1)?.[1]?.body))).toMatchObject({
+      title: '自动化配置助手',
+      automationScopes: ['automation_config'],
+      autoApprove: true,
+    })
   })
 
   it('handles synchronous cleanupSessionWorktree ok/409/422 responses and devperm action responses without commandId', async () => {

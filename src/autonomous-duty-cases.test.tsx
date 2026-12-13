@@ -8,7 +8,7 @@ import { deliveryTargetKindLabels, parseEventDelivery, parseEventTrace } from '.
 import { MessagesRoutesView } from './messages-routes-view'
 import { MessagesTraceDrawer } from './messages-trace-drawer'
 import { ToastProvider } from './toast'
-import type { Case, Machine, Project, ResidentAgent, Session, SessionEvent } from './types'
+import type { Case, Machine, Project, ResidentAgent, Session, SessionEvent, Workspace } from './types'
 import { WorkspaceRail } from './workspace-rail'
 
 beforeEach(() => {
@@ -203,6 +203,260 @@ describe('Conversation handoff to background case & inline tracking card', () =>
       sessionId: 'sess_conv_1',
     })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads project workspaces when session.workspaceId is empty, enforces requiresWorkspace, and allows optional workspace selection', async () => {
+    const projectWorkspaces: Workspace[] = [
+      {
+        id: 'ws_default',
+        projectId: 'proj_1',
+        machineId: 'm1',
+        name: '主仓库工作区',
+        kind: 'main',
+        path: '/srv/proj_1/main',
+        branchName: 'main',
+        isDefault: true,
+        status: 'ready',
+        createdAt: '2026-12-10T00:00:00Z',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'ws_feat',
+        projectId: 'proj_1',
+        machineId: 'm1',
+        name: '重构分支工作区',
+        kind: 'branch',
+        path: '/srv/proj_1/feat',
+        branchName: 'feat/reconcile',
+        status: 'ready',
+        createdAt: '2026-12-10T00:00:00Z',
+        updatedAt: '2026-12-10T01:00:00Z',
+      },
+    ]
+    const onLoadWorkspaces = vi.fn().mockResolvedValue(projectWorkspaces)
+    const onSubmit = vi.fn().mockResolvedValue({
+      id: 'case_ws_1',
+      title: '重构支付对账模块',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'queued',
+      nodeId: 'implement',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 1,
+      updatedAt: '2026-12-10T09:10:00Z',
+    } satisfies Case)
+    const onClose = vi.fn()
+
+    render(
+      <CaseHandoffModal
+        session={sampleSession}
+        initialObjective="按方案补齐对账代码"
+        protocols={[
+          {
+            id: 'code-change/v1',
+            name: '标准代码变更协议',
+            version: 2,
+            attributes: { autonomy: 'L1', requiresWorkspace: true },
+          },
+          {
+            id: 'investigate/v1',
+            name: '只读调查协议',
+            version: 1,
+            attributes: { autonomy: 'L0', requiresWorkspace: false },
+          },
+        ]}
+        onLoadWorkspaces={onLoadWorkspaces}
+        onSubmit={onSubmit}
+        onClose={onClose}
+      />,
+    )
+
+    await waitFor(() => expect(onLoadWorkspaces).toHaveBeenCalledWith('proj_1', expect.any(AbortSignal)))
+    expect(await screen.findByText('该协议需要绑定项目工作区才能执行。')).toBeTruthy()
+
+    // Submit with requiresWorkspace=true auto-selects default workspace and forwards workspaceId
+    fireEvent.click(screen.getByRole('button', { name: '确认转后台处理' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith({
+      scope: { scope: 'project', id: 'proj_1' },
+      protocolId: 'code-change/v1',
+      title: '重构支付对账模块',
+      objective: '按方案补齐对账代码',
+      sessionId: 'sess_conv_1',
+      workspaceId: 'ws_default',
+    })
+  })
+
+  it('blocks handoff submission when requiresWorkspace protocol has no available project workspaces', async () => {
+    const onSubmit = vi.fn()
+    render(
+      <CaseHandoffModal
+        session={sampleSession}
+        initialObjective="需要工作区的改动"
+        protocols={[
+          {
+            id: 'code-change/v1',
+            name: '标准代码变更协议',
+            version: 2,
+            attributes: { requiresWorkspace: true },
+          },
+        ]}
+        workspaces={[]}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText(/该项目尚未创建可用工作区/)).toBeTruthy()
+    const submitBtn = screen.getByRole('button', { name: '确认转后台处理' }) as HTMLButtonElement
+    expect(submitBtn.disabled).toBe(true)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('inherits existing session.workspaceId without reloading workspaces and preserves up to 4000 chars of initialObjective', async () => {
+    const onLoadWorkspaces = vi.fn()
+    const onSubmit = vi.fn().mockResolvedValue({
+      id: 'case_long_1',
+      title: '完整方案交接',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'queued',
+      nodeId: 'plan',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 1,
+      updatedAt: '2026-12-10T09:10:00Z',
+    } satisfies Case)
+    const longPlan = '步骤详情：' + 'A'.repeat(2400)
+    const boundSession: Session = {
+      ...sampleSession,
+      workspaceId: 'ws_bound_1',
+      workspaceName: '核心主工作区',
+      workspaceBranch: 'main',
+    }
+
+    render(
+      <CaseHandoffModal
+        session={boundSession}
+        initialObjective={longPlan}
+        protocols={[{ id: 'investigate/v1', name: '只读调查协议', version: 1, attributes: {} }]}
+        onLoadWorkspaces={onLoadWorkspaces}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    )
+
+    expect(onLoadWorkspaces).not.toHaveBeenCalled()
+    expect(screen.getByText('核心主工作区')).toBeTruthy()
+    const objectiveField = screen.getByLabelText(/交付目标/) as HTMLTextAreaElement
+    expect(objectiveField.value).toBe(longPlan)
+    expect(objectiveField.value.length).toBeGreaterThan(2000)
+
+    fireEvent.click(screen.getByRole('button', { name: '确认转后台处理' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        objective: longPlan,
+        workspaceId: 'ws_bound_1',
+      }),
+    )
+  })
+
+  it('truncates initialObjective above 4000 chars and shows friendly empty-protocol CTA to open automation workbench', () => {
+    const onOpenAutomation = vi.fn()
+    const onClose = vi.fn()
+    const overLimit = 'B'.repeat(4200)
+
+    render(
+      <CaseHandoffModal
+        session={sampleSession}
+        initialObjective={overLimit}
+        protocols={[]}
+        onOpenAutomation={onOpenAutomation}
+        onSubmit={vi.fn()}
+        onClose={onClose}
+      />,
+    )
+
+    const objectiveField = screen.getByLabelText(/交付目标/) as HTMLTextAreaElement
+    expect(objectiveField.value).toBe(`${'B'.repeat(4000)}…`)
+
+    const goBtn = screen.getByRole('button', { name: '前往自动化工作台创建' })
+    fireEvent.click(goBtn)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onOpenAutomation).toHaveBeenCalledWith({ scope: 'project', id: 'proj_1' })
+  })
+
+  it('allows optional workspace selection for non-workspace protocols and displays path hint when onOpenAutomation is omitted', async () => {
+    const projectWorkspaces: Workspace[] = [
+      {
+        id: 'ws_opt_1',
+        projectId: 'proj_1',
+        machineId: 'm1',
+        name: '可选工作区 A',
+        kind: 'main',
+        path: '/srv/proj_1/a',
+        status: 'ready',
+        createdAt: '2026-12-10T00:00:00Z',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+    ]
+    const onSubmit = vi.fn().mockResolvedValue({
+      id: 'case_opt_1',
+      title: '重构支付对账模块',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'queued',
+      nodeId: 'investigate',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 1,
+      updatedAt: '2026-12-10T09:10:00Z',
+    } satisfies Case)
+
+    const view = render(
+      <CaseHandoffModal
+        session={sampleSession}
+        initialObjective="只读诊断任务"
+        protocols={[
+          {
+            id: 'investigate/v1',
+            name: '只读调查协议',
+            version: 1,
+            attributes: { autonomy: 'L0', requiresWorkspace: false },
+          },
+        ]}
+        workspaces={projectWorkspaces}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('目标工作区（选填）')).toBeTruthy()
+    fireEvent.click(screen.getByRole('combobox', { name: '目标工作区' }))
+    fireEvent.click(await screen.findByRole('option', { name: '可选工作区 A' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认转后台处理' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith({
+      scope: { scope: 'project', id: 'proj_1' },
+      protocolId: 'investigate/v1',
+      title: '重构支付对账模块',
+      objective: '只读诊断任务',
+      sessionId: 'sess_conv_1',
+      workspaceId: 'ws_opt_1',
+    })
+    view.unmount()
+
+    render(
+      <CaseHandoffModal
+        session={sampleSession}
+        initialObjective="无协议提示测试"
+        protocols={[]}
+        onSubmit={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/配置 → 自动化配置/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '前往自动化工作台创建' })).toBeNull()
   })
 
   it('renders inline case_handoff card with live status and quick actions in Conversation', async () => {

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { Menu, RefreshCw } from 'lucide-react'
+import { Menu, RefreshCw, Sparkles } from 'lucide-react'
 import type { PlatformApi } from '@/api'
 import {
   Select,
@@ -20,9 +20,10 @@ import type {
   ScopeRef,
 } from '@/kernel-contract'
 import { useToast } from '@/toast'
-import type { Project, Workspace } from '@/types'
+import type { Machine, Project, ProjectDetail, Workspace } from '@/types'
 import { Notice, SegmentedControl } from '@/ui'
 import { errorMessage } from '@/use-platform'
+import { AutomationConfigAgentModal } from './AutomationConfigAgentModal'
 import { AutomationDraftsSection } from './AutomationDraftsSection'
 import { AutomationReleasesSection } from './AutomationReleasesSection'
 import { PersonalDelegationPanel } from './PersonalDelegationPanel'
@@ -30,11 +31,19 @@ import './automation-workbench.css'
 
 type AutomationTab = 'releases' | 'drafts' | 'personal'
 
+export type AutomationFocusScope = {
+  scope?: ScopeRef
+  nonce: number
+}
+
 export type AutomationWorkbenchProps = {
   api: PlatformApi
   active: boolean
   isAdmin?: boolean
   projects?: readonly Project[]
+  machines?: readonly Machine[]
+  projectDetails?: Readonly<Record<string, ProjectDetail>>
+  focusScope?: AutomationFocusScope | null
   onOpenNavigation?: () => void
   onOpenSession?: (sessionId: string) => void
   onOpenCase?: (item: Case) => void
@@ -45,6 +54,9 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
   active,
   isAdmin = false,
   projects = [],
+  machines: platformMachines = [],
+  projectDetails,
+  focusScope = null,
   onOpenNavigation,
   onOpenSession,
   onOpenCase,
@@ -59,7 +71,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
   const [protocols, setProtocols] = useState<AutomationInventoryItem[]>([])
   const [routes, setRoutes] = useState<AutomationInventoryItem[]>([])
   const [scripts, setScripts] = useState<AutomationInventoryItem[]>([])
-  const [machines, setMachines] = useState<AutomationInventoryItem[]>([])
+  const [discoveredMachines, setDiscoveredMachines] = useState<AutomationInventoryItem[]>([])
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [workspacesLoading, setWorkspacesLoading] = useState(false)
   const [disabledKinds, setDisabledKinds] = useState<string[]>([])
@@ -68,6 +80,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [inspectCase, setInspectCase] = useState<Case | null>(null)
+  const [configAgentOpen, setConfigAgentOpen] = useState(false)
 
   const scopeOptions = useMemo(() => {
     const items: Array<{ value: string; label: string }> = [
@@ -123,7 +136,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
         setProtocols(protoInv.items)
         setRoutes(routeInv.items)
         setScripts(scriptsRes.status === 'fulfilled' ? scriptsRes.value.items : [])
-        setMachines(machinesRes.status === 'fulfilled' ? machinesRes.value.items : [])
+        setDiscoveredMachines(machinesRes.status === 'fulfilled' ? machinesRes.value.items : [])
         setDisabledKinds(protoInv.disabledKinds)
         setDrafts(draftRes.items)
         setReleases(relRes.items)
@@ -135,6 +148,18 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
     },
     [api, activeScope],
   )
+
+  useEffect(() => {
+    if (!focusScope?.scope) return
+    if (focusScope.scope.scope === 'system' && isAdmin) {
+      setScopeKey('system')
+    } else if (focusScope.scope.scope === 'project' && focusScope.scope.id) {
+      setScopeKey(`project:${focusScope.scope.id}`)
+    } else {
+      setScopeKey('personal')
+    }
+    setTab('releases')
+  }, [focusScope?.nonce, focusScope?.scope, isAdmin])
 
   useEffect(() => {
     if (!active) return
@@ -263,6 +288,17 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
           ) : null}
         </div>
         <div className="automation-header-actions">
+          {onOpenSession && !api.hasLegacyCredential ? (
+            <UIButton
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => setConfigAgentOpen(true)}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              用 Agent 对话配置
+            </UIButton>
+          ) : null}
           <SegmentedControl<AutomationTab>
             ariaLabel="自动化视图切换"
             size="sm"
@@ -306,7 +342,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
               protocols={protocols}
               routes={routes}
               scripts={scripts}
-              machines={machines}
+              machines={discoveredMachines}
               workspaces={workspaces}
               workspacesLoading={workspacesLoading}
               disabledKinds={disabledKinds}
@@ -323,7 +359,7 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
               configVersion={configVersion}
               drafts={drafts}
               scripts={scripts}
-              machines={machines}
+              machines={discoveredMachines}
               canPublish={canPublish}
               loading={loading}
               onInspectDraft={(id) => api.getAutomationDraft(id)}
@@ -350,6 +386,20 @@ export const AutomationWorkbench = memo(function AutomationWorkbench({
           )}
         </div>
       </div>
+
+      {configAgentOpen && onOpenSession && !api.hasLegacyCredential ? (
+        <AutomationConfigAgentModal
+          api={api}
+          scope={activeScope}
+          projects={projects}
+          discoveredMachines={discoveredMachines}
+          platformMachines={platformMachines}
+          workspaces={workspaces}
+          projectDetails={projectDetails}
+          onCreated={onOpenSession}
+          onClose={() => setConfigAgentOpen(false)}
+        />
+      ) : null}
 
       {inspectCase ? (
         <CaseDetailModal

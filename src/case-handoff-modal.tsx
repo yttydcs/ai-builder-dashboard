@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Briefcase, ExternalLink, Hand } from 'lucide-react'
+import { Briefcase, ExternalLink, FolderGit2, Hand, Workflow } from 'lucide-react'
 import {
   Badge,
   Input,
@@ -22,11 +22,28 @@ import type {
   ScopeRef,
   Session,
   SessionEvent,
+  Workspace,
 } from './types'
-import { caseQueueReasonLabel, caseStatuses, isTerminalCaseStatus } from './types'
+import {
+  caseQueueReasonLabel,
+  caseStatuses,
+  extractProtocolAttributes,
+  isTerminalCaseStatus,
+  protocolAutonomyLabels,
+} from './types'
 import { Button, Modal, Notice } from './ui'
 import { errorMessage } from './use-platform'
 import './resident-agents.css'
+
+const NO_WORKSPACE = '__none__'
+const INITIAL_OBJECTIVE_MAX_LENGTH = 4000
+
+function protocolAutonomyTooltip(autonomy?: string): string | undefined {
+  if (autonomy === 'L0' || autonomy === 'L1' || autonomy === 'L2') {
+    return protocolAutonomyLabels[autonomy]
+  }
+  return autonomy
+}
 
 export function extractSessionCaseHandoffIds(events?: readonly SessionEvent[]): string[] {
   if (!events || events.length === 0) return []
@@ -56,6 +73,9 @@ export type CaseHandoffModalProps = {
   initialObjective?: string
   protocols?: readonly AutomationInventoryItem[]
   onLoadProtocols?: (scope: ScopeRef, signal?: AbortSignal) => Promise<AutomationInventoryItem[]>
+  workspaces?: readonly Workspace[]
+  onLoadWorkspaces?: (projectId: string, signal?: AbortSignal) => Promise<Workspace[]>
+  onOpenAutomation?: (scope: ScopeRef) => void
   onSubmit: (input: HandoffCaseInput) => Promise<Case>
   onClose: () => void
 }
@@ -65,12 +85,18 @@ export function CaseHandoffModal({
   initialObjective = '',
   protocols: providedProtocols,
   onLoadProtocols,
+  workspaces: providedWorkspaces,
+  onLoadWorkspaces,
+  onOpenAutomation,
   onSubmit,
   onClose,
 }: CaseHandoffModalProps) {
   const formId = useId()
-  const scope: ScopeRef = session.projectId
-    ? { scope: 'project', id: session.projectId }
+  const projectId = session.projectId?.trim() || ''
+  const sessionWorkspaceId = session.workspaceId?.trim() || ''
+  const canPickWorkspace = Boolean(projectId && !sessionWorkspaceId)
+  const scope: ScopeRef = projectId
+    ? { scope: 'project', id: projectId }
     : { scope: 'personal' }
   const scopeKey = `${scope.scope}:${scope.id ?? ''}`
 
@@ -78,9 +104,17 @@ export function CaseHandoffModal({
   const [protocols, setProtocols] = useState<AutomationInventoryItem[]>(() => [...(providedProtocols ?? [])])
   const [loadingProtocols, setLoadingProtocols] = useState(Boolean(!providedProtocols && onLoadProtocols))
   const [protocolId, setProtocolId] = useState(() => providedProtocols?.[0]?.id ?? '')
+  const [workspaces, setWorkspaces] = useState<Workspace[]>(() => [...(providedWorkspaces ?? [])])
+  const [loadingWorkspaces, setLoadingWorkspaces] = useState(
+    Boolean(canPickWorkspace && !providedWorkspaces && onLoadWorkspaces),
+  )
+  const [workspacesError, setWorkspacesError] = useState<string | null>(null)
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(NO_WORKSPACE)
   const [objective, setObjective] = useState(() => {
     const clean = initialObjective.trim()
-    return clean.length > 400 ? `${clean.slice(0, 400)}…` : clean
+    return clean.length > INITIAL_OBJECTIVE_MAX_LENGTH
+      ? `${clean.slice(0, INITIAL_OBJECTIVE_MAX_LENGTH)}…`
+      : clean
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -98,8 +132,8 @@ export function CaseHandoffModal({
     }
     const controller = new AbortController()
     setLoadingProtocols(true)
-    const targetScope: ScopeRef = session.projectId
-      ? { scope: 'project', id: session.projectId }
+    const targetScope: ScopeRef = projectId
+      ? { scope: 'project', id: projectId }
       : { scope: 'personal' }
     void onLoadProtocols(targetScope, controller.signal)
       .then((items) => {
@@ -114,7 +148,76 @@ export function CaseHandoffModal({
         if (!controller.signal.aborted) setLoadingProtocols(false)
       })
     return () => controller.abort()
-  }, [providedProtocols, onLoadProtocols, scopeKey, session.projectId])
+  }, [providedProtocols, onLoadProtocols, scopeKey, projectId])
+
+  useEffect(() => {
+    if (!canPickWorkspace) {
+      setWorkspaces([])
+      setLoadingWorkspaces(false)
+      setWorkspacesError(null)
+      return
+    }
+    if (providedWorkspaces) {
+      setWorkspaces([...providedWorkspaces])
+      setLoadingWorkspaces(false)
+      setWorkspacesError(null)
+      return
+    }
+    if (!onLoadWorkspaces) {
+      setLoadingWorkspaces(false)
+      return
+    }
+    const controller = new AbortController()
+    setLoadingWorkspaces(true)
+    setWorkspacesError(null)
+    void onLoadWorkspaces(projectId, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setWorkspaces(items)
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) {
+          setWorkspaces([])
+          setWorkspacesError(errorMessage(caught))
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingWorkspaces(false)
+      })
+    return () => controller.abort()
+  }, [canPickWorkspace, providedWorkspaces, onLoadWorkspaces, projectId])
+
+  const usableWorkspaces = useMemo(
+    () => workspaces.filter((ws) => ws.status !== 'deleting'),
+    [workspaces],
+  )
+
+  const selectedProtocol = useMemo(
+    () => protocols.find((item) => item.id === protocolId),
+    [protocols, protocolId],
+  )
+  const selectedProtocolAttrs = useMemo(
+    () => extractProtocolAttributes(selectedProtocol?.attributes),
+    [selectedProtocol],
+  )
+  const requiresWorkspace = Boolean(canPickWorkspace && selectedProtocolAttrs.requiresWorkspace === true)
+
+  useEffect(() => {
+    if (!canPickWorkspace) return
+    setSelectedWorkspaceId((current) => {
+      const stillValid = current !== NO_WORKSPACE && usableWorkspaces.some((ws) => ws.id === current)
+      if (stillValid) return current
+      if (requiresWorkspace) {
+        return usableWorkspaces.find((ws) => ws.isDefault)?.id ?? usableWorkspaces[0]?.id ?? NO_WORKSPACE
+      }
+      return NO_WORKSPACE
+    })
+  }, [canPickWorkspace, requiresWorkspace, usableWorkspaces])
+
+  const effectivePickedWorkspaceId =
+    canPickWorkspace && selectedWorkspaceId && selectedWorkspaceId !== NO_WORKSPACE
+      ? selectedWorkspaceId
+      : undefined
+  const resolvedWorkspaceId = sessionWorkspaceId || effectivePickedWorkspaceId
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -130,6 +233,10 @@ export function CaseHandoffModal({
       setError('请选择已发布的自动化协议。')
       return
     }
+    if (requiresWorkspace && !resolvedWorkspaceId) {
+      setError('该协议需要绑定项目工作区，请先选择目标工作区。')
+      return
+    }
     if (!trimmedObjective) {
       setError('请填写明确的交付目标与验收要求。')
       return
@@ -143,7 +250,7 @@ export function CaseHandoffModal({
         title: trimmedTitle,
         objective: trimmedObjective,
         sessionId: session.id,
-        ...(session.workspaceId ? { workspaceId: session.workspaceId } : {}),
+        ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
       })
       onClose()
     } catch (caught) {
@@ -158,7 +265,7 @@ export function CaseHandoffModal({
       <form className="dialog-body" onSubmit={(event) => void handleSubmit(event)}>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <Notice tone="info">
-          将基于当前对话锁定基线并按已发布协议创建后台事项，前台对话可继续交流不受影响。
+          将按已发布协议创建后台事项并在当前对话同步进度卡片，前台对话可继续交流不受影响。
         </Notice>
 
         <FormField label="事项标题" htmlFor={`${formId}-title`} required>
@@ -181,36 +288,130 @@ export function CaseHandoffModal({
           {loadingProtocols ? (
             <p className="muted-note" role="status">正在读取当前空间已发布的协议…</p>
           ) : protocols.length > 0 ? (
-            <Select
-              value={protocolId}
-              disabled={busy}
-              onValueChange={(val) => {
-                setProtocolId(val)
-                setError(null)
-              }}
-            >
-              <SelectTrigger aria-label="执行协议">
-                <SelectValue placeholder="选择已发布协议" />
-              </SelectTrigger>
-              <SelectContent>
-                {protocols.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.name && item.name !== item.id ? `${item.name} · ${item.id}` : item.id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="grid gap-1.5">
+              <Select
+                value={protocolId}
+                disabled={busy}
+                onValueChange={(val) => {
+                  setProtocolId(val)
+                  setError(null)
+                }}
+              >
+                <SelectTrigger aria-label="执行协议">
+                  <SelectValue placeholder="选择已发布协议" />
+                </SelectTrigger>
+                <SelectContent>
+                  {protocols.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name && item.name !== item.id ? `${item.name} · ${item.id}` : item.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selectedProtocol && (selectedProtocolAttrs.autonomy || selectedProtocolAttrs.requiresWorkspace) ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  {selectedProtocolAttrs.autonomy ? (
+                    <Badge variant="secondary" title={protocolAutonomyTooltip(selectedProtocolAttrs.autonomy)}>
+                      {selectedProtocolAttrs.autonomy}
+                    </Badge>
+                  ) : null}
+                  {selectedProtocolAttrs.requiresWorkspace ? (
+                    <Badge variant="outline">需工作区</Badge>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : (
             <Notice tone="warning">
-              当前空间尚未发布可用的自动化协议，请先前往「配置 · 自动化配置」发布协议后再转后台处理。
+              <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                <span>
+                  {onOpenAutomation
+                    ? '当前空间尚未发布可用的自动化协议，请先前往自动化工作台创建并发布协议。'
+                    : '当前空间尚未发布可用的自动化协议，请先前往「配置 → 自动化配置」创建并发布协议后再转后台处理。'}
+                </span>
+                {onOpenAutomation ? (
+                  <UIButton
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => {
+                      onClose()
+                      onOpenAutomation(scope)
+                    }}
+                  >
+                    <Workflow size={12} />
+                    前往自动化工作台创建
+                  </UIButton>
+                ) : null}
+              </div>
             </Notice>
           )}
         </FormField>
 
+        {sessionWorkspaceId ? (
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <FolderGit2 size={13} aria-hidden="true" />
+            <span>
+              已沿用当前会话工作区：
+              <strong className="font-medium text-foreground">
+                {session.workspaceName || sessionWorkspaceId}
+              </strong>
+              {session.workspaceBranch ? ` (${session.workspaceBranch})` : ''}
+            </span>
+          </div>
+        ) : canPickWorkspace && (loadingWorkspaces || usableWorkspaces.length > 0 || requiresWorkspace || workspacesError) ? (
+          <FormField
+            label={requiresWorkspace ? '目标工作区' : '目标工作区（选填）'}
+            required={requiresWorkspace}
+          >
+            {loadingWorkspaces ? (
+              <p className="muted-note" role="status">正在加载项目工作区…</p>
+            ) : workspacesError ? (
+              <Notice tone="warning">加载项目工作区失败：{workspacesError}</Notice>
+            ) : usableWorkspaces.length > 0 ? (
+              <div className="grid gap-1">
+                <Select
+                  value={selectedWorkspaceId}
+                  disabled={busy}
+                  onValueChange={(value) => {
+                    setSelectedWorkspaceId(value)
+                    setError(null)
+                  }}
+                >
+                  <SelectTrigger aria-label="目标工作区">
+                    <SelectValue placeholder="选择项目工作区" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {!requiresWorkspace ? (
+                      <SelectItem value={NO_WORKSPACE}>不指定工作区</SelectItem>
+                    ) : null}
+                    {usableWorkspaces.map((ws) => (
+                      <SelectItem key={ws.id} value={ws.id}>
+                        {ws.name}
+                        {ws.branchName ? ` (${ws.branchName})` : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {requiresWorkspace ? (
+                  <p className="muted-note">该协议需要绑定项目工作区才能执行。</p>
+                ) : (
+                  <p className="muted-note">非代码类协议可不指定工作区；如需在代码仓库中推进，可在此补选工作区。</p>
+                )}
+              </div>
+            ) : (
+              <Notice tone="warning">
+                该项目尚未创建可用工作区，请先在项目中创建工作区后再转后台处理。
+              </Notice>
+            )}
+          </FormField>
+        ) : null}
+
         <FormField label="交付目标" htmlFor={`${formId}-objective`} required>
           <Textarea
             id={`${formId}-objective`}
-            rows={3}
+            rows={5}
             required
             disabled={busy}
             placeholder="描述期望达成的交付结果与检查标准…"
@@ -227,7 +428,14 @@ export function CaseHandoffModal({
           <Button
             type="submit"
             variant="primary"
-            disabled={busy || loadingProtocols || !title.trim() || !protocolId.trim() || !objective.trim()}
+            disabled={
+              busy ||
+              loadingProtocols ||
+              (requiresWorkspace && (loadingWorkspaces || usableWorkspaces.length === 0)) ||
+              !title.trim() ||
+              !protocolId.trim() ||
+              !objective.trim()
+            }
           >
             <Briefcase size={13} />
             {busy ? '正在转后台…' : '确认转后台处理'}

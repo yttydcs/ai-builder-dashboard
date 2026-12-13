@@ -3,6 +3,7 @@ import type { PlatformApi } from './api'
 import type { CloudSkillDetail, CloudSkillLimits, CloudSkillSummary } from './cloud-skill-contract'
 import { CloudSkillWorkbench } from './cloud-skills-workbench'
 import { AutomationWorkbench } from './domains/automation/AutomationWorkbench'
+import type { AutomationFocusScope } from './domains/automation/AutomationWorkbench'
 import { ConfigurationCollapsedRail, ConfigurationTree } from './configuration-tree'
 import type { ConfigurationTreeSelection, ConfigurationView } from './configuration-tree'
 import { ConfigurationVariablesPanel } from './configuration-variables'
@@ -15,7 +16,7 @@ import { SectionRail } from './section-rail'
 import { SubscriptionAccounts } from './subscription-accounts'
 import { SystemSettingsPanel } from './system-settings-panel'
 import { EnsureToastProvider } from './toast'
-import type { Machine, Project, Session, SessionEvent, SystemSettings } from './types'
+import type { Machine, Project, ProjectDetail, ScopeRef, Session, SessionEvent, SystemSettings } from './types'
 import { DiscardConfirmDialog, Modal } from './ui'
 import { errorMessage } from './use-platform'
 import './private-profiles.css'
@@ -26,6 +27,12 @@ function sameSelection(left: ConfigurationTreeSelection, right: ConfigurationTre
   if (right.kind === 'automation' || right.kind === 'subscriptions' || right.kind === 'variables' || right.kind === 'system') return false
   return left.category === right.category && (left.kind !== 'configuration' || right.kind !== 'configuration' || left.id === right.id)
 }
+export type ConfigurationFocusTarget = {
+  kind: 'automation'
+  scope?: ScopeRef
+  nonce: number
+}
+
 type Props = {
   api: PlatformApi
   active: boolean
@@ -36,6 +43,9 @@ type Props = {
   enableCloudSkills?: boolean
   isAdmin?: boolean
   projects?: readonly Project[]
+  projectDetails?: Readonly<Record<string, ProjectDetail>>
+  focusTarget?: ConfigurationFocusTarget | null
+  onOpenSession?: (sessionId: string) => void
   onCloudSkillsChanged?: (skills: CloudSkillSummary[]) => void
   onSystemSettingsChanged?: (settings: SystemSettings) => void
 }
@@ -43,7 +53,7 @@ type Props = {
 const skillRoot = { kind: 'category', category: 'skill' } as const
 const emptyCloudSkills: readonly CloudSkillSummary[] = []
 
-export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, onCloudSkillsChanged, onSystemSettingsChanged }: Props) {
+export function ConfigurationWorkspace({ api, active, machines, sessions, events, onDirtyChange, enableCloudSkills = false, isAdmin = false, projects, projectDetails, focusTarget = null, onOpenSession, onCloudSkillsChanged, onSystemSettingsChanged }: Props) {
   const [selection, setSelection] = useState<ConfigurationTreeSelection>({ kind: 'category', category: 'skill' })
   const [lastView, setLastView] = useState<ConfigurationView>({ kind: 'category', category: 'skill' })
   const [configurations, setConfigurations] = useState<Configuration[]>([])
@@ -148,6 +158,24 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
     if (next.kind !== 'automation' && next.kind !== 'subscriptions' && next.kind !== 'variables' && next.kind !== 'system') { setLastView(next); expand(next.category, true) }
     setPending(null)
   }
+  const [automationFocusScope, setAutomationFocusScope] = useState<AutomationFocusScope | null>(null)
+  const lastFocusNonceRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!focusTarget || focusTarget.nonce === lastFocusNonceRef.current) return
+    lastFocusNonceRef.current = focusTarget.nonce
+    if (focusTarget.kind === 'automation' && !api.hasLegacyCredential) {
+      setAutomationFocusScope({ scope: focusTarget.scope, nonce: focusTarget.nonce })
+      setSelection((current) => {
+        if (current.kind === 'automation') return current
+        if (dirty) {
+          setPending({ kind: 'automation' })
+          return current
+        }
+        return { kind: 'automation' }
+      })
+    }
+  }, [focusTarget, api.hasLegacyCredential, dirty])
+
   const openVariables = useCallback((prefill?: { name: string; secret: boolean }) => {
     if (prefill) setVariablePrefill({ ...prefill, nonce: Date.now() })
     setSelection(current => {
@@ -231,7 +259,11 @@ export function ConfigurationWorkspace({ api, active, machines, sessions, events
           active={active && automation}
           isAdmin={isAdmin}
           projects={projects}
+          machines={machines}
+          projectDetails={projectDetails}
+          focusScope={automationFocusScope}
           onOpenNavigation={() => setCloudDrawer(true)}
+          onOpenSession={onOpenSession}
         />
         {cloudDrawer && active ? (
           <Modal title="配置分类" className="workspace-drawer" dismissOnBackdrop close={() => setCloudDrawer(false)}>

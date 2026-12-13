@@ -254,6 +254,7 @@ export type CaseTakeoverResult = CaseActionResult & {
 export const automationDiscoverKinds = [
   'machines',
   'harnesses',
+  'models',
   'accountPools',
   'scripts',
   'skills',
@@ -272,6 +273,7 @@ export type AutomationDiscoverKind = (typeof automationDiscoverKinds)[number]
 export const automationDiscoverKindLabels: Record<AutomationDiscoverKind, string> = {
   machines: '机器节点',
   harnesses: '执行引擎',
+  models: '可用模型',
   accountPools: '账号池',
   scripts: '托管脚本',
   skills: '技能',

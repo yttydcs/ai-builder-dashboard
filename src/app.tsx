@@ -4,6 +4,7 @@ import type {
   AuthStatus,
   Machine,
   ResidentAgent,
+  ScopeRef,
   Session,
   User,
 } from './types'
@@ -18,6 +19,7 @@ import { ToastProvider, useToast } from './toast'
 import { GlobalTitleTooltipBridge } from './ui'
 import { PrimaryNavigation } from './primary-navigation'
 import type { PrimarySection } from './primary-navigation'
+import type { ConfigurationFocusTarget } from './configuration-workspace'
 import type { ScriptsFocusTarget } from './scripts-workspace'
 import { ModelPreferencesProvider } from './model-preferences'
 import { parseMessageSelectionFromSearch } from './message-contract'
@@ -104,6 +106,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const [memoryDirty, setMemoryDirty] = useState(false)
   const [memorySaveDirty, setMemorySaveDirty] = useState(false)
   const [scriptsFocusTarget, setScriptsFocusTarget] = useState<ScriptsFocusTarget | null>(null)
+  const [configurationFocusTarget, setConfigurationFocusTarget] = useState<ConfigurationFocusTarget | null>(null)
   const [scriptRunTitles, setScriptRunTitles] = useState<Record<string, string>>({})
   const [tablePaneTitles, setTablePaneTitles] = useState<Record<string, string>>({})
   const [memoryPaneTitles, setMemoryPaneTitles] = useState<Record<string, string>>({})
@@ -332,6 +335,19 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   })
   openRef.current = open
 
+  const handleOpenAutomation = useCallback(
+    (targetScope?: ScopeRef) => {
+      setConfigurationFocusTarget({
+        kind: 'automation',
+        ...(targetScope ? { scope: targetScope } : {}),
+        nonce: Date.now(),
+      })
+      selectSection('configuration')
+      setMobileRail(false)
+    },
+    [selectSection],
+  )
+
   const references = useComposerReferences({
     api,
     authPhase,
@@ -456,6 +472,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setMemoryDirty(false)
     setMemorySaveDirty(false)
     setScriptsFocusTarget(null)
+    setConfigurationFocusTarget(null)
     setScriptRunTitles({})
     setTablePaneTitles({})
     setMemoryPaneTitles({})
@@ -777,6 +794,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
                 setEnrollInitialMode={setEnrollInitialMode}
                 setScriptRunTitles={setScriptRunTitles}
                 scriptsFocusTarget={scriptsFocusTarget}
+                configurationFocusTarget={configurationFocusTarget}
                 memoryFocusTarget={memoryFocusTarget}
                 tableFocusTarget={tableFocusTarget}
                 driveFocusTarget={driveFocusTarget}
@@ -868,6 +886,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               onSaveResidentAgent={handleSaveResidentAgent}
               onConfirmRolloverResidentAgent={handleConfirmRolloverResidentAgent}
               onHandoffCaseSubmit={handleHandoffCaseSubmit}
+              onOpenAutomation={handleOpenAutomation}
               onDecideCase={handleDecideCase}
               onRetryCase={handleRetryCase}
               onCancelCase={handleCancelCase}

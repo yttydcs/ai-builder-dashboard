@@ -642,11 +642,13 @@ type SessionOpenOptions = {
   handoffMode?: HandoffMode
   worktree?: boolean
   autoApprove?: boolean
+  automationScopes?: string[]
 }
 export type OpenSession = SessionOpenOptions & { title: string } & (
   { machineId: string; cwd: string; workspaceId?: string } |
   { workspaceId: string; machineId?: string; cwd?: string }
 )
+export type CreateSessionInput = OpenSession
 export type MessageInput = {
   text: string
   modelId?: string

@@ -927,4 +927,279 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
     expect(await screen.findByText('尚未初始化工作区')).toBeTruthy()
     expect(screen.queryByText(/Workspace not found/)).toBeNull()
   })
+
+  it('opens config agent modal from AutomationWorkbench, creates session with automationScopes=["automation_config"], sends initial prompt, and navigates to session', async () => {
+    const sampleProject: Project = {
+      id: 'proj_cfg_1',
+      name: '配置目标项目',
+      ownerId: 'u1',
+      createdAt: '2026-12-10T00:00:00Z',
+      updatedAt: '2026-12-10T00:00:00Z',
+      myRole: 'owner',
+    }
+    const platformMachine: Machine = {
+      id: 'm_cfg_1',
+      ownerId: 'u1',
+      name: '配置主机 Linux',
+      os: 'linux',
+      arch: 'amd64',
+      version: '1.2',
+      instanceId: 'inst_cfg_1',
+      capacity: 4,
+      roots: ['/srv/work'],
+      harnesses: [
+        {
+          id: 'codex',
+          name: 'Codex',
+          protocol: 'codex-app-server',
+          available: true,
+          capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
+        },
+        {
+          id: 'antigravity',
+          name: 'Antigravity',
+          protocol: 'acp',
+          available: true,
+          capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
+        },
+      ],
+      lastSeen: '2026-12-13T00:00:00Z',
+      online: true,
+      revoked: false,
+    }
+    const projectWorkspaces: Workspace[] = [
+      {
+        id: 'ws_cfg_main',
+        projectId: 'proj_cfg_1',
+        machineId: 'm_cfg_1',
+        name: '配置项目主工作区',
+        kind: 'main',
+        path: '/srv/work/proj_cfg_1',
+        branchName: 'main',
+        isDefault: true,
+        status: 'ready',
+        createdAt: '2026-12-10T00:00:00Z',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+    ]
+
+    const createSession = vi.fn(async () => ({
+      id: 'sess_cfg_99',
+      projectId: 'proj_cfg_1',
+      workspaceId: 'ws_cfg_main',
+      machineId: 'm_cfg_1',
+      harnessId: 'codex',
+      modelId: 'gpt-5-codex',
+      cwd: '/srv/work/proj_cfg_1',
+      title: '自动化配置助手',
+      status: 'opening' as const,
+      capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
+      createdAt: '2026-12-13T00:00:00Z',
+      updatedAt: '2026-12-13T00:00:00Z',
+    }))
+    const sendMessage = vi.fn(async () => ({ commandId: 'cmd_cfg_1' }))
+    const onOpenSession = vi.fn()
+
+    const mockApi = {
+      hasLegacyCredential: false,
+      currentUser: { id: 'u1', email: 'u1@example.test', name: 'Owner' },
+      discoverAutomation: vi.fn(async ({ kind }: { kind: string }): Promise<AutomationInventory> => ({
+        scope: { scope: 'project', id: 'proj_cfg_1' },
+        configVersion: 1,
+        items:
+          kind === 'machines'
+            ? [
+                {
+                  id: 'm_offline',
+                  name: '离线机器',
+                  attributes: { online: false, os: 'linux', harnesses: ['codex'] },
+                },
+                {
+                  id: 'm_cfg_1',
+                  name: '配置主机 Linux',
+                  attributes: { online: true, os: 'linux', harnesses: ['antigravity', 'codex'] },
+                },
+              ]
+            : kind === 'models'
+              ? [
+                  {
+                    id: 'm_cfg_1:codex',
+                    name: 'codex',
+                    attributes: {
+                      machineId: 'm_cfg_1',
+                      harnessId: 'codex',
+                      status: 'ready',
+                      models: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex' }],
+                    },
+                  },
+                ]
+              : [],
+        nextCursor: '',
+        disabledKinds: [],
+      })),
+      listAutomationDrafts: vi.fn(async () => ({ items: [], nextCursor: '' })),
+      listAutomationReleases: vi.fn(async () => ({ items: [], nextCursor: '' })),
+      listWorkspaces: vi.fn(async () => projectWorkspaces),
+      createSession,
+      sendMessage,
+    } as unknown as PlatformApi
+
+    // Without onOpenSession, button is hidden
+    const hiddenView = render(
+      <ToastProvider>
+        <AutomationWorkbench api={mockApi} active={true} projects={[sampleProject]} machines={[platformMachine]} />
+      </ToastProvider>,
+    )
+    expect(screen.queryByRole('button', { name: '用 Agent 对话配置' })).toBeNull()
+    hiddenView.unmount()
+
+    // With onOpenSession and non-legacy credential, button is shown and launches config session
+    render(
+      <ToastProvider>
+        <AutomationWorkbench
+          api={mockApi}
+          active={true}
+          projects={[sampleProject]}
+          machines={[platformMachine]}
+          onOpenSession={onOpenSession}
+        />
+      </ToastProvider>,
+    )
+
+    // Switch to project scope to exercise project workspace binding
+    fireEvent.click(screen.getByRole('combobox', { name: '配置作用域' }))
+    fireEvent.click(await screen.findByRole('option', { name: '项目 · 配置目标项目' }))
+    await waitFor(() => expect(mockApi.listWorkspaces).toHaveBeenCalledWith({ projectId: 'proj_cfg_1' }, expect.any(AbortSignal)))
+
+    fireEvent.click(screen.getByRole('button', { name: '用 Agent 对话配置' }))
+    expect(await screen.findByText(/工作区：配置项目主工作区/)).toBeTruthy()
+    await waitFor(() =>
+      expect(mockApi.discoverAutomation).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: 'project', scopeId: 'proj_cfg_1', kind: 'models' }),
+        expect.any(AbortSignal),
+      ),
+    )
+
+    const promptInput = screen.getByLabelText('配置需求描述') as HTMLTextAreaElement
+    fireEvent.change(promptInput, { target: { value: '帮我起草一条每天巡检慢查询的只读协议' } })
+
+    fireEvent.click(screen.getByRole('button', { name: '开始对话配置' }))
+
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1))
+    expect(createSession).toHaveBeenCalledWith({
+      projectId: 'proj_cfg_1',
+      workspaceId: 'ws_cfg_main',
+      machineId: 'm_cfg_1',
+      harnessId: 'codex',
+      modelId: 'gpt-5-codex',
+      cwd: '/srv/work/proj_cfg_1',
+      title: '自动化配置助手',
+      automationScopes: ['automation_config'],
+      autoApprove: true,
+    })
+
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+    expect(sendMessage).toHaveBeenCalledWith('sess_cfg_99', {
+      text: expect.stringContaining('帮我起草一条每天巡检慢查询的只读协议'),
+    })
+    expect(sendMessage).toHaveBeenCalledWith('sess_cfg_99', {
+      text: expect.stringContaining('aib automation discover'),
+    })
+    expect(onOpenSession).toHaveBeenCalledWith('sess_cfg_99')
+  })
+
+  it('supports personal-scope config agent session with api.machines fallback, optional empty model, and hides entry for legacy credentials', async () => {
+    const legacyApi = {
+      hasLegacyCredential: true,
+      discoverAutomation: vi.fn(),
+      listAutomationDrafts: vi.fn(),
+      listAutomationReleases: vi.fn(),
+    } as unknown as PlatformApi
+    const legacyView = render(
+      <ToastProvider>
+        <AutomationWorkbench api={legacyApi} active={true} onOpenSession={vi.fn()} />
+      </ToastProvider>,
+    )
+    expect(screen.queryByRole('button', { name: '用 Agent 对话配置' })).toBeNull()
+    legacyView.unmount()
+
+    const createSession = vi.fn(async () => ({
+      id: 'sess_personal_cfg',
+      machineId: 'm_personal',
+      harnessId: 'antigravity',
+      cwd: '/srv/personal',
+      title: '自动化配置助手',
+      status: 'opening' as const,
+      capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
+      createdAt: '2026-12-13T00:00:00Z',
+      updatedAt: '2026-12-13T00:00:00Z',
+    }))
+    const sendMessage = vi.fn(async () => ({ commandId: 'cmd_p1' }))
+    const onOpenSession = vi.fn()
+    const personalMachine: Machine = {
+      id: 'm_personal',
+      ownerId: 'u1',
+      name: '个人节点',
+      os: 'linux',
+      arch: 'amd64',
+      version: '1.2',
+      instanceId: 'inst_p1',
+      capacity: 4,
+      roots: ['/srv/personal'],
+      harnesses: [
+        {
+          id: 'antigravity',
+          name: 'Antigravity',
+          protocol: 'acp',
+          available: true,
+          capabilities: { prompt: true, interrupt: true, permissions: true, resume: true, steer: true },
+        },
+      ],
+      lastSeen: '2026-12-13T00:00:00Z',
+      online: true,
+      revoked: false,
+    }
+    const mockApi = {
+      hasLegacyCredential: false,
+      currentUser: { id: 'u1', email: 'u1@example.test', name: 'Owner' },
+      machines: vi.fn(async () => [personalMachine]),
+      discoverAutomation: vi.fn(async ({ kind }: { kind: string }): Promise<AutomationInventory> => ({
+        scope: { scope: 'personal' },
+        configVersion: 0,
+        items:
+          kind === 'machines'
+            ? [{ id: 'm_personal', name: '个人节点', attributes: { online: true, os: 'linux', harnesses: ['antigravity'] } }]
+            : [],
+        nextCursor: '',
+        disabledKinds: [],
+      })),
+      listAutomationDrafts: vi.fn(async () => ({ items: [], nextCursor: '' })),
+      listAutomationReleases: vi.fn(async () => ({ items: [], nextCursor: '' })),
+      createSession,
+      sendMessage,
+    } as unknown as PlatformApi
+
+    render(
+      <ToastProvider>
+        <AutomationWorkbench api={mockApi} active={true} onOpenSession={onOpenSession} />
+      </ToastProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '用 Agent 对话配置' }))
+    expect(await screen.findByText('工作目录：/srv/personal')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('配置需求描述'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '开始对话配置' }))
+
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1))
+    expect(createSession).toHaveBeenCalledWith({
+      machineId: 'm_personal',
+      harnessId: 'antigravity',
+      cwd: '/srv/personal',
+      title: '自动化配置助手',
+      automationScopes: ['automation_config'],
+      autoApprove: true,
+    })
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(onOpenSession).toHaveBeenCalledWith('sess_personal_cfg')
+  })
 })

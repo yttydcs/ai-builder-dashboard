@@ -17,6 +17,7 @@ import type { CloudSkillSummary } from '@/cloud-skill-contract'
 import type { AccountPool } from '@/account-sync-contract'
 import type { DeviceProfile } from '@/device-resource-contract'
 import type { DeviceResource } from '@/machine-view'
+import type { ConfigurationFocusTarget } from '@/configuration-workspace'
 import type { DriveFocusTarget, MemoryFocusTarget, TableFocusTarget } from '@/memory-workspace'
 import type { PrimarySection } from '@/primary-navigation'
 import type { ScriptsFocusTarget } from '@/scripts-workspace'
@@ -250,9 +251,12 @@ const ConfigurationSection = memo(function ConfigurationSection({
   cloudSkillsEnabled,
   isSiteAdmin,
   projects,
+  projectDetails,
   machines,
   allSessions,
   eventsBySession,
+  focusTarget,
+  onOpenSession,
   onSystemSettingsChanged,
   onCloudSkillsChanged,
   onDirtyChange,
@@ -263,9 +267,12 @@ const ConfigurationSection = memo(function ConfigurationSection({
   cloudSkillsEnabled: boolean
   isSiteAdmin: boolean
   projects: Project[]
+  projectDetails: Record<string, ProjectDetail>
   machines: Machine[]
   allSessions: Session[]
   eventsBySession: Readonly<Record<string, SessionEvent[]>>
+  focusTarget: ConfigurationFocusTarget | null
+  onOpenSession: (sessionId: string) => void
   onSystemSettingsChanged: (settings: SystemSettings) => void
   onCloudSkillsChanged: (skills: CloudSkillSummary[]) => void
   onDirtyChange: (dirty: boolean) => void
@@ -279,6 +286,9 @@ const ConfigurationSection = memo(function ConfigurationSection({
           isAdmin={isSiteAdmin}
           onSystemSettingsChanged={onSystemSettingsChanged}
           projects={projects}
+          projectDetails={projectDetails}
+          focusTarget={focusTarget}
+          onOpenSession={onOpenSession}
           onCloudSkillsChanged={onCloudSkillsChanged}
           onDirtyChange={onDirtyChange}
           active={active}
@@ -476,6 +486,7 @@ export type PrimarySectionsViewProps = {
   setEnrollInitialMode: Dispatch<SetStateAction<'node' | 'k8s-node' | 'cluster'>>
   setScriptRunTitles: Dispatch<SetStateAction<Record<string, string>>>
   scriptsFocusTarget: ScriptsFocusTarget | null
+  configurationFocusTarget: ConfigurationFocusTarget | null
   memoryFocusTarget: MemoryFocusTarget | null
   tableFocusTarget: TableFocusTarget | null
   driveFocusTarget: DriveFocusTarget | null
@@ -535,6 +546,7 @@ export const PrimarySectionsView = memo(function PrimarySectionsView({
   setEnrollInitialMode,
   setScriptRunTitles,
   scriptsFocusTarget,
+  configurationFocusTarget,
   memoryFocusTarget,
   tableFocusTarget,
   driveFocusTarget,
@@ -684,9 +696,12 @@ export const PrimarySectionsView = memo(function PrimarySectionsView({
           cloudSkillsEnabled={cloudSkillsEnabled}
           isSiteAdmin={isSiteAdmin}
           projects={projects}
+          projectDetails={projectDetails}
           machines={machines}
           allSessions={allSessions}
           eventsBySession={eventsBySession}
+          focusTarget={configurationFocusTarget}
+          onOpenSession={handleOpenSessionById}
           onSystemSettingsChanged={onSystemSettingsChanged}
           onCloudSkillsChanged={onCloudSkillsChanged}
           onDirtyChange={onMarkConfigurationDirty}

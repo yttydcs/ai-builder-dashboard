@@ -1754,6 +1754,15 @@ function ConversationInner({
   onFocusSequenceChangeRef.current = onFocusSequenceChange
 
   const items = useMemo(() => transcript(events, session.error, startupError), [events, session.error, startupError])
+  const latestAssistantObjective = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i]
+      if (item.role === 'assistant' && item.text.trim()) {
+        return item.text.trim()
+      }
+    }
+    return ''
+  }, [items])
   const renderedItems = useMemo(() => groupTranscript(items), [items])
   const renderedEntries = useMemo<RenderedEntry[]>(
     () => renderedItems.map((item) => ({ item, ...itemSequenceRange(item) })),
@@ -2308,7 +2317,7 @@ function ConversationInner({
               aria-label="转后台处理"
               title="将当前对话转为后台事项异步推进"
               disabled={effectiveBusy}
-              onClick={() => onHandoffCase()}
+              onClick={() => onHandoffCase(latestAssistantObjective ? { initialObjective: latestAssistantObjective } : undefined)}
             >
               <Briefcase size={14} />
               <span>转后台处理</span>
