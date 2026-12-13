@@ -46,11 +46,13 @@ export interface PlatformStreamOptions {
   onSessionEvents?: (payload: PlatformStreamSessionEvents) => void
   onOverviewChanged?: (payload: PlatformStreamOverviewChanged) => void
   onSessionError?: (payload: PlatformStreamSessionError) => void
+  onDegradedChange?: (ids: string[]) => void
   onAttemptFailed?: () => void
   pingIntervalMs?: number
   webSocketImpl?: WebSocketLikeConstructor
 }
 
+export const MAX_STREAM_SESSIONS = 32
 const WS_OPEN = 1
 const RECONNECT_BASE_MS = 1000
 const RECONNECT_MAX_MS = 15_000
@@ -94,8 +96,10 @@ export function canUsePlatformStreamWebSocket(
 
 function sameSubscriptions(
   aSessions: Record<string, number>,
+  aTokens: Record<string, string>,
   aOverview: boolean,
   bSessions: Record<string, number>,
+  bTokens: Record<string, string>,
   bOverview: boolean,
 ): boolean {
   if (aOverview !== bOverview) return false
@@ -103,7 +107,7 @@ function sameSubscriptions(
   const bKeys = Object.keys(bSessions)
   if (aKeys.length !== bKeys.length) return false
   for (const key of aKeys) {
-    if (!Object.hasOwn(bSessions, key) || aSessions[key] !== bSessions[key]) return false
+    if (!Object.hasOwn(bSessions, key) || aSessions[key] !== bSessions[key] || aTokens[key] !== bTokens[key]) return false
   }
   return true
 }
@@ -119,6 +123,9 @@ export class PlatformStreamClient {
   private connected = false
   private closed = false
   private sessions: Record<string, number> = {}
+  private shareViewTokens: Record<string, string> = {}
+  private lastSentTokens: Record<string, string> = {}
+  private retries = new Map<string, { attempt: number; timer?: ReturnType<typeof setTimeout> }>()
   private overview = true
   private lastSentSessions: Record<string, number> | null = null
   private lastSentOverview: boolean | null = null
@@ -134,13 +141,19 @@ export class PlatformStreamClient {
     return this.connected
   }
 
-  setSubscriptions(sessions: Record<string, number>, overview: boolean): void {
+  setSubscriptions(sessions: Record<string, number>, overview: boolean, shareViewTokens: Record<string, string> = {}): void {
     const next: Record<string, number> = {}
+    let count = 0
     for (const [id, seq] of Object.entries(sessions)) {
       if (id && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
         next[id] = seq
+        if (++count === MAX_STREAM_SESSIONS) break
       }
     }
+    for (const id of this.retries.keys()) {
+      if (!Object.hasOwn(next, id)) this.clearRetry(id)
+    }
+    this.shareViewTokens = shareViewTokens
     this.sessions = next
     this.overview = overview
     if (this.connected && !this.closed) {
@@ -206,6 +219,7 @@ export class PlatformStreamClient {
 
     this.socket = socket
     let receivedReady = false
+    const previousAttempt = this.reconnectAttempt
 
     socket.onopen = () => {
       if (this.closed || this.socket !== socket) {
@@ -226,6 +240,11 @@ export class PlatformStreamClient {
       const frame = raw as Record<string, unknown>
       const type = frame.type
       if (typeof type !== 'string') return
+
+      if (frame.code === 'SUBSCRIPTION_LIMIT') {
+        this.reconnectAttempt = previousAttempt
+        return
+      }
 
       if (type === 'ready') {
         if (frame.protocolVersion !== 1) return
@@ -267,6 +286,7 @@ export class PlatformStreamClient {
             this.lastSentSessions[sessionId] = maxSequence
           }
         }
+        this.clearRetry(sessionId)
         this.options.onSessionEvents?.({ sessionId, events, hasMore })
         if (hasMore && hasSub && maxSequence > prevCursor! && this.connected && !this.closed) {
           this.sendSubscribe(true)
@@ -302,6 +322,11 @@ export class PlatformStreamClient {
         const code = typeof frame.code === 'string' && frame.code ? frame.code : 'STREAM_ERROR'
         const status = typeof frame.status === 'number' && Number.isFinite(frame.status) ? frame.status : 0
         const message = typeof frame.message === 'string' && frame.message ? frame.message : '会话事件流异常，请稍后重试。'
+        if ([401, 403, 404, 410].includes(status) || code === 'SHARE_EXPIRED') {
+          this.clearRetry(sessionId)
+        } else if (Object.hasOwn(this.sessions, sessionId)) {
+          this.scheduleRetry(sessionId)
+        }
         this.options.onSessionError?.({ sessionId, code, status, message })
         return
       }
@@ -315,8 +340,9 @@ export class PlatformStreamClient {
       // onclose handles state transition and reconnect backoff.
     }
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (this.socket !== socket) return
+      if ((event as CloseEvent)?.reason === 'SUBSCRIPTION_LIMIT') this.reconnectAttempt = previousAttempt
       this.socket = null
       this.clearTimers()
       this.lastSentSessions = null
@@ -332,26 +358,55 @@ export class PlatformStreamClient {
     }
   }
 
+  private scheduleRetry(id: string): void {
+    const retry = this.retries.get(id) ?? { attempt: 0 }
+    if (retry.timer !== undefined) return
+    const delay = Math.min(RECONNECT_BASE_MS * 2 ** retry.attempt, RECONNECT_MAX_MS)
+    retry.attempt += 1
+    retry.timer = setTimeout(() => {
+      retry.timer = undefined
+      this.sendSubscribe(true)
+    }, delay)
+    this.retries.set(id, retry)
+    if (retry.attempt === 1) this.options.onDegradedChange?.([...this.retries.keys()])
+  }
+
+  private clearRetry(id: string): void {
+    const retry = this.retries.get(id)
+    if (!retry) return
+    clearTimeout(retry.timer)
+    this.retries.delete(id)
+    this.options.onDegradedChange?.([...this.retries.keys()])
+  }
+
   private sendSubscribe(force: boolean): void {
     const socket = this.socket
     if (!socket || socket.readyState !== WS_OPEN) return
+    // Subscribe replaces the entire set. Keep healthy sessions and respect each retry deadline.
+    const snapshot = { ...this.sessions }
+    const tokens: Record<string, string> = {}
+    for (const id of Object.keys(snapshot)) {
+      if (this.retries.get(id)?.timer !== undefined) delete snapshot[id]
+      else if (this.shareViewTokens[id]) tokens[id] = this.shareViewTokens[id]
+    }
     if (
       !force &&
       this.lastSentSessions !== null &&
       this.lastSentOverview !== null &&
-      sameSubscriptions(this.sessions, this.overview, this.lastSentSessions, this.lastSentOverview)
+      sameSubscriptions(snapshot, tokens, this.overview, this.lastSentSessions, this.lastSentTokens, this.lastSentOverview)
     ) {
       return
     }
-    const snapshot: Record<string, number> = { ...this.sessions }
     try {
       socket.send(
         JSON.stringify({
           type: 'subscribe',
           sessions: snapshot,
+          ...(Object.keys(tokens).length ? { shareViewTokens: tokens } : {}),
           overview: this.overview,
         }),
       )
+      this.lastSentTokens = tokens
       this.lastSentSessions = snapshot
       this.lastSentOverview = this.overview
     } catch {
@@ -386,6 +441,11 @@ export class PlatformStreamClient {
   }
 
   private clearTimers(): void {
+    for (const retry of this.retries.values()) clearTimeout(retry.timer)
+    if (this.retries.size) {
+      this.retries.clear()
+      this.options.onDegradedChange?.([])
+    }
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null

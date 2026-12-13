@@ -379,8 +379,7 @@ export function AutomationConfigAgentModal({
     [selectedCandidate, workspaceId],
   )
 
-  const resolvedProjectId =
-    scope.scope === 'project' && scope.id && selectedWorkspace ? scope.id : undefined
+  const resolvedProjectId = scope.scope === 'project' ? scope.id : undefined
   const resolvedWorkspaceId = selectedWorkspace?.id
   const resolvedCwd = selectedWorkspace?.path || rootCwd
 
@@ -413,6 +412,7 @@ export function AutomationConfigAgentModal({
       cwd: resolvedCwd.trim(),
       title: '自动化配置助手',
       automationScopes: ['automation_config'],
+      automationTargetScope: scope.scope === 'system' ? 'global' : scope.scope,
       autoApprove: true,
     }
 

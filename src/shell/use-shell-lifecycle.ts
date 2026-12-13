@@ -37,24 +37,23 @@ export function useShellSessionSubscriptions({
   const selected = panesOf(active.root).find((pane) => pane.id === active.focusedPaneId)?.resource
   const workspaceSelectedId = selected?.kind === 'session' ? selected.sessionId : null
   const effectiveSelectedSessionId = isPopoutMode ? popoutSessionId : workspaceSelectedId
-  const subscribedIds = useMemo(() => {
-    if (isPopoutMode) return popoutSessionId ? [popoutSessionId] : []
-    return workspace.tabs.flatMap((tab) =>
+  const openSessionIdSet = useMemo(() => {
+    if (isPopoutMode) return new Set(popoutSessionId ? [popoutSessionId] : [])
+    return new Set(workspace.tabs.flatMap((tab) =>
       panesOf(tab.root).flatMap((pane) => (pane.resource.kind === 'session' ? [pane.resource.sessionId] : [])),
-    )
+    ))
   }, [isPopoutMode, popoutSessionId, workspace.tabs])
-  const openSessionIdSet = useMemo(() => new Set(subscribedIds), [subscribedIds])
   openSessionIdSetRef.current = openSessionIdSet
   const readySharedSessionIds = useMemo(
     () => Object.entries(sharedOpenState).filter(([, state]) => state === 'ready').map(([id]) => id),
     [sharedOpenState],
   )
   const pollableSubscribedIds = useMemo(
-    () => subscribedIds.filter((id) => {
+    () => [...openSessionIdSet].filter((id) => {
       const state = sharedOpenState[id]
       return !(typeof state === 'object' && state !== null && 'error' in state)
     }),
-    [subscribedIds, sharedOpenState],
+    [openSessionIdSet, sharedOpenState],
   )
   const pollableSelectedSessionId = effectiveSelectedSessionId && pollableSubscribedIds.includes(effectiveSelectedSessionId)
     ? effectiveSelectedSessionId

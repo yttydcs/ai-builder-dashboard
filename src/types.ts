@@ -643,6 +643,7 @@ type SessionOpenOptions = {
   worktree?: boolean
   autoApprove?: boolean
   automationScopes?: string[]
+  automationTargetScope?: 'personal' | 'project' | 'global'
 }
 export type OpenSession = SessionOpenOptions & { title: string } & (
   { machineId: string; cwd: string; workspaceId?: string } |

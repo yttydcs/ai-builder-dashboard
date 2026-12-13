@@ -320,6 +320,22 @@ describe('PlatformStreamClient', () => {
     expect(MockSocket.instances).toHaveLength(7)
   })
 
+  it('keeps reconnect backoff across ready frames rejected for subscription limits', () => {
+    const client = new PlatformStreamClient('ws://localhost/stream')
+    for (const delay of [1000, 2000, 4000]) {
+      const socket = MockSocket.instances.at(-1)!
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+      socket.receive({ type: 'session_error', sessionId: '', status: 400, code: 'SUBSCRIPTION_LIMIT' })
+      socket.drop()
+      vi.advanceTimersByTime(delay - 1)
+      expect(MockSocket.instances.at(-1)).toBe(socket)
+      vi.advanceTimersByTime(1)
+      expect(MockSocket.instances.at(-1)).not.toBe(socket)
+    }
+    client.close()
+  })
+
   it('safely stays idle when WebSocket is unavailable', () => {
     vi.stubGlobal('WebSocket', undefined)
     const onConnectionChange = vi.fn()
@@ -465,9 +481,59 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
     expect(result.current.events.map((e) => e.sequence)).toEqual([1, 2, 3, 4])
   })
 
+  it('polls only the failed session, retries with backoff and stops polling after WS recovery', async () => {
+    const mock = mockApi()
+    renderHook(() => usePlatform(mock.api, 'a', ['a', 'b']))
+    await act(async () => {})
+    const socket = MockSocket.instances[0]
+    const fail = () => socket.receive({ type: 'session_error', sessionId: 'a', status: 503 })
+    await act(async () => {
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+    })
+    await act(async () => { fail() })
+    expect(mock.events).toHaveBeenCalledExactlyOnceWith('a', 0, expect.any(AbortSignal))
+    act(() => vi.advanceTimersByTime(999))
+    expect(socket.sent).toHaveLength(1)
+    act(() => vi.advanceTimersByTime(1))
+    expect(JSON.parse(socket.sent[1]).sessions).toEqual({ a: 1, b: 0 })
+    act(fail)
+    act(() => vi.advanceTimersByTime(1999))
+    expect(socket.sent).toHaveLength(2)
+    expect(mock.events).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(socket.sent).toHaveLength(3)
+    expect(mock.events).toHaveBeenCalledTimes(2)
+    act(() => socket.receive({ type: 'session_events', sessionId: 'a', events: [makeEvent('a', 3)] }))
+    act(() => vi.advanceTimersByTime(6000))
+    expect(mock.events).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps focused, visible and most recently updated sessions within the 32-slot limit', async () => {
+    const ids = Array.from({ length: 33 }, (_, i) => 's' + i)
+    const mock = mockApi()
+    mock.sessions.mockResolvedValue(ids.map((id, i) => ({ id, updatedAt: new Date(i * 1000).toISOString() })))
+    const { rerender } = renderHook(selected => usePlatform(mock.api, selected, ids, false, ['s1']), { initialProps: 's0' })
+    await act(async () => {})
+    const socket = MockSocket.instances[0]
+    await act(async () => {
+      socket.open()
+      socket.receive({ type: 'ready', protocolVersion: 1 })
+    })
+    const sessions = JSON.parse(socket.sent[0]).sessions
+    expect(Object.keys(sessions)).toHaveLength(32)
+    expect(sessions).toMatchObject({ s0: 0, s1: 0, s32: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(mock.events).toHaveBeenCalledExactlyOnceWith('s2', 0, expect.any(AbortSignal))
+    await act(async () => rerender('s2'))
+    expect(JSON.parse(socket.sent.at(-1)!).sessions).toMatchObject({ s2: 1 })
+    expect(mock.events).toHaveBeenLastCalledWith('s0', 0, expect.any(AbortSignal))
+  })
+
   it('triggers onShareExpired on 403/404 session_error for a shared session and skips WS for legacy credentials', async () => {
     const onShareExpired = vi.fn()
     const mock = mockApi({
+      getShareViewToken: id => id === 'shared_1' ? 'view-ticket' : undefined,
       sessions: vi.fn().mockResolvedValue([
         { id: 'shared_1', ownerId: 'user_other', status: 'idle', updatedAt: '2026-12-10T12:00:00Z' },
       ]) as unknown as PlatformApi['sessions'],
@@ -491,6 +557,7 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
       })
     })
     expect(result.current.events).toHaveLength(1)
+    expect(JSON.parse(socket.sent[0]).shareViewTokens).toEqual({ shared_1: 'view-ticket' })
 
     await act(async () => {
       socket.receive({
@@ -501,6 +568,9 @@ describe('usePlatform WebSocket integration and HTTP fallback', () => {
         message: '分享已失效',
       })
     })
+    act(() => vi.advanceTimersByTime(3000))
+    expect(socket.sent).toHaveLength(1)
+    expect(mock.events).not.toHaveBeenCalled()
     expect(onShareExpired).toHaveBeenCalledWith('shared_1')
     expect(result.current.events).toEqual([])
     expect(result.current.eventError).toBe('分享已失效')

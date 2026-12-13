@@ -4,6 +4,7 @@ import type { PlatformApi } from './api'
 import {
   buildPlatformStreamWsUrl,
   canUsePlatformStreamWebSocket,
+  MAX_STREAM_SESSIONS,
   PlatformStreamClient,
 } from './platform-stream'
 import type { PlatformStreamHint } from './platform-stream'
@@ -106,6 +107,7 @@ export function usePlatform(
   const [overview, setOverview] = useState<OverviewState>({ api: null, epoch: 0, machines: [], sessions: [], error: null, loaded: false })
   const [eventState, setEventState] = useState<EventState>({ api: null, epoch: 0, events: {}, errors: {}, ready: {} })
   const [actionState, setActionState] = useState<ActionState>({ api: null, epoch: 0, busy: {}, errors: {} })
+  const [degradedIds, setDegradedIds] = useState<string[]>([])
   const [wsConnected, setWsConnected] = useState(false)
   const connection = useRef<OverviewConnection | null>(null)
   const eventRuntime = useRef<EventRuntime>({ api: null, epoch: 0, workers: new Map(), cursors: new Map() })
@@ -124,7 +126,7 @@ export function usePlatform(
   const onStreamReconnectRef = useRef(options?.onStreamReconnect)
   onStreamReconnectRef.current = options?.onStreamReconnect
   const readySharedSet = new Set(options?.readySharedSessionIds ?? [])
-  const rawSubscribed = [...new Set(selectedId ? [...visibleSessionIds, selectedId] : visibleSessionIds)].sort()
+  const rawSubscribed = [...new Set(selectedId ? [selectedId, ...visibleSessionIds] : visibleSessionIds)]
   const needsShareGate = Boolean(api && !api.hasLegacyCredential && api.currentUser?.id)
   const overviewReady = overview.api === api && overview.epoch === epoch && overview.loaded
   const collaboratorSessionIds = new Set(
@@ -142,9 +144,17 @@ export function usePlatform(
         return !collaboratorSessionIds.has(id) || readySharedSet.has(id)
       })
     : rawSubscribed
-  const subscribedIds = JSON.stringify(subscribedList)
-  const subscribedListRef = useRef<string[]>(subscribedList)
-  subscribedListRef.current = subscribedList
+  if (subscribedList.length > MAX_STREAM_SESSIONS) {
+    const visible = new Set(foregroundSessionIds)
+    const updated = new Map(overview.sessions.map(session => [session.id, Date.parse(session.updatedAt)]))
+    const priority = (id: string) => id === selectedId ? 2 : visible.has(id) ? 1 : 0
+    subscribedList.sort((a, b) => priority(b) - priority(a) || (updated.get(b) ?? 0) - (updated.get(a) ?? 0))
+  }
+  const streamIds = subscribedList.slice(0, MAX_STREAM_SESSIONS)
+  const streamSubscription = JSON.stringify(streamIds.map(id => [id, api?.getShareViewToken?.(id)]))
+  const pollIds = JSON.stringify(wsConnected
+    ? subscribedList.filter((id, index) => index >= MAX_STREAM_SESSIONS || degradedIds.includes(id))
+    : subscribedList)
   const foregroundIds = JSON.stringify([...new Set(foregroundSessionIds ?? subscribedList)].sort())
   const liveIds = JSON.stringify(overview.api === api && overview.epoch === epoch ? overview.sessions.filter(session => ['running', 'opening'].includes(session.status)).map(session => session.id).sort() : [])
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden')
@@ -376,6 +386,7 @@ export function usePlatform(
       : buildPlatformStreamWsUrl(api.origin)
 
     const client = new PlatformStreamClient(wsUrl, {
+      onDegradedChange: setDegradedIds,
       onConnectionChange(connected) {
         if (streamClientRef.current !== client) return
         wsConnectedRef.current = connected
@@ -445,7 +456,7 @@ export function usePlatform(
         if (runtime.api !== api || runtime.epoch !== epoch) return
         const isShared = sharedSessionIdsRef.current.has(sessionId)
         const shareExpired = status === 410 || code === 'SHARE_EXPIRED' || (isShared && [403, 404].includes(status))
-        const accessLost = shareExpired || [403, 404].includes(status)
+        const accessLost = shareExpired || [401, 403, 404].includes(status)
         if (accessLost) runtime.cursors.delete(sessionId)
         setEventState((current) => {
           if (current.api !== api || current.epoch !== epoch) return current
@@ -462,11 +473,6 @@ export function usePlatform(
       },
     })
 
-    const initialSubscriptions: Record<string, number> = {}
-    for (const id of subscribedListRef.current) {
-      initialSubscriptions[id] = eventRuntime.current.cursors.get(id) ?? 0
-    }
-    client.setSubscriptions(initialSubscriptions, true)
     streamClientRef.current = client
 
     return () => {
@@ -485,11 +491,13 @@ export function usePlatform(
     const client = streamClientRef.current
     if (!client) return
     const nextSessions: Record<string, number> = {}
-    for (const id of JSON.parse(subscribedIds) as string[]) {
+    const tokens: Record<string, string> = {}
+    for (const [id, token] of JSON.parse(streamSubscription) as [string, string | null][]) {
       nextSessions[id] = eventRuntime.current.cursors.get(id) ?? 0
+      if (token) tokens[id] = token
     }
-    client.setSubscriptions(nextSessions, true)
-  }, [subscribedIds, wsEligible])
+    client.setSubscriptions(nextSessions, true, tokens)
+  }, [api, epoch, streamSubscription, wsEligible])
 
   useEffect(() => {
     let runtime = eventRuntime.current
@@ -498,12 +506,12 @@ export function usePlatform(
       runtime = { api, epoch, workers: new Map(), cursors: new Map() }
       eventRuntime.current = runtime
     }
-    if (paused || wsConnected) {
+    if (paused) {
       for (const worker of runtime.workers.values()) { worker.controller.abort(); clearTimeout(worker.timer) }
       runtime.workers.clear()
       return
     }
-    const ids = new Set<string>(JSON.parse(subscribedIds))
+    const ids = new Set<string>(JSON.parse(pollIds))
     for (const [id, worker] of runtime.workers) {
       if (!ids.has(id)) { worker.controller.abort(); clearTimeout(worker.timer); runtime.workers.delete(id) }
     }
@@ -524,7 +532,7 @@ export function usePlatform(
           const hadCursor = runtime.cursors.has(id)
           const page = await api.events(id, runtime.cursors.get(id) ?? 0, worker.controller.signal)
           if (!active()) return
-          runtime.cursors.set(id, page.nextSequence)
+          runtime.cursors.set(id, Math.max(runtime.cursors.get(id) ?? 0, page.nextSequence))
           streamClientRef.current?.updateCursor(id, page.nextSequence)
           failures = 0
           if (page.events.some(event => event.type !== 'status' || event.data?.status !== worker.status)) lastActivity = Date.now()
@@ -555,7 +563,7 @@ export function usePlatform(
           // Local request order avoids comparing clocks on different machines.
           const freshOverview = confirmed && (worker.status === undefined || confirmed.confirmedSessions > (worker.statusOverviewRequest ?? 0))
           const status = freshOverview ? confirmed.sessions.find(session => session.id === id)?.status : worker.status
-          delay = sessionEventPollDelay(page.events.length, polling.current.visible && polling.current.foreground.has(id), status === 'running' || status === 'opening', Date.now() - lastActivity, polling.current.selectedId === id)
+          delay = sessionEventPollDelay(page.events.length, !wsConnectedRef.current && polling.current.visible && polling.current.foreground.has(id), status === 'running' || status === 'opening', Date.now() - lastActivity, polling.current.selectedId === id)
         } catch (error) {
           if (!active()) return
           expedite = false
@@ -599,7 +607,7 @@ export function usePlatform(
         void poll()
       }
     }
-  }, [api, epoch, subscribedIds, paused, wsConnected, wsEligible, refresh])
+  }, [api, epoch, pollIds, paused, wsEligible, refresh])
 
   useEffect(() => {
     if (!pageVisible || paused || wsConnected) return

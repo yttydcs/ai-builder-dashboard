@@ -1023,7 +1023,7 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
     expect(screen.queryByText(/Workspace not found/)).toBeNull()
   })
 
-  it('opens config agent modal from AutomationWorkbench, creates session with automationScopes=["automation_config"], sends initial prompt, and navigates to session', async () => {
+  it.each([true, false])('keeps the project target when launching a config agent (workspace available: %s)', async (withWorkspace) => {
     const sampleProject: Project = {
       id: 'proj_cfg_1',
       name: '配置目标项目',
@@ -1081,7 +1081,7 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
     const createSession = vi.fn(async () => ({
       id: 'sess_cfg_99',
       projectId: 'proj_cfg_1',
-      workspaceId: 'ws_cfg_main',
+      ...(withWorkspace ? { workspaceId: 'ws_cfg_main' } : {}),
       machineId: 'm_cfg_1',
       harnessId: 'codex',
       modelId: 'gpt-5-codex',
@@ -1134,7 +1134,7 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
       })),
       listAutomationDrafts: vi.fn(async () => ({ items: [], nextCursor: '' })),
       listAutomationReleases: vi.fn(async () => ({ items: [], nextCursor: '' })),
-      listWorkspaces: vi.fn(async () => projectWorkspaces),
+      listWorkspaces: vi.fn(async () => withWorkspace ? projectWorkspaces : []),
       createSession,
       sendMessage,
     } as unknown as PlatformApi
@@ -1167,7 +1167,7 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
     await waitFor(() => expect(mockApi.listWorkspaces).toHaveBeenCalledWith({ projectId: 'proj_cfg_1' }, expect.any(AbortSignal)))
 
     fireEvent.click(screen.getByRole('button', { name: '用 Agent 对话配置' }))
-    expect(await screen.findByText(/工作区：配置项目主工作区/)).toBeTruthy()
+    expect(await screen.findByText(withWorkspace ? /工作区：配置项目主工作区/ : '工作目录：/srv/work')).toBeTruthy()
     await waitFor(() =>
       expect(mockApi.discoverAutomation).toHaveBeenCalledWith(
         expect.objectContaining({ scope: 'project', scopeId: 'proj_cfg_1', kind: 'models' }),
@@ -1183,11 +1183,12 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
     await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1))
     expect(createSession).toHaveBeenCalledWith({
       projectId: 'proj_cfg_1',
-      workspaceId: 'ws_cfg_main',
+      automationTargetScope: 'project',
+      ...(withWorkspace ? { workspaceId: 'ws_cfg_main' } : {}),
       machineId: 'm_cfg_1',
       harnessId: 'codex',
       modelId: 'gpt-5-codex',
-      cwd: '/srv/work/proj_cfg_1',
+      cwd: withWorkspace ? '/srv/work/proj_cfg_1' : '/srv/work',
       title: '自动化配置助手',
       automationScopes: ['automation_config'],
       autoApprove: true,
@@ -1203,7 +1204,7 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
     expect(onOpenSession).toHaveBeenCalledWith('sess_cfg_99')
   })
 
-  it('supports personal-scope config agent session with api.machines fallback, optional empty model, and hides entry for legacy credentials', async () => {
+  it.each(['personal', 'global'])('launches a %s config agent from an authorized directory', async (target) => {
     const legacyApi = {
       hasLegacyCredential: true,
       discoverAutomation: vi.fn(),
@@ -1276,10 +1277,17 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
 
     render(
       <ToastProvider>
-        <AutomationWorkbench api={mockApi} active={true} onOpenSession={onOpenSession} />
+        <AutomationWorkbench api={mockApi} active={true} isAdmin={target === 'global'} onOpenSession={onOpenSession} />
       </ToastProvider>,
     )
 
+    fireEvent.click(screen.getByRole('combobox', { name: '配置作用域' }))
+    if (target === 'global') {
+      fireEvent.click(await screen.findByRole('option', { name: '系统全局' }))
+    } else {
+      expect(screen.queryByRole('option', { name: '系统全局' })).toBeNull()
+      fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' })
+    }
     fireEvent.click(screen.getByRole('button', { name: '用 Agent 对话配置' }))
     expect(await screen.findByText('工作目录：/srv/personal')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('配置需求描述'), { target: { value: '' } })
@@ -1287,6 +1295,7 @@ describe('Day-1 Automation UX: builtin templates, quick run, rich discover attri
 
     await waitFor(() => expect(createSession).toHaveBeenCalledTimes(1))
     expect(createSession).toHaveBeenCalledWith({
+      automationTargetScope: target,
       machineId: 'm_personal',
       harnessId: 'antigravity',
       cwd: '/srv/personal',
