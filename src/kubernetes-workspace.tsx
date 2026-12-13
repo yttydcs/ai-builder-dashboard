@@ -82,7 +82,6 @@ function LazyBranch({
     <NavTreeItem
       emphasis={root ? 'root' : 'default'}
       label={label}
-      tooltip={label}
       icon={icon}
       selected={selected}
       onSelect={() => open(resource)}
@@ -195,6 +194,7 @@ export function ClusterBranch({ remote, device, selected, search = '', open, dra
       suffix={
         <ActionMenu
           label={`${device.name} 集群操作`}
+          showTooltip={false}
           items={[
             { id: 'settings', label: '连接设置', icon: <Settings2 size={13} />, onSelect: () => remote.configure(device) },
             ...remoteOpenItems({ kind: 'kubernetes', deviceId: device.id }, open),
@@ -251,11 +251,6 @@ export function WorkloadRow({ remote, device, workload, selected, open, drag, tr
       nodeKey={`workload:${workload.uid}`}
       label={workload.name}
       ariaLabel={workload.name}
-      tooltip={
-        replicasMeaningful
-          ? `${workload.kind} · ${workload.name} · ${workload.desiredReplicas === 0 ? '已缩容为 0' : `${workload.readyReplicas}/${workload.desiredReplicas} 就绪`}`
-          : `${workload.kind} · ${workload.name}`
-      }
       icon={<Layers size={14} aria-hidden="true" />}
       selected={isSelected}
       onSelect={() => open(resource)}
@@ -284,7 +279,7 @@ export function WorkloadRow({ remote, device, workload, selected, open, drag, tr
           <span className="nav-tree-count">{workload.kind}</span>
         )
       }
-      actions={<ActionMenu label={`${workload.name} 工作负载操作`} items={actions} />}
+      actions={<ActionMenu label={`${workload.name} 工作负载操作`} showTooltip={false} items={actions} />}
       afterGroup={
         action ? (
           <EnsureToastProvider>
@@ -322,7 +317,6 @@ function PodRow({ remote, device, pod, selected, open }: { remote: RemoteWorkspa
       nodeKey={`pod:${pod.uid}`}
       label={pod.name}
       ariaLabel={pod.name}
-      tooltip={`${pod.name} · ${pod.phase} · ${pod.readyContainers}/${pod.totalContainers} 就绪`}
       icon={<Box size={14} aria-hidden="true" />}
       expandable
       expanded={expanded}
@@ -371,7 +365,6 @@ function ContainerRow({ remote, device, pod, container, selected, open }: { remo
       nodeKey={`container:${pod.uid}:${container.name}`}
       label={container.name}
       ariaLabel={container.name}
-      tooltip={`查看 ${container.name} 日志 · ${container.state}${container.reason ? ` · ${container.reason}` : ''}`}
       icon={<Box size={13} aria-hidden="true" />}
       disabled={busy}
       onSelect={() => void start(true)}
@@ -382,6 +375,7 @@ function ContainerRow({ remote, device, pod, container, selected, open }: { remo
       actions={
         <ActionMenu
           label={`${container.name} 容器操作`}
+          showTooltip={false}
           items={[
             { id: 'logs', label: '日志', icon: <FileText size={13} />, disabled: busy, onSelect: () => void start(true) },
             { id: 'terminal', label: '终端（/bin/sh）', icon: <SquareTerminal size={13} />, disabled: busy || !running, onSelect: () => void start(false) },
@@ -399,11 +393,10 @@ function ContainerRow({ remote, device, pod, container, selected, open }: { remo
             nodeKey={`kube-session:${session.id}`}
             label={remoteSessionLabel(session)}
             ariaLabel={`${remoteSessionLabel(session)} · ${session.title} · ${session.id}`}
-            tooltip={session.title}
             icon={session.kind === 'kubernetes_logs' ? <FileText size={12} aria-hidden="true" /> : <SquareTerminal size={12} aria-hidden="true" />}
             selected={isSelected}
             onSelect={() => open(resource)}
-            actions={<RemoteSessionActions remote={remote} session={session} label={`${session.title} 操作`} items={remoteOpenItems(resource, open)} />}
+            actions={<RemoteSessionActions remote={remote} session={session} label={`${session.title} 操作`} showTooltip={false} items={remoteOpenItems(resource, open)} />}
           />
         )
       })}

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ActionMenu, Modal, Status, Tooltip, useFloatingPosition } from './ui'
+import { ActionMenu, ContextMenu, Modal, Status, Tooltip, useFloatingPosition } from './ui'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -330,5 +330,66 @@ describe('Modal focus', () => {
     fireEvent.pointerUp(btn)
     fireEvent.click(btn)
     expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('suppresses trigger hover tooltips on ActionMenu when showTooltip is false', () => {
+    render(<ActionMenu label="侧栏操作" title="侧栏操作" showTooltip={false} items={[{ id: 'open', label: '打开', onSelect: vi.fn() }]} />)
+    const trigger = screen.getByRole('button', { name: '侧栏操作' })
+    expect(trigger.getAttribute('title')).toBeNull()
+    expect(trigger.getAttribute('data-tooltip')).toBeNull()
+    fireEvent.mouseEnter(trigger)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('clamps ContextMenu within viewport edges and dismisses on scroll, Escape, and outside click', () => {
+    const onClose = vi.fn()
+    const onSelect = vi.fn()
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 300 })
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'menu') {
+        return { left: 0, top: 0, right: 200, bottom: 160, width: 200, height: 160, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+      }
+      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+    })
+
+    try {
+      const view = render(
+        <ContextMenu
+          open
+          x={390}
+          y={290}
+          label="右键菜单"
+          items={[{ id: 'a', label: '操作 A', onSelect }]}
+          onClose={onClose}
+        />,
+      )
+      const menu = screen.getByRole('menu', { name: '右键菜单' })
+      // Flipped/clamped inside 400x300 viewport with 8px edge margin: left <= 400 - 8 - 200 = 192, top <= 300 - 8 - 160 = 132
+      expect(Number.parseFloat(menu.style.left)).toBeLessThanOrEqual(192)
+      expect(Number.parseFloat(menu.style.left)).toBeGreaterThanOrEqual(8)
+      expect(Number.parseFloat(menu.style.top)).toBeLessThanOrEqual(132)
+      expect(Number.parseFloat(menu.style.top)).toBeGreaterThanOrEqual(8)
+
+      // Scroll outside closes menu
+      fireEvent.scroll(window)
+      expect(onClose).toHaveBeenCalledTimes(1)
+
+      // Escape closes menu
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(2)
+
+      // Selecting item invokes onSelect and closes menu
+      fireEvent.click(screen.getByRole('menuitem', { name: '操作 A' }))
+      expect(onSelect).toHaveBeenCalledOnce()
+      expect(onClose).toHaveBeenCalledTimes(3)
+      view.unmount()
+    } finally {
+      rectSpy.mockRestore()
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
   })
 })

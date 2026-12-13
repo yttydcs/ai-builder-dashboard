@@ -3,7 +3,7 @@ import { Boxes, Plus, Settings2, SquareTerminal } from 'lucide-react'
 import type { DeviceProfile } from './device-resource-contract'
 import { remoteQueryKey } from './use-remote-workspace'
 import type { RemoteWorkspace } from './use-remote-workspace'
-import { ActionMenu, Button, Tooltip } from './ui'
+import { ActionMenu, Button } from './ui'
 import type { Resource } from './workspace-state'
 import { ClusterBranch, remoteOpenItems } from './kubernetes-workspace'
 import type { RemoteDrag, RemoteOpen } from './kubernetes-workspace'
@@ -47,28 +47,26 @@ export function RemoteResourceTree({ remote, selected, open, drag, search = '', 
       ) : null}
       {devices.map(device => collapsed ? (
         device.type === 'kubernetes' ? (
-          <Tooltip key={device.id} side="right" content={`${device.name} · Kubernetes 集群`}>
-            <button
-              type="button"
-              className={`rail-collapsed-icon${selected?.kind === 'kubernetes' && selected.deviceId === device.id ? ' resource-selected' : ''}`}
-              aria-label={device.name}
-              aria-current={selected?.kind === 'kubernetes' && selected.deviceId === device.id ? 'page' : undefined}
-              onClick={() => open({ kind: 'kubernetes', deviceId: device.id })}
-            >
-              <Boxes size={16} aria-hidden="true" />
-            </button>
-          </Tooltip>
+          <button
+            key={device.id}
+            type="button"
+            className={`rail-collapsed-icon${selected?.kind === 'kubernetes' && selected.deviceId === device.id ? ' resource-selected' : ''}`}
+            aria-label={device.name}
+            aria-current={selected?.kind === 'kubernetes' && selected.deviceId === device.id ? 'page' : undefined}
+            onClick={() => open({ kind: 'kubernetes', deviceId: device.id })}
+          >
+            <Boxes size={16} aria-hidden="true" />
+          </button>
         ) : (
-          <Tooltip key={device.id} side="right" content={`${device.name} · SSH`}>
-            <button
-              type="button"
-              className="rail-collapsed-icon"
-              aria-label={`展开 ${device.name}`}
-              onClick={expand}
-            >
-              <SquareTerminal size={16} aria-hidden="true" />
-            </button>
-          </Tooltip>
+          <button
+            key={device.id}
+            type="button"
+            className="rail-collapsed-icon"
+            aria-label={`展开 ${device.name}`}
+            onClick={expand}
+          >
+            <SquareTerminal size={16} aria-hidden="true" />
+          </button>
         )
       ) : device.type === 'ssh' ? (
         <SshBranch key={device.id} remote={remote} device={device} selected={selected} open={open} drag={drag} search={query} />
@@ -118,7 +116,6 @@ function SshBranch({ remote, device, selected, open, drag, search }: {
       nodeKey={`ssh:${device.id}`}
       emphasis="root"
       label={device.name}
-      tooltip={`${device.name} · SSH`}
       icon={<SquareTerminal size={16} aria-hidden="true" />}
       expandable
       expanded={isExpanded}
@@ -126,11 +123,12 @@ function SshBranch({ remote, device, selected, open, drag, search }: {
       onToggle={() => setExpanded(value => !value)}
       actions={
         <>
-          <Button variant="quiet" className="icon-button" aria-label={`${device.name} 新建终端`} title="新建终端" disabled={busy} onClick={() => void start()}>
+          <Button variant="quiet" className="icon-button" aria-label={`${device.name} 新建终端`} disabled={busy} onClick={() => void start()}>
             <Plus size={14} aria-hidden="true" />
           </Button>
           <ActionMenu
             label={`${device.name} SSH 操作`}
+            showTooltip={false}
             items={[{ id: 'settings', label: '连接设置', icon: <Settings2 size={13} />, onSelect: () => remote.configure(device) }]}
           />
         </>
@@ -145,7 +143,6 @@ function SshBranch({ remote, device, selected, open, drag, search }: {
             nodeKey={`terminal:${session.id}`}
             label={remoteSessionLabel(session)}
             ariaLabel={`${remoteSessionLabel(session)} · ${session.title} · ${session.id}`}
-            tooltip={`${session.title} · ${session.status}`}
             icon={<SquareTerminal size={13} aria-hidden="true" />}
             selected={selected?.kind === 'terminal' && selected.sessionId === session.id}
             onSelect={() => open(resource)}
@@ -158,7 +155,7 @@ function SshBranch({ remote, device, selected, open, drag, search }: {
                 aria-label={session.status === 'active' ? '已连接' : session.status === 'connecting' ? '连接中' : session.status === 'closed' ? '已结束' : '连接失败'}
               />
             }
-            actions={<RemoteSessionActions remote={remote} session={session} label={`${session.title} 操作`} items={remoteOpenItems(resource, open)} />}
+            actions={<RemoteSessionActions remote={remote} session={session} label={`${session.title} 操作`} showTooltip={false} items={remoteOpenItems(resource, open)} />}
           />
         )
       })}

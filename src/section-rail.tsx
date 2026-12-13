@@ -8,7 +8,7 @@ import type {
   RefObject,
 } from 'react'
 import { PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
-import { Button, Tooltip } from './ui'
+import { Button } from './ui'
 
 export const RAIL_MIN_WIDTH = 220
 export const RAIL_MAX_WIDTH = 420
@@ -180,17 +180,15 @@ export function RailSearch({
         }}
       />
       {value.length > 0 ? (
-        <Tooltip content={clearLabel}>
-          <button
-            type="button"
-            className="rail-search-clear"
-            aria-label={clearLabel}
-            disabled={disabled}
-            onClick={clear}
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className="rail-search-clear"
+          aria-label={clearLabel}
+          disabled={disabled}
+          onClick={clear}
+        >
+          <X size={13} aria-hidden="true" />
+        </button>
       ) : null}
     </div>
   )
@@ -265,7 +263,6 @@ export function SectionRail({
             variant="quiet"
             className="icon-button rail-collapse"
             aria-label={collapsed ? expandLabel : collapseText}
-            title={collapsed ? expandLabel : collapseText}
             onClick={onToggleCollapse}
           >
             {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}

@@ -4,6 +4,7 @@ import { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, Session } from './types'
 import type { Resource } from './workspace-state'
 import { groupSessionTree, WorkspaceRail } from './workspace-rail'
+import { GlobalTitleTooltipBridge } from './ui'
 
 const capabilities = { prompt: true, interrupt: true, permissions: true, resume: true, steer: false, inspect: true }
 const api = new PlatformApi('https://controller.example', 'test-owner-token')
@@ -251,7 +252,9 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(second.getAttribute('aria-current')).toBe('page')
     expect(second.className).toContain('resource-selected')
     expect(second.getAttribute('title')).toBeNull()
-    expect(second.getAttribute('data-tooltip')).toContain('打开机器详情')
+    expect(second.getAttribute('data-tooltip')).toBeNull()
+    fireEvent.mouseEnter(second)
+    expect(screen.queryByRole('tooltip')).toBeNull()
     fireEvent.click(second)
     expect(current.onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'machine', machineId: secondMachine.id })
     view.rerender(<WorkspaceRail {...current} collapsed selected={{ kind: 'machine', machineId: firstMachine.id }} />)
@@ -363,7 +366,7 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.getByText('工作区同步异常，显示内容可能不是最新。')).toBeTruthy()
     const firstLink = screen.getByRole('button', { name: firstSession.title })
     expect(firstLink.getAttribute('title')).toBeNull()
-    expect(firstLink.getAttribute('data-tooltip')).toContain('Codex CLI')
+    expect(firstLink.getAttribute('data-tooltip')).toBeNull()
 
     const input = screen.getByLabelText('搜索工作区')
     fireEvent.change(input, { target: { value: 'Prod Box' } })
@@ -465,8 +468,9 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(machineFilter.getAttribute('aria-pressed')).toBe('true')
     expect(archivedFilter.getAttribute('aria-pressed')).toBe('true')
     expect(projectFilter.getAttribute('title')).toBeNull()
+    expect(projectFilter.getAttribute('data-tooltip')).toBeNull()
     fireEvent.mouseEnter(projectFilter)
-    expect((await screen.findByRole('tooltip')).textContent).toBe('项目 · 点击隐藏')
+    expect(screen.queryByRole('tooltip')).toBeNull()
     fireEvent.mouseLeave(projectFilter)
 
     // All 3 categories coexist in one unified tree without duplicating sessions
@@ -854,5 +858,186 @@ describe('workspace resource rail accessibility, permanent search and navigation
     // Agent whose activeSessionStatus === 'hibernated' also shows 休眠 tag
     const sleepBtn = screen.getByRole('button', { name: '休眠自愈专家' })
     expect(sleepBtn.textContent).toContain('休眠')
+  })
+
+  it('never renders hover tooltips or native title attributes anywhere in the sidebar, even with GlobalTitleTooltipBridge mounted', () => {
+    const archivedSession: Session = { ...firstSession, id: 'session-arch', title: '归档旧会话', archivedAt: '2026-11-30T08:00:00Z' }
+    const agent: ResidentAgent = {
+      id: 'agt-personal',
+      scope: 'personal',
+      ownerId: 'user-1',
+      name: '个人常驻助手',
+      roleKind: 'specialist',
+      enabled: true,
+      sortOrder: 0,
+      epoch: 1,
+      activeSessionId: firstSession.id,
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+    const { container } = render(
+      <>
+        <GlobalTitleTooltipBridge />
+        <WorkspaceRail
+          {...props()}
+          sessions={[firstSession, secondSession, archivedSession]}
+          residentAgents={[agent]}
+          onOpenResidentAgent={vi.fn()}
+          onCreateResidentAgent={vi.fn()}
+          onEditResidentAgent={vi.fn()}
+        />
+      </>,
+    )
+
+    expect(container.querySelector('[title]')).toBeNull()
+    expect(container.querySelector('[data-tooltip]')).toBeNull()
+
+    const hoverTargets = [
+      screen.getByRole('button', { name: '新建对话' }),
+      screen.getByRole('button', { name: '展示项目' }),
+      screen.getByRole('button', { name: '展示机器' }),
+      screen.getByRole('button', { name: '展示归档' }),
+      screen.getByRole('button', { name: '新建项目' }),
+      screen.getByRole('button', { name: project.name }),
+      screen.getByRole('button', { name: firstMachine.name }),
+      screen.getByRole('button', { name: secondSession.title }),
+      screen.getByRole('button', { name: '个人常驻助手' }),
+      screen.getByRole('button', { name: '个人常驻助手 操作' }),
+      screen.getByRole('button', { name: `${secondSession.title} 打开方式` }),
+      screen.getByRole('button', { name: '收起工作区导航' }),
+    ]
+
+    for (const target of hoverTargets) {
+      fireEvent.mouseOver(target)
+      fireEvent.mouseEnter(target)
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      fireEvent.mouseLeave(target)
+    }
+  })
+
+  it('opens viewport-clamped context menus on right-click for sessions, projects, resident agents, and machines and closes on Esc or outside click', async () => {
+    const current = props()
+    const onArchiveSession = vi.fn()
+    const onUnarchiveSession = vi.fn()
+    const onDeleteSession = vi.fn()
+    const onOpenResidentAgent = vi.fn()
+    const onEditResidentAgent = vi.fn()
+    const onRolloverResidentAgent = vi.fn()
+    const onToggleResidentAgentEnabled = vi.fn()
+    const onDeleteResidentAgent = vi.fn()
+
+    const projectSession: Session = { ...firstSession, id: 'sess-proj', projectId: project.id, title: '项目研发会话' }
+    const archivedSession: Session = { ...firstSession, id: 'sess-arch', title: '已归档会话', archivedAt: '2026-11-30T08:00:00Z' }
+    const offlineMachine: Machine = { ...secondMachine, id: 'machine-offline', name: '离线服务器 C', online: false }
+    const agent: ResidentAgent = {
+      id: 'agt-router',
+      scope: 'project',
+      projectId: project.id,
+      ownerId: 'user-1',
+      name: '值班 Router',
+      roleKind: 'router',
+      enabled: true,
+      sortOrder: 0,
+      epoch: 1,
+      activeSessionId: 'sess-agent',
+      createdAt: '2026-12-07T00:00:00Z',
+      updatedAt: '2026-12-07T00:00:00Z',
+    }
+
+    render(
+      <WorkspaceRail
+        {...current}
+        machines={[firstMachine, offlineMachine]}
+        sessions={[projectSession, secondSession, archivedSession]}
+        residentAgents={[agent]}
+        onArchiveSession={onArchiveSession}
+        onUnarchiveSession={onUnarchiveSession}
+        onDeleteSession={onDeleteSession}
+        onOpenResidentAgent={onOpenResidentAgent}
+        onEditResidentAgent={onEditResidentAgent}
+        onRolloverResidentAgent={onRolloverResidentAgent}
+        onToggleResidentAgentEnabled={onToggleResidentAgentEnabled}
+        onDeleteResidentAgent={onDeleteResidentAgent}
+      />,
+    )
+
+    // 1. Active session right-click: split open, popout, archive (preventing native menu)
+    const sessionRow = screen.getByRole('button', { name: projectSession.title }).closest('.nav-tree-row')!
+    const ctxEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 })
+    sessionRow.dispatchEvent(ctxEvent)
+    expect(ctxEvent.defaultPrevented).toBe(true)
+
+    const sessionMenu = await screen.findByRole('menu', { name: `${projectSession.title} 操作` })
+    expect(within(sessionMenu).getByRole('menuitem', { name: '在独立窗口打开' })).toBeTruthy()
+    expect(within(sessionMenu).getByRole('menuitem', { name: '归档对话' })).toBeTruthy()
+
+    // Open submenu -> 在右侧打开
+    fireEvent.mouseEnter(within(sessionMenu).getByRole('menuitem', { name: '分屏打开' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在右侧打开' }))
+    expect(current.onOpen).toHaveBeenCalledWith({ kind: 'session', sessionId: projectSession.id }, 'right')
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // Re-open session context menu -> archive
+    fireEvent.contextMenu(sessionRow, { clientX: 120, clientY: 160 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '归档对话' }))
+    expect(onArchiveSession).toHaveBeenCalledExactlyOnceWith(projectSession)
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // Archived session right-click -> 取消归档 & 永久删除
+    fireEvent.click(screen.getByRole('button', { name: /已归档/ }))
+    const archivedRow = screen.getByRole('button', { name: archivedSession.title }).closest('.nav-tree-row')!
+    fireEvent.contextMenu(archivedRow, { clientX: 120, clientY: 220 })
+    expect(await screen.findByRole('menuitem', { name: '取消归档' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('menuitem', { name: '永久删除' }))
+    expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith(archivedSession)
+
+    // 2. Project right-click: 新建对话, 打开项目概览, 收起/展开项目列表
+    const projectRow = screen.getByRole('button', { name: project.name }).closest('.nav-tree-row')!
+    fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
+    const projectMenu = await screen.findByRole('menu', { name: `${project.name} 操作` })
+    expect(within(projectMenu).getByRole('menuitem', { name: '打开项目概览' })).toBeTruthy()
+    expect(within(projectMenu).getByRole('menuitem', { name: '收起项目列表' })).toBeTruthy()
+    fireEvent.click(within(projectMenu).getByRole('menuitem', { name: '新建对话' }))
+    expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'new', projectId: project.id })
+
+    fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '收起项目列表' }))
+    expect(screen.queryByRole('button', { name: projectSession.title })).toBeNull()
+    fireEvent.contextMenu(projectRow, { clientX: 100, clientY: 80 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '展开项目列表' }))
+    expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
+
+    // 3. Resident Agent right-click shares ActionMenu items (open, split, edit, rollover, toggle, delete)
+    const agentRow = screen.getByRole('button', { name: agent.name }).closest('.nav-tree-row')!
+    fireEvent.contextMenu(agentRow, { clientX: 110, clientY: 140 })
+    const agentMenu = await screen.findByRole('menu', { name: `${agent.name} 操作` })
+    expect(within(agentMenu).getByRole('menuitem', { name: '打开对话' })).toBeTruthy()
+    expect(within(agentMenu).getByRole('menuitem', { name: '配置职责与值班' })).toBeTruthy()
+    expect(within(agentMenu).getByRole('menuitem', { name: '换新上下文' })).toBeTruthy()
+    expect(within(agentMenu).getByRole('menuitem', { name: '暂停自动唤醒' })).toBeTruthy()
+    expect(within(agentMenu).getByRole('menuitem', { name: '移除常驻职责' })).toBeTruthy()
+    fireEvent.click(within(agentMenu).getByRole('menuitem', { name: '暂停自动唤醒' }))
+    expect(onToggleResidentAgentEnabled).toHaveBeenCalledExactlyOnceWith(agent, false)
+
+    // 4. Machine right-click: 查看机器详情 & 在此机器新建对话 (disabled when offline)
+    const onlineMachineRow = screen.getByRole('button', { name: firstMachine.name }).closest('.nav-tree-row')!
+    fireEvent.contextMenu(onlineMachineRow, { clientX: 90, clientY: 200 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在此机器新建对话' }))
+    expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'new', machineId: firstMachine.id })
+
+    const offlineMachineRow = screen.getByRole('button', { name: offlineMachine.name }).closest('.nav-tree-row')!
+    fireEvent.contextMenu(offlineMachineRow, { clientX: 90, clientY: 260 })
+    const offlineNewBtn = (await screen.findByRole('menuitem', { name: '在此机器新建对话' })) as HTMLButtonElement
+    expect(offlineNewBtn.disabled).toBe(true)
+
+    // Escape closes context menu
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // Outside pointerdown closes context menu
+    fireEvent.contextMenu(onlineMachineRow, { clientX: 90, clientY: 200 })
+    expect(await screen.findByRole('menu', { name: `${firstMachine.name} 操作` })).toBeTruthy()
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 })

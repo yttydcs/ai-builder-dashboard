@@ -1192,42 +1192,36 @@ function ScriptsWorkspaceInner({
 
   const collapsedRail = (
     <>
-      <Tooltip side="right" content="展开并搜索脚本">
-        <button
-          type="button"
-          className="rail-collapsed-icon"
-          aria-label="展开并搜索脚本"
-          onClick={() => {
-            pendingSearchFocusRef.current = true
-            setRailCollapsed(false)
-          }}
-        >
-          <Search size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className="rail-collapsed-icon"
+        aria-label="展开并搜索脚本"
+        onClick={() => {
+          pendingSearchFocusRef.current = true
+          setRailCollapsed(false)
+        }}
+      >
+        <Search size={16} aria-hidden="true" />
+      </button>
       <div className="rail-collapsed-divider" aria-hidden="true" />
-      <Tooltip side="right" content="个人脚本">
-        <button
-          type="button"
-          className={`rail-collapsed-icon${selection.kind === 'personal' ? ' resource-selected' : ''}`}
-          aria-label="个人脚本"
-          aria-current={selection.kind === 'personal' ? 'page' : undefined}
-          onClick={() => requestSelection({ kind: 'personal' })}
-        >
-          <FileCode2 size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip side="right" content="项目脚本">
-        <button
-          type="button"
-          className={`rail-collapsed-icon${selection.kind === 'project' ? ' resource-selected' : ''}`}
-          aria-label="项目脚本"
-          aria-current={selection.kind === 'project' ? 'page' : undefined}
-          onClick={() => requestSelection({ kind: 'project', ...(projects[0] ? { projectId: projects[0].id } : {}) })}
-        >
-          <FolderKanban size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className={`rail-collapsed-icon${selection.kind === 'personal' ? ' resource-selected' : ''}`}
+        aria-label="个人脚本"
+        aria-current={selection.kind === 'personal' ? 'page' : undefined}
+        onClick={() => requestSelection({ kind: 'personal' })}
+      >
+        <FileCode2 size={16} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={`rail-collapsed-icon${selection.kind === 'project' ? ' resource-selected' : ''}`}
+        aria-label="项目脚本"
+        aria-current={selection.kind === 'project' ? 'page' : undefined}
+        onClick={() => requestSelection({ kind: 'project', ...(projects[0] ? { projectId: projects[0].id } : {}) })}
+      >
+        <FolderKanban size={16} aria-hidden="true" />
+      </button>
     </>
   )
 
@@ -1268,20 +1262,18 @@ function ScriptsWorkspaceInner({
             selected={selection.kind === 'personal' && !selection.scriptId}
             actions={
               api ? (
-                <Tooltip content="新建个人脚本">
-                  <UIButton
-                    variant="ghost"
-                    size="icon-sm"
-                    className="icon-button"
-                    aria-label="新建个人脚本"
-                    onClick={() => {
-                      setDrawer(false)
-                      setCreateTarget({ scope: 'personal', label: '个人脚本' })
-                    }}
-                  >
-                    <Plus size={13} />
-                  </UIButton>
-                </Tooltip>
+                <UIButton
+                  variant="ghost"
+                  size="icon-sm"
+                  className="icon-button"
+                  aria-label="新建个人脚本"
+                  onClick={() => {
+                    setDrawer(false)
+                    setCreateTarget({ scope: 'personal', label: '个人脚本' })
+                  }}
+                >
+                  <Plus size={13} />
+                </UIButton>
               ) : undefined
             }
             onSelect={() => requestSelection({ kind: 'personal' })}
@@ -1291,11 +1283,6 @@ function ScriptsWorkspaceInner({
                 key={script.id}
                 nodeKey={`script:${script.id}`}
                 label={script.name}
-                tooltip={
-                  script.casePurpose
-                    ? `${script.name} · ${scriptRuntimeLabels[script.runtime]} · ${scriptCasePurposeShortLabels[script.casePurpose]}`
-                    : `${script.name} · ${scriptRuntimeLabels[script.runtime]}`
-                }
                 icon={<Terminal size={13} aria-hidden="true" />}
                 selected={selection.scriptId === script.id}
                 meta={
@@ -1342,7 +1329,6 @@ function ScriptsWorkspaceInner({
                   key={project.id}
                   nodeKey={`scripts:project:${project.id}`}
                   label={project.name}
-                  tooltip={project.name}
                   icon={<Terminal size={14} aria-hidden="true" />}
                   expandable={projScripts.length > 0}
                   expanded={hasQuery || expanded}
@@ -1351,20 +1337,18 @@ function ScriptsWorkspaceInner({
                   selected={selection.kind === 'project' && selection.projectId === project.id && !selection.scriptId}
                   actions={
                     canCreateProj ? (
-                      <Tooltip content={`在「${project.name}」新建脚本`}>
-                        <UIButton
-                          variant="ghost"
-                          size="icon-sm"
-                          className="icon-button"
-                          aria-label={`在项目 ${project.name} 新建脚本`}
-                          onClick={() => {
-                            setDrawer(false)
-                            setCreateTarget({ scope: 'project', projectId: project.id, label: project.name })
-                          }}
-                        >
-                          <Plus size={13} />
-                        </UIButton>
-                      </Tooltip>
+                      <UIButton
+                        variant="ghost"
+                        size="icon-sm"
+                        className="icon-button"
+                        aria-label={`在项目 ${project.name} 新建脚本`}
+                        onClick={() => {
+                          setDrawer(false)
+                          setCreateTarget({ scope: 'project', projectId: project.id, label: project.name })
+                        }}
+                      >
+                        <Plus size={13} />
+                      </UIButton>
                     ) : undefined
                   }
                   onSelect={() => requestSelection({ kind: 'project', projectId: project.id })}
@@ -1374,11 +1358,6 @@ function ScriptsWorkspaceInner({
                       key={script.id}
                       nodeKey={`script:${script.id}`}
                       label={script.name}
-                      tooltip={
-                        script.casePurpose
-                          ? `${script.name} · ${scriptRuntimeLabels[script.runtime]} · ${scriptCasePurposeShortLabels[script.casePurpose]}`
-                          : `${script.name} · ${scriptRuntimeLabels[script.runtime]}`
-                      }
                       icon={<FileCode2 size={13} aria-hidden="true" />}
                       selected={selection.scriptId === script.id}
                       meta={

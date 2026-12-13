@@ -397,7 +397,7 @@ export type ActionMenuItem = {
   children?: ActionMenuItem[]
 }
 
-export function ActionMenu({ label, title, items, icon, className = '', triggerClassName = '', align = 'end' }: { label: string; title?: string; items: ActionMenuItem[]; icon?: ReactNode; className?: string; triggerClassName?: string; align?: 'end' | 'start' }) {
+export function ActionMenu({ label, title, items, icon, className = '', triggerClassName = '', align = 'end', showTooltip = true }: { label: string; title?: string; items: ActionMenuItem[]; icon?: ReactNode; className?: string; triggerClassName?: string; align?: 'end' | 'start'; showTooltip?: boolean }) {
   const [open, setOpen] = useState(false)
   const [openSubId, setOpenSubId] = useState<string | null>(null)
   const [subPosition, setSubPosition] = useState<{ left: number; top: number; maxWidth: number; maxHeight: number } | null>(null)
@@ -587,13 +587,19 @@ export function ActionMenu({ label, title, items, icon, className = '', triggerC
     }
   }
 
+  const triggerButton = (
+    <button ref={triggerRef} type="button" className={`button button-quiet icon-button action-menu-trigger${triggerClassName ? ` ${triggerClassName}` : ''}`} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => open ? closeAll(false) : openMenu('first')} onKeyDown={handleTriggerKeyDown}>
+      {icon ?? <MoreHorizontal size={15} />}
+    </button>
+  )
+
   return (
     <div ref={wrapperRef} className={`action-menu${className ? ` ${className}` : ''}`}>
-      <Tooltip content={title ?? label} disabled={open}>
-        <button ref={triggerRef} type="button" className={`button button-quiet icon-button action-menu-trigger${triggerClassName ? ` ${triggerClassName}` : ''}`} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => open ? closeAll(false) : openMenu('first')} onKeyDown={handleTriggerKeyDown}>
-          {icon ?? <MoreHorizontal size={15} />}
-        </button>
-      </Tooltip>
+      {showTooltip ? (
+        <Tooltip content={title ?? label} disabled={open}>
+          {triggerButton}
+        </Tooltip>
+      ) : triggerButton}
       {open && host ? createPortal(
         <>
           <div ref={menuRef} id={menuId} role="menu" aria-label={label} className={`action-menu-popover align-${align}`} data-placement={position?.side} style={{ position: 'fixed', left: position?.left ?? 0, top: position?.top ?? 0, right: 'auto', maxWidth: position?.maxWidth ?? 'calc(100vw - 16px)', maxHeight: position?.maxHeight ?? 'calc(100dvh - 16px)', visibility: position ? 'visible' : 'hidden' }} onKeyDown={handleMenuKeyDown}>
@@ -687,6 +693,398 @@ export function ActionMenu({ label, title, items, icon, className = '', triggerC
         host,
       ) : null}
     </div>
+  )
+}
+
+function clampContextMenuPosition(x: number, y: number, rect: DOMRect) {
+  const viewport = window.visualViewport
+  const viewportLeft = viewport?.offsetLeft ?? 0
+  const viewportTop = viewport?.offsetTop ?? 0
+  const viewportWidth = viewport?.width ?? window.innerWidth
+  const viewportHeight = viewport?.height ?? window.innerHeight
+  const edge = 8
+  const maxWidth = Math.max(1, viewportWidth - edge * 2)
+  const maxHeight = Math.max(1, viewportHeight - edge * 2)
+  const width = Math.min(rect.width || 180, maxWidth)
+  const height = Math.min(rect.height || 120, maxHeight)
+  const fitsRight = x + width <= viewportLeft + viewportWidth - edge
+  const fitsLeft = x - width >= viewportLeft + edge
+  const desiredLeft = fitsRight || !fitsLeft ? x : x - width
+  const left = Math.max(viewportLeft + edge, Math.min(desiredLeft, viewportLeft + viewportWidth - edge - width))
+  const fitsBelow = y + height <= viewportTop + viewportHeight - edge
+  const fitsAbove = y - height >= viewportTop + edge
+  const desiredTop = fitsBelow || !fitsAbove ? y : y - height
+  const top = Math.max(viewportTop + edge, Math.min(desiredTop, viewportTop + viewportHeight - edge - height))
+  return { left, top, maxWidth, maxHeight }
+}
+
+function ContextMenuPortal({
+  x,
+  y,
+  label,
+  items,
+  host,
+  onClose,
+}: {
+  x: number
+  y: number
+  label: string
+  items: ActionMenuItem[]
+  host: HTMLElement
+  onClose: () => void
+}) {
+  const menuId = useId()
+  const subMenuId = useId()
+  const menuRef = useRef<HTMLDivElement>(null)
+  const subMenuRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  const pendingSubFocusRef = useRef(false)
+  const [position, setPosition] = useState<{ left: number; top: number; maxWidth: number; maxHeight: number } | null>(null)
+  const [openSubId, setOpenSubId] = useState<string | null>(null)
+  const [subPosition, setSubPosition] = useState<{ left: number; top: number; maxWidth: number; maxHeight: number } | null>(null)
+
+  useEffect(() => { onCloseRef.current = onClose }, [onClose])
+
+  const activeSubParent = openSubId ? items.find((entry) => entry.id === openSubId && Boolean(entry.children?.length)) : undefined
+
+  useLayoutEffect(() => {
+    const popup = menuRef.current
+    if (!popup) return
+    function measure() {
+      const next = clampContextMenuPosition(x, y, popup!.getBoundingClientRect())
+      setPosition((current) =>
+        current && current.left === next.left && current.top === next.top && current.maxWidth === next.maxWidth && current.maxHeight === next.maxHeight
+          ? current
+          : next,
+      )
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(popup)
+    return () => observer?.disconnect()
+  }, [x, y])
+
+  useLayoutEffect(() => {
+    if (!activeSubParent) {
+      setSubPosition(null)
+      return
+    }
+    const parentEl = menuRef.current?.querySelector<HTMLElement>(`[data-menuitem-id="${activeSubParent.id}"]`)
+    const subPopup = subMenuRef.current
+    if (!parentEl || !subPopup) return
+
+    function measureSub() {
+      const parentRect = parentEl!.getBoundingClientRect()
+      const menuRect = menuRef.current?.getBoundingClientRect() ?? parentRect
+      const subRect = subPopup!.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const viewportLeft = viewport?.offsetLeft ?? 0
+      const viewportTop = viewport?.offsetTop ?? 0
+      const viewportWidth = viewport?.width ?? window.innerWidth
+      const viewportHeight = viewport?.height ?? window.innerHeight
+      const edge = 8
+      const gap = 4
+      const maxWidth = Math.max(1, viewportWidth - edge * 2)
+      const width = Math.min(subRect.width || 168, maxWidth)
+      const maxHeight = Math.max(1, viewportHeight - edge * 2)
+      const height = Math.min(subRect.height || 140, maxHeight)
+      const rightCandidate = menuRect.right + gap
+      const leftCandidate = menuRect.left - gap - width
+      const desiredLeft = rightCandidate + width <= viewportLeft + viewportWidth - edge || leftCandidate < viewportLeft + edge
+        ? rightCandidate
+        : leftCandidate
+      const left = Math.max(viewportLeft + edge, Math.min(desiredLeft, viewportLeft + viewportWidth - edge - width))
+      const top = Math.max(viewportTop + edge, Math.min(parentRect.top - 4, viewportTop + viewportHeight - edge - height))
+      setSubPosition((current) =>
+        current && current.left === left && current.top === top && current.maxWidth === maxWidth && current.maxHeight === maxHeight
+          ? current
+          : { left, top, maxWidth, maxHeight },
+      )
+    }
+
+    measureSub()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureSub)
+    observer?.observe(subPopup)
+    return () => observer?.disconnect()
+  }, [activeSubParent, position])
+
+  const positioned = position !== null
+
+  useEffect(() => {
+    if (!positioned) return
+    const enabled = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    enabled[0]?.focus({ preventScroll: true })
+  }, [positioned])
+
+  useEffect(() => {
+    if (!activeSubParent || !subPosition || !pendingSubFocusRef.current) return
+    pendingSubFocusRef.current = false
+    const subItems = [...(subMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    subItems[0]?.focus({ preventScroll: true })
+  }, [activeSubParent, subPosition])
+
+  useEffect(() => {
+    const handleOutside = (event: Event) => {
+      const target = event.target as Node | null
+      const inMenu = menuRef.current?.contains(target) ?? false
+      const inSub = subMenuRef.current?.contains(target) ?? false
+      if (!inMenu && !inSub) onCloseRef.current()
+    }
+    const handleKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (subMenuRef.current?.contains(document.activeElement)) return
+        event.preventDefault()
+        event.stopPropagation()
+        onCloseRef.current()
+      }
+    }
+    const handleScroll = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        (menuRef.current?.contains(event.target) || subMenuRef.current?.contains(event.target))
+      ) {
+        return
+      }
+      onCloseRef.current()
+    }
+    const handleClose = () => onCloseRef.current()
+    document.addEventListener('pointerdown', handleOutside, true)
+    document.addEventListener('mousedown', handleOutside, true)
+    document.addEventListener('keydown', handleKey, true)
+    window.addEventListener('scroll', handleScroll, true)
+    window.addEventListener('resize', handleClose)
+    window.addEventListener('aibuilder:account-suspended', handleClose)
+    window.visualViewport?.addEventListener('resize', handleClose)
+    window.visualViewport?.addEventListener('scroll', handleClose)
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside, true)
+      document.removeEventListener('mousedown', handleOutside, true)
+      document.removeEventListener('keydown', handleKey, true)
+      window.removeEventListener('scroll', handleScroll, true)
+      window.removeEventListener('resize', handleClose)
+      window.removeEventListener('aibuilder:account-suspended', handleClose)
+      window.visualViewport?.removeEventListener('resize', handleClose)
+      window.visualViewport?.removeEventListener('scroll', handleClose)
+    }
+  }, [])
+
+  function focusItem(item?: HTMLButtonElement, container?: HTMLElement | null) {
+    if (!item) return
+    item.focus({ preventScroll: true })
+    const menu = container ?? menuRef.current
+    if (!menu) return
+    const itemBounds = item.getBoundingClientRect()
+    const menuBounds = menu.getBoundingClientRect()
+    if (itemBounds.top < menuBounds.top) menu.scrollTop -= menuBounds.top - itemBounds.top
+    else if (itemBounds.bottom > menuBounds.bottom) menu.scrollTop += itemBounds.bottom - menuBounds.bottom
+  }
+
+  function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+      return
+    }
+    if (event.key === 'Tab') {
+      onClose()
+      return
+    }
+    const enabled = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    if (!enabled.length) return
+    const activeEl = document.activeElement as HTMLButtonElement
+    const currentIndex = enabled.indexOf(activeEl)
+    if (event.key === 'ArrowRight' && currentIndex >= 0) {
+      const itemId = activeEl.dataset.menuitemId
+      const matched = itemId ? items.find((entry) => entry.id === itemId) : undefined
+      if (matched?.children?.length) {
+        event.preventDefault()
+        pendingSubFocusRef.current = true
+        setOpenSubId(matched.id)
+        return
+      }
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setOpenSubId(null)
+      focusItem(enabled[(currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length])
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      setOpenSubId(null)
+      focusItem(event.key === 'Home' ? enabled[0] : enabled.at(-1))
+    }
+  }
+
+  function handleSubMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      const parentId = openSubId
+      setOpenSubId(null)
+      setSubPosition(null)
+      if (parentId) {
+        menuRef.current?.querySelector<HTMLButtonElement>(`[data-menuitem-id="${parentId}"]`)?.focus({ preventScroll: true })
+      }
+      return
+    }
+    if (event.key === 'Tab') {
+      onClose()
+      return
+    }
+    const enabled = [...(subMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])]
+    if (!enabled.length) return
+    const currentIndex = enabled.indexOf(document.activeElement as HTMLButtonElement)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      focusItem(enabled[(currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length], subMenuRef.current)
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      focusItem(event.key === 'Home' ? enabled[0] : enabled.at(-1), subMenuRef.current)
+    }
+  }
+
+  return createPortal(
+    <>
+      <div
+        ref={menuRef}
+        id={menuId}
+        role="menu"
+        aria-label={label}
+        className="action-menu-popover context-menu-popover"
+        style={{
+          position: 'fixed',
+          left: position?.left ?? x,
+          top: position?.top ?? y,
+          right: 'auto',
+          maxWidth: position?.maxWidth ?? 'calc(100vw - 16px)',
+          maxHeight: position?.maxHeight ?? 'calc(100dvh - 16px)',
+          visibility: position ? 'visible' : 'hidden',
+        }}
+        onContextMenu={(event) => event.preventDefault()}
+        onKeyDown={handleMenuKeyDown}
+      >
+        {items.map((item) => {
+          const hasSubmenu = Boolean(item.children?.length)
+          const isSubOpen = hasSubmenu && openSubId === item.id
+          return (
+            <Fragment key={item.id}>
+              {item.dividerBefore ? <div role="separator" className="action-menu-divider" /> : null}
+              <button
+                type="button"
+                role="menuitem"
+                data-menuitem-id={item.id}
+                aria-label={item.ariaLabel}
+                aria-haspopup={hasSubmenu ? 'menu' : undefined}
+                aria-expanded={hasSubmenu ? isSubOpen : undefined}
+                aria-controls={isSubOpen ? subMenuId : undefined}
+                disabled={item.disabled}
+                className={`action-menu-item${item.danger ? ' action-menu-item-danger' : ''}${isSubOpen ? ' is-submenu-open' : ''}`}
+                onMouseEnter={() => {
+                  if (item.disabled) return
+                  if (hasSubmenu) {
+                    pendingSubFocusRef.current = false
+                    setOpenSubId(item.id)
+                  } else if (openSubId !== null) {
+                    setOpenSubId(null)
+                  }
+                }}
+                onClick={() => {
+                  if (hasSubmenu) {
+                    if (isSubOpen) {
+                      setOpenSubId(null)
+                    } else {
+                      pendingSubFocusRef.current = true
+                      setOpenSubId(item.id)
+                    }
+                    return
+                  }
+                  onClose()
+                  item.onSelect?.()
+                }}
+              >
+                {item.icon ? <span className="action-menu-icon" aria-hidden="true">{item.icon}</span> : null}
+                <span>{item.label}</span>
+                {hasSubmenu ? <ChevronRight size={13} className="action-menu-submenu-caret" aria-hidden="true" /> : null}
+              </button>
+            </Fragment>
+          )
+        })}
+      </div>
+      {activeSubParent?.children?.length ? (
+        <div
+          ref={subMenuRef}
+          id={subMenuId}
+          role="menu"
+          aria-label={activeSubParent.label}
+          className="action-menu-popover action-menu-subpopover"
+          style={{
+            position: 'fixed',
+            left: subPosition?.left ?? 0,
+            top: subPosition?.top ?? 0,
+            right: 'auto',
+            maxWidth: subPosition?.maxWidth ?? 'calc(100vw - 16px)',
+            maxHeight: subPosition?.maxHeight ?? 'calc(100dvh - 16px)',
+            visibility: subPosition ? 'visible' : 'hidden',
+          }}
+          onContextMenu={(event) => event.preventDefault()}
+          onKeyDown={handleSubMenuKeyDown}
+        >
+          {activeSubParent.children.map((sub) => (
+            <Fragment key={sub.id}>
+              {sub.dividerBefore ? <div role="separator" className="action-menu-divider" /> : null}
+              <button
+                type="button"
+                role="menuitem"
+                aria-label={sub.ariaLabel}
+                disabled={sub.disabled}
+                className={`action-menu-item${sub.danger ? ' action-menu-item-danger' : ''}`}
+                onClick={() => {
+                  onClose()
+                  sub.onSelect?.()
+                }}
+              >
+                {sub.icon ? <span className="action-menu-icon" aria-hidden="true">{sub.icon}</span> : null}
+                <span>{sub.label}</span>
+              </button>
+            </Fragment>
+          ))}
+        </div>
+      ) : null}
+    </>,
+    host,
+  )
+}
+
+export function ContextMenu({
+  open,
+  x,
+  y,
+  label,
+  items,
+  host,
+  onClose,
+}: {
+  open: boolean
+  x: number
+  y: number
+  label: string
+  items: ActionMenuItem[]
+  host?: HTMLElement | null
+  onClose: () => void
+}) {
+  if (!open || items.length === 0) return null
+  const resolvedHost = host ?? (typeof document !== 'undefined' ? document.body : null)
+  if (!resolvedHost) return null
+  return (
+    <ContextMenuPortal
+      key={`${label}:${x}:${y}`}
+      x={x}
+      y={y}
+      label={label}
+      items={items}
+      host={resolvedHost}
+      onClose={onClose}
+    />
   )
 }
 

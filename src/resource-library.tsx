@@ -20,7 +20,7 @@ import { ResourceSync } from './resource-sync'
 import type { SavedSyncReceipt } from './resource-sync'
 import { ConfigurationSyncPolicyPanel } from './configuration-sync-policy'
 import type { ManualSyncTarget } from './configuration-sync-policy'
-import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, time, Tooltip } from './ui'
+import { Button, ConfirmDialog, DiscardConfirmDialog, Modal, Notice, time } from './ui'
 import { SelectControl } from './select-control'
 import { errorMessage } from './use-platform'
 import './resource-library.css'
@@ -453,30 +453,27 @@ function LibraryWorkspaceContent({
 
   const collapsedAssets = (
     <>
-      <Tooltip side="right" content="展开并搜索资产">
-        <button
-          type="button"
-          className="rail-collapsed-icon"
-          aria-label="展开并搜索资产"
-          onClick={expandAndFocusSearch}
-        >
-          <Search size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className="rail-collapsed-icon"
+        aria-label="展开并搜索资产"
+        onClick={expandAndFocusSearch}
+      >
+        <Search size={16} aria-hidden="true" />
+      </button>
       {entries.length > 0 ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
       {entries.map(entry => (
-        <Tooltip key={entry.id} side="right" content={entry.name}>
-          <button
-            type="button"
-            className={`rail-collapsed-icon${entry.id === selectedId ? ' resource-selected' : ''}`}
-            aria-label={entry.name}
-            aria-current={entry.id === selectedId ? 'page' : undefined}
-            disabled={busy}
-            onClick={() => choose(entry.id)}
-          >
-            {entryIcon(entry)}
-          </button>
-        </Tooltip>
+        <button
+          key={entry.id}
+          type="button"
+          className={`rail-collapsed-icon${entry.id === selectedId ? ' resource-selected' : ''}`}
+          aria-label={entry.name}
+          aria-current={entry.id === selectedId ? 'page' : undefined}
+          disabled={busy}
+          onClick={() => choose(entry.id)}
+        >
+          {entryIcon(entry)}
+        </button>
       ))}
     </>
   )
@@ -522,7 +519,6 @@ function LibraryWorkspaceContent({
                 nodeKey={entry.id}
                 label={entry.name}
                 icon={entryIcon(entry)}
-                tooltip={entry.name}
                 selected={entry.id === selectedId}
                 disabled={busy}
                 onSelect={() => choose(entry.id)}

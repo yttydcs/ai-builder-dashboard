@@ -8,7 +8,6 @@ import { NavTree, NavTreeItem } from './nav-tree'
 import { configurationCategories, configurationCategory, configurationCategoryLabels } from './resource-contract'
 import type { Configuration, ConfigurationCategory } from './resource-contract'
 import { RailSearch } from './section-rail'
-import { Tooltip } from './ui'
 
 export type ConfigurationView = { kind: 'category'; category: ConfigurationCategory } | { kind: 'configuration'; category: ConfigurationCategory; id: string }
 export type ConfigurationTreeSelection = ConfigurationView | { kind: 'automation' } | { kind: 'variables' } | { kind: 'subscriptions' } | { kind: 'system' }
@@ -55,17 +54,15 @@ export function ConfigurationCollapsedRail({
     <>
       {onExpandSearch ? (
         <>
-          <Tooltip side="right" content="展开并搜索配置">
-            <button
-              type="button"
-              className="rail-collapsed-icon"
-              aria-label="展开并搜索配置"
-              disabled={disabled}
-              onClick={onExpandSearch}
-            >
-              <Search size={16} aria-hidden="true" />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            className="rail-collapsed-icon"
+            aria-label="展开并搜索配置"
+            disabled={disabled}
+            onClick={onExpandSearch}
+          >
+            <Search size={16} aria-hidden="true" />
+          </button>
           <div className="rail-collapsed-divider" aria-hidden="true" />
         </>
       ) : null}
@@ -73,76 +70,67 @@ export function ConfigurationCollapsedRail({
         const label = configurationCategoryLabels[category]
         const active = (selection.kind === 'category' || selection.kind === 'configuration') && selection.category === category
         return (
-          <Tooltip key={category} side="right" content={label}>
-            <button
-              type="button"
-              className={`rail-collapsed-icon${active ? ' resource-selected' : ''}`}
-              aria-label={label}
-              aria-current={active ? 'page' : undefined}
-              disabled={disabled}
-              onClick={() => onSelect({ kind: 'category', category })}
-            >
-              <ConfigurationIcon category={category} size={16} />
-            </button>
-          </Tooltip>
+          <button
+            key={category}
+            type="button"
+            className={`rail-collapsed-icon${active ? ' resource-selected' : ''}`}
+            aria-label={label}
+            aria-current={active ? 'page' : undefined}
+            disabled={disabled}
+            onClick={() => onSelect({ kind: 'category', category })}
+          >
+            <ConfigurationIcon category={category} size={16} />
+          </button>
         )
       })}
       {includeAutomation || includeVariables || includeSubscriptions || includeSystem ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
       {includeAutomation ? (
-        <Tooltip side="right" content="自动化配置">
-          <button
-            type="button"
-            className={`rail-collapsed-icon${selection.kind === 'automation' ? ' resource-selected' : ''}`}
-            aria-label="自动化配置"
-            aria-current={selection.kind === 'automation' ? 'page' : undefined}
-            disabled={disabled}
-            onClick={() => onSelect({ kind: 'automation' })}
-          >
-            <Workflow size={16} aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'automation' ? ' resource-selected' : ''}`}
+          aria-label="自动化配置"
+          aria-current={selection.kind === 'automation' ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => onSelect({ kind: 'automation' })}
+        >
+          <Workflow size={16} aria-hidden="true" />
+        </button>
       ) : null}
       {includeVariables ? (
-        <Tooltip side="right" content="变量">
-          <button
-            type="button"
-            className={`rail-collapsed-icon${selection.kind === 'variables' ? ' resource-selected' : ''}`}
-            aria-label="变量"
-            aria-current={selection.kind === 'variables' ? 'page' : undefined}
-            disabled={disabled}
-            onClick={() => onSelect({ kind: 'variables' })}
-          >
-            <Braces size={16} aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'variables' ? ' resource-selected' : ''}`}
+          aria-label="变量"
+          aria-current={selection.kind === 'variables' ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => onSelect({ kind: 'variables' })}
+        >
+          <Braces size={16} aria-hidden="true" />
+        </button>
       ) : null}
       {includeSubscriptions ? (
-        <Tooltip side="right" content="订阅账号">
-          <button
-            type="button"
-            className={`rail-collapsed-icon${selection.kind === 'subscriptions' ? ' resource-selected' : ''}`}
-            aria-label="订阅账号"
-            aria-current={selection.kind === 'subscriptions' ? 'page' : undefined}
-            disabled={disabled}
-            onClick={() => onSelect({ kind: 'subscriptions' })}
-          >
-            <UserRound size={16} aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'subscriptions' ? ' resource-selected' : ''}`}
+          aria-label="订阅账号"
+          aria-current={selection.kind === 'subscriptions' ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => onSelect({ kind: 'subscriptions' })}
+        >
+          <UserRound size={16} aria-hidden="true" />
+        </button>
       ) : null}
       {includeSystem ? (
-        <Tooltip side="right" content="系统设置">
-          <button
-            type="button"
-            className={`rail-collapsed-icon${selection.kind === 'system' ? ' resource-selected' : ''}`}
-            aria-label="系统设置"
-            aria-current={selection.kind === 'system' ? 'page' : undefined}
-            disabled={disabled}
-            onClick={() => onSelect({ kind: 'system' })}
-          >
-            <SlidersHorizontal size={16} aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={`rail-collapsed-icon${selection.kind === 'system' ? ' resource-selected' : ''}`}
+          aria-label="系统设置"
+          aria-current={selection.kind === 'system' ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => onSelect({ kind: 'system' })}
+        >
+          <SlidersHorizontal size={16} aria-hidden="true" />
+        </button>
       ) : null}
     </>
   )

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { MouseEvent } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { NavTree, NavTreeItem } from './nav-tree'
@@ -49,23 +50,79 @@ describe('NavTree', () => {
     expect(toggle).toHaveBeenCalledOnce()
   })
 
-  it('supports a standalone item including tooltip and nested content', () => {
+  it('supports a standalone item with nested content and no hover tooltip or native title', () => {
     const select = vi.fn()
     const toggle = vi.fn()
     const { container } = render(
-      <NavTreeItem label="分支" tooltip="分支详情" onSelect={select} expandable expanded onToggle={toggle}>
-        <NavTreeItem label="子项" tooltip="子项详情" onSelect={vi.fn()} />
+      <NavTreeItem label="分支" onSelect={select} expandable expanded onToggle={toggle}>
+        <NavTreeItem label="子项" onSelect={vi.fn()} />
       </NavTreeItem>,
     )
 
     const main = screen.getByRole('button', { name: '分支' })
-    expect(main.getAttribute('data-tooltip')).toBe('分支详情')
+    expect(main.getAttribute('data-tooltip')).toBeNull()
+    expect(main.getAttribute('title')).toBeNull()
+    fireEvent.mouseEnter(main)
+    expect(screen.queryByRole('tooltip')).toBeNull()
     expect(screen.getByRole('button', { name: '子项' })).toBeTruthy()
-    expect(container.querySelector('[title]')).toBeNull()
+    expect(container.querySelector('[title], [data-tooltip]')).toBeNull()
     fireEvent.click(main)
     fireEvent.click(screen.getByRole('button', { name: '收起 分支' }))
     expect(select).toHaveBeenCalledOnce()
     expect(toggle).toHaveBeenCalledOnce()
+  })
+
+  it('merges icon and expand chevron into one shared hover-swap slot for expandable rows while keeping leaf icons static', () => {
+    const select = vi.fn()
+    const toggle = vi.fn()
+    const onContextMenu = vi.fn((event: MouseEvent) => event.preventDefault())
+    const { container } = render(
+      <NavTree label="资源">
+        <NavTreeItem
+          label="项目"
+          icon={<span data-testid="project-icon" />}
+          onSelect={select}
+          onContextMenu={onContextMenu}
+          expandable
+          expanded
+          onToggle={toggle}
+        >
+          <NavTreeItem label="叶子会话" icon={<span data-testid="leaf-icon" />} onSelect={vi.fn()} />
+        </NavTreeItem>
+        <NavTreeItem
+          label="分组"
+          icon={<span data-testid="group-icon" />}
+          expandable
+          onToggle={vi.fn()}
+        />
+      </NavTree>,
+    )
+
+    const rows = [...container.querySelectorAll('.nav-tree-row')]
+    const [projectRow, leafRow, groupRow] = rows
+
+    // Split-hotspot expandable row places icon and chevron inside the single twistie button
+    const projectTwistie = projectRow.querySelector('button.nav-tree-twistie.has-icon-swap.can-swap')!
+    expect(projectTwistie).toBeTruthy()
+    expect(projectTwistie.querySelector('.nav-tree-slot-icon [data-testid="project-icon"]')).toBeTruthy()
+    expect(projectTwistie.querySelector('.nav-tree-slot-chevron svg')).toBeTruthy()
+    expect(projectRow.querySelector('.nav-tree-main .nav-tree-icon')).toBeNull()
+
+    // Non-expandable leaf keeps its icon directly in main without an empty twistie spacer
+    expect(leafRow.querySelector('.nav-tree-twistie')).toBeNull()
+    expect(leafRow.querySelector('.nav-tree-main .nav-tree-icon [data-testid="leaf-icon"]')).toBeTruthy()
+
+    // Full-toggle expandable row places icon and chevron inside the decorative twistie slot
+    const groupSlot = groupRow.querySelector('.nav-tree-main span.nav-tree-twistie.is-decorative.has-icon-swap.can-swap')!
+    expect(groupSlot).toBeTruthy()
+    expect(groupSlot.querySelector('.nav-tree-slot-icon [data-testid="group-icon"]')).toBeTruthy()
+    expect(groupSlot.querySelector('.nav-tree-slot-chevron svg')).toBeTruthy()
+
+    // Right-clicking the row triggers onContextMenu without bubbling from nested leaf rows
+    fireEvent.contextMenu(leafRow)
+    expect(onContextMenu).not.toHaveBeenCalled()
+    fireEvent.contextMenu(projectRow)
+    expect(onContextMenu).toHaveBeenCalledOnce()
   })
 
   it.each(['navigation', 'tree'] as const)('navigates and activates items by keyboard in %s mode', (semantics) => {
@@ -74,10 +131,10 @@ describe('NavTree', () => {
       const [expanded, setExpanded] = useState(false)
       return (
         <NavTree label="资源" semantics={semantics}>
-          <NavTreeItem label="分支" tooltip="分支详情" expandable expanded={expanded} onToggle={() => setExpanded(value => !value)}>
+          <NavTreeItem label="分支" expandable expanded={expanded} onToggle={() => setExpanded(value => !value)}>
             <NavTreeItem label="子项" onSelect={select} />
           </NavTreeItem>
-          <NavTreeItem label="末项" tooltip="末项详情" onSelect={select} />
+          <NavTreeItem label="末项" onSelect={select} />
         </NavTree>
       )
     }

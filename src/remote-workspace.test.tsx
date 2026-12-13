@@ -203,13 +203,13 @@ describe('minimal cluster and terminal UI behavior', () => {
     const rows = [...view.container.querySelectorAll('.nav-tree-row.is-root')]
     expect(rows.map(row => row.querySelector('.nav-tree-label')?.textContent)).toEqual([machine.name, ssh.name, device.name])
     for (const row of rows) {
-      expect(row.querySelector('.nav-tree-main .nav-tree-icon')).toBeTruthy()
+      expect(row.querySelector('.nav-tree-icon')).toBeTruthy()
       expect(row.querySelector('.nav-tree-twistie')).toBeTruthy()
     }
 
     const nodeMain = screen.getByRole('button', { name: machine.name })
     const nodeTwistie = screen.getByRole('button', { name: `收起 ${machine.name}` })
-    expect(nodeMain.querySelector('.machine-node-icon.online [data-machine-os="linux"]')).toBeTruthy()
+    expect(rows[0].querySelector('.machine-node-icon.online [data-machine-os="linux"]')).toBeTruthy()
     expect(rows[0].querySelector('button.nav-tree-twistie')).toBe(nodeTwistie)
     fireEvent.click(nodeMain)
     expect(open).toHaveBeenCalledExactlyOnceWith({ kind: 'machine', machineId: machine.id })
@@ -524,12 +524,12 @@ describe('minimal cluster and terminal UI behavior', () => {
     const second = { ...session, id: 'second', title: 'Very long NAS SSH second title 终端 2', createdAt: '2026-11-29T00:01:00Z' }, open = vi.fn(), remote = mockRemote({ devices: [{ ...device, type: 'ssh' }], sessions: [second, { ...session, title: 'Very long NAS legacy title 终端 1' }] })
     const view = render(<RemoteResourceTree remote={remote} open={open} />)
     const first = screen.getByRole('button', { name: '终端 1 · Very long NAS legacy title 终端 1 · remote' }), next = screen.getByRole('button', { name: '终端 2 · Very long NAS SSH second title 终端 2 · second' })
-    expect(first.textContent).toBe('终端 1'); expect(next.textContent).toBe('终端 2'); expect(next.getAttribute('data-tooltip')).toContain(second.title)
+    expect(first.textContent).toBe('终端 1'); expect(next.textContent).toBe('终端 2'); expect(next.getAttribute('aria-label')).toContain(second.title); expect(next.getAttribute('data-tooltip')).toBeNull()
     fireEvent.click(next); expect(open).toHaveBeenCalledWith({ kind: 'terminal', sessionId: 'second' })
     view.rerender(<RemoteResourceTree remote={remote} open={open} search="终端 2" />)
     expect(screen.getByRole('button', { name: '终端 2 · Very long NAS SSH second title 终端 2 · second' })).toBeTruthy(); expect(screen.queryByRole('button', { name: '终端 1 · Very long NAS legacy title 终端 1 · remote' })).toBeNull()
   })
-  it('keeps multiple container exec children distinct with full-title tooltips and unique accessible names', () => {
+  it('keeps multiple container exec children distinct with unique accessible names and no hover tooltip', () => {
     const podTarget = { namespace: 'ns', podName: 'pod', podUid: 'pod-uid', container: 'web' }
     const first: RemoteSession = { ...session, id: 'exec-1', kind: 'kubernetes_exec', target: podTarget, title: 'Full container terminal one 终端 1' }, second: RemoteSession = { ...first, id: 'exec-2', title: 'Full container terminal two 终端 2', status: 'closed', createdAt: '2026-11-29T00:01:00Z' }
     const pod = { name: 'pod', uid: 'pod-uid', namespace: 'ns', resourceVersion: 'pod-rv', phase: 'Running', owners: [], readyContainers: 1, totalContainers: 1, restartCount: 0, containers: [{ name: 'web', ready: true, state: 'running', restartCount: 0 }] }
@@ -537,7 +537,7 @@ describe('minimal cluster and terminal UI behavior', () => {
     render(<WorkloadRow remote={remote} device={device} workload={workload} open={open} />)
     fireEvent.click(screen.getByRole('button', { name: '展开 api' })); fireEvent.click(screen.getByRole('button', { name: 'pod' }))
     const child = screen.getByRole('button', { name: '终端 2 · Full container terminal two 终端 2 · exec-2' })
-    expect(child.textContent).toBe('终端 2'); expect(child.getAttribute('data-tooltip')).toBe(second.title)
+    expect(child.textContent).toBe('终端 2'); expect(child.getAttribute('data-tooltip')).toBeNull()
     fireEvent.click(child); expect(open).toHaveBeenCalledWith({ kind: 'terminal', sessionId: 'exec-2' })
     fireEvent.click(screen.getByRole('button', { name: `${second.title} 操作` })); expect(screen.getByRole('menuitem', { name: '删除记录' })).toBeTruthy()
   })

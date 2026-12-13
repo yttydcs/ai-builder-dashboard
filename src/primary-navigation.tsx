@@ -4,7 +4,7 @@ import { memo, useId } from 'react'
 import type { User } from './types'
 import { BrandMark } from './brand-mark'
 import { UserAvatar, isSafeAvatarUrl } from './user-avatar'
-import { Button, Tooltip } from './ui'
+import { Button } from './ui'
 import './primary-navigation.css'
 
 export type PrimarySection = 'workspace' | 'scripts' | 'information' | 'configuration' | 'devices' | 'account'
@@ -67,9 +67,7 @@ export const PrimaryNavigation = memo(function PrimaryNavigation({
 
   return (
     <nav className="primary-navigation" aria-label="主导航" data-app-version={appVersion || 'dev'} data-app-channel={appChannel || 'dev'}>
-      <Tooltip side="below" align="start" content={brandTooltip}>
-        <span className="primary-mark"><BrandMark size={30} /></span>
-      </Tooltip>
+      <span className="primary-mark" role="img" aria-label={brandTooltip}><BrandMark size={30} /></span>
       {primarySections.map(({ id, label, icon: Icon }, index) => (
         <Button
           key={id}

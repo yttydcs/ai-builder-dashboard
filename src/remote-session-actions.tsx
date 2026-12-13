@@ -15,6 +15,7 @@ type RemoteSessionActionsProps = {
   items?: ActionMenuItem[]
   label?: string
   className?: string
+  showTooltip?: boolean
 }
 
 export function RemoteSessionActions(props: RemoteSessionActionsProps) {
@@ -25,7 +26,7 @@ export function RemoteSessionActions(props: RemoteSessionActionsProps) {
   )
 }
 
-function RemoteSessionActionsContent({ remote, session, inline = false, items = [], label = '远程会话操作', className }: RemoteSessionActionsProps) {
+function RemoteSessionActionsContent({ remote, session, inline = false, items = [], label = '远程会话操作', className, showTooltip = true }: RemoteSessionActionsProps) {
   const toast = useToast()
   const [confirm, setConfirm] = useState<'end' | 'delete' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -73,7 +74,7 @@ function RemoteSessionActionsContent({ remote, session, inline = false, items = 
           {deletable ? <Button variant="quiet" className="icon-button" aria-label="删除记录" title="删除记录" disabled={!remote.enabled} onClick={() => choose('delete')}><Trash2 size={14} aria-hidden="true" /></Button> : null}
         </>
       ) : (
-        <ActionMenu className={className} label={label} items={actions} />
+        <ActionMenu className={className} label={label} showTooltip={showTooltip} items={actions} />
       )}
       <ConfirmDialog
         open={Boolean(confirm)}

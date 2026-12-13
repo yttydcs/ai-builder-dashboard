@@ -1752,68 +1752,58 @@ function InformationWorkspaceInner({
 
   const collapsedInformation = (
     <>
-      <Tooltip side="right" content="展开并搜索信息">
-        <button
-          type="button"
-          className="rail-collapsed-icon"
-          aria-label="展开并搜索信息"
-          onClick={() => {
-            pendingScopeSearchFocusRef.current = true
-            setRailCollapsed(false)
-          }}
-        >
-          <Search size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className="rail-collapsed-icon"
+        aria-label="展开并搜索信息"
+        onClick={() => {
+          pendingScopeSearchFocusRef.current = true
+          setRailCollapsed(false)
+        }}
+      >
+        <Search size={16} aria-hidden="true" />
+      </button>
       <div className="rail-collapsed-divider" aria-hidden="true" />
-      <Tooltip side="right" content="记忆">
-        <button
-          type="button"
-          className={`rail-collapsed-icon${isMemorySelection(selection) ? ' resource-selected' : ''}`}
-          aria-label="记忆"
-          aria-current={isMemorySelection(selection) ? 'page' : undefined}
-          disabled={navBusy}
-          onClick={() => requestSelection(lastMemorySelectionRef.current)}
-        >
-          <Database size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip side="right" content="数据表格">
-        <button
-          type="button"
-          className={`rail-collapsed-icon${selection.kind === 'tables' ? ' resource-selected' : ''}`}
-          aria-label="数据表格"
-          aria-current={selection.kind === 'tables' ? 'page' : undefined}
-          disabled={navBusy}
-          onClick={() => requestSelection({ kind: 'tables', scope: 'personal' })}
-        >
-          <Table2 size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip side="right" content="消息">
-        <button
-          type="button"
-          className={`rail-collapsed-icon${selection.kind === 'messages' ? ' resource-selected' : ''}`}
-          aria-label="消息"
-          aria-current={selection.kind === 'messages' ? 'page' : undefined}
-          disabled={navBusy}
-          onClick={() => requestSelection({ kind: 'messages', view: 'overview' })}
-        >
-          <Bell size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip side="right" content="文件">
-        <button
-          type="button"
-          className={`rail-collapsed-icon${isFilesOrDriveSelected ? ' resource-selected' : ''}`}
-          aria-label="文件"
-          aria-current={isFilesOrDriveSelected ? 'page' : undefined}
-          disabled={navBusy}
-          onClick={() => requestSelection(enableUnifiedDrive ? { kind: 'storage-admin' } : { kind: 'files' })}
-        >
-          <FolderOpen size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className={`rail-collapsed-icon${isMemorySelection(selection) ? ' resource-selected' : ''}`}
+        aria-label="记忆"
+        aria-current={isMemorySelection(selection) ? 'page' : undefined}
+        disabled={navBusy}
+        onClick={() => requestSelection(lastMemorySelectionRef.current)}
+      >
+        <Database size={16} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={`rail-collapsed-icon${selection.kind === 'tables' ? ' resource-selected' : ''}`}
+        aria-label="数据表格"
+        aria-current={selection.kind === 'tables' ? 'page' : undefined}
+        disabled={navBusy}
+        onClick={() => requestSelection({ kind: 'tables', scope: 'personal' })}
+      >
+        <Table2 size={16} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={`rail-collapsed-icon${selection.kind === 'messages' ? ' resource-selected' : ''}`}
+        aria-label="消息"
+        aria-current={selection.kind === 'messages' ? 'page' : undefined}
+        disabled={navBusy}
+        onClick={() => requestSelection({ kind: 'messages', view: 'overview' })}
+      >
+        <Bell size={16} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={`rail-collapsed-icon${isFilesOrDriveSelected ? ' resource-selected' : ''}`}
+        aria-label="文件"
+        aria-current={isFilesOrDriveSelected ? 'page' : undefined}
+        disabled={navBusy}
+        onClick={() => requestSelection(enableUnifiedDrive ? { kind: 'storage-admin' } : { kind: 'files' })}
+      >
+        <FolderOpen size={16} aria-hidden="true" />
+      </button>
     </>
   )
 
@@ -1862,7 +1852,6 @@ function InformationWorkspaceInner({
                 nodeKey={scopeKey(entry.scope, entry.projectId, entry.libraryId)}
                 label={entry.name}
                 icon={<Database size={14} aria-hidden="true" />}
-                tooltip={entry.name}
                 selected={selection.kind === 'scope' && sameScope(selection, entry)}
                 disabled={navBusy}
                 meta={!entry.canWrite ? <Lock size={13} aria-label="只读" /> : undefined}
@@ -1885,7 +1874,6 @@ function InformationWorkspaceInner({
                     nodeKey={scopeKey(entry.scope, entry.projectId, entry.libraryId)}
                     label={entry.name}
                     icon={<Database size={14} aria-hidden="true" />}
-                    tooltip={entry.name}
                     selected={selection.kind === 'scope' && sameScope(selection, entry)}
                     disabled={navBusy}
                     meta={!entry.canWrite ? <Lock size={13} aria-label="只读" /> : undefined}
@@ -1910,7 +1898,6 @@ function InformationWorkspaceInner({
                     nodeKey={scopeKey(entry.scope, entry.projectId, entry.libraryId)}
                     label={entry.name}
                     icon={<BookOpen size={14} aria-hidden="true" />}
-                    tooltip={entry.description ? `${entry.name} · ${entry.description}` : entry.name}
                     selected={selection.kind === 'scope' && sameScope(selection, entry)}
                     disabled={navBusy}
                     meta={!entry.canWrite ? <Lock size={13} aria-label="只读" /> : undefined}
@@ -1921,7 +1908,6 @@ function InformationWorkspaceInner({
                           className="icon-button"
                           disabled={navBusy}
                           aria-label={`删除记忆库 ${entry.name}`}
-                          title="删除记忆库"
                           onClick={() => {
                             setDeleteLibraryError(null)
                             setDeleteLibraryTarget(entry)
@@ -1992,7 +1978,6 @@ function InformationWorkspaceInner({
                     className="icon-button"
                     disabled={navBusy}
                     aria-label="新建个人表格"
-                    title="新建个人表格"
                     onClick={() => {
                       setDrawer(false)
                       setCreateTableTarget({ scope: 'personal', label: '个人表格' })
@@ -2008,7 +1993,6 @@ function InformationWorkspaceInner({
                     key={tbl.id}
                     nodeKey={`table:${tbl.id}`}
                     label={tbl.name}
-                    tooltip={tbl.description ? `${tbl.name} · ${tbl.description}` : tbl.name}
                     icon={<Table2 size={13} aria-hidden="true" />}
                     selected={selection.kind === 'tables' && selection.tableId === tbl.id}
                     disabled={navBusy}
@@ -2038,7 +2022,6 @@ function InformationWorkspaceInner({
                       key={`tables:project:${project.id}`}
                       nodeKey={`tables:project:${project.id}`}
                       label={project.name}
-                      tooltip={`项目表格 · ${project.name}`}
                       icon={<FolderKanban size={13} aria-hidden="true" />}
                       expandable={projectTables.length > 0}
                       expanded={hasScopeQuery || isProjectExpanded}
@@ -2053,7 +2036,6 @@ function InformationWorkspaceInner({
                             className="icon-button"
                             disabled={navBusy}
                             aria-label={`在项目 ${project.name} 新建表格`}
-                            title={`在「${project.name}」新建表格`}
                             onClick={() => {
                               setDrawer(false)
                               setCreateTableTarget({ scope: 'project', projectId: project.id, label: project.name })
@@ -2070,7 +2052,6 @@ function InformationWorkspaceInner({
                           key={tbl.id}
                           nodeKey={`table:${tbl.id}`}
                           label={tbl.name}
-                          tooltip={tbl.description ? `${tbl.name} · ${tbl.description}` : tbl.name}
                           icon={<Table2 size={13} aria-hidden="true" />}
                           selected={selection.kind === 'tables' && selection.tableId === tbl.id}
                           disabled={navBusy}
@@ -2091,7 +2072,6 @@ function InformationWorkspaceInner({
             nodeKey="group:messages"
             emphasis="root"
             label="消息"
-            tooltip="消息流向全景"
             icon={<Bell size={15} aria-hidden="true" />}
             selected={selection.kind === 'messages' && selection.view === 'overview'}
             meta={!messagesGroupOpen && msgOpenCount > 0 ? <span className="msg-tree-badge">{msgOpenCount}</span> : undefined}
@@ -2126,7 +2106,6 @@ function InformationWorkspaceInner({
               <NavTreeItem
                 nodeKey="messages:routes"
                 label="路由"
-                tooltip="新增路由与路由总览"
                 icon={<GitBranch size={14} aria-hidden="true" />}
                 expandable={filteredMsgRoutes.length > 0}
                 expanded={hasScopeQuery || msgRoutesOpen}
@@ -2140,7 +2119,6 @@ function InformationWorkspaceInner({
                     className="icon-button"
                     disabled={navBusy}
                     aria-label="新建路由"
-                    title="新建路由"
                     onClick={() => {
                       setDrawer(false)
                       setMsgRoutesOpen(true)
@@ -2157,7 +2135,6 @@ function InformationWorkspaceInner({
                     key={route.id}
                     nodeKey={`route:${route.id}`}
                     label={route.name}
-                    tooltip={`${route.name} · ${route.sources.length} 源 → ${route.targets.length} 目标`}
                     icon={<StatusDot tone={route.enabled ? 'online' : 'idle'} label={route.enabled ? '已启用' : '已停用'} />}
                     selected={selection.kind === 'messages' && selection.view === 'routes' && selection.routeId === route.id}
                     disabled={navBusy}
@@ -2171,7 +2148,6 @@ function InformationWorkspaceInner({
               <NavTreeItem
                 nodeKey="messages:sources"
                 label="事件源"
-                tooltip="新建事件源与总览"
                 icon={<Radio size={14} aria-hidden="true" />}
                 expandable={filteredMsgSources.length > 0}
                 expanded={hasScopeQuery || msgSourcesOpen}
@@ -2185,7 +2161,6 @@ function InformationWorkspaceInner({
                     className="icon-button"
                     disabled={navBusy}
                     aria-label="新建事件源"
-                    title="新建事件源"
                     onClick={() => {
                       setDrawer(false)
                       setMsgSourcesOpen(true)
@@ -2202,7 +2177,6 @@ function InformationWorkspaceInner({
                     key={src.id}
                     nodeKey={`source:${src.id}`}
                     label={src.name}
-                    tooltip={src.description ? `${src.name} · ${src.description}` : src.name}
                     icon={src.channelProvider ? <ProviderIcon provider={src.channelProvider} size={13} /> : <Radio size={13} aria-hidden="true" />}
                     selected={selection.kind === 'messages' && selection.view === 'sources' && selection.sourceId === src.id}
                     disabled={navBusy}
@@ -2216,7 +2190,6 @@ function InformationWorkspaceInner({
               <NavTreeItem
                 nodeKey="messages:channels"
                 label="收发渠道"
-                tooltip="新建收发渠道与状态总览"
                 icon={<Plug size={14} aria-hidden="true" />}
                 expandable={filteredMsgChannels.length > 0}
                 expanded={hasScopeQuery || msgChannelsOpen}
@@ -2230,7 +2203,6 @@ function InformationWorkspaceInner({
                     className="icon-button"
                     disabled={navBusy}
                     aria-label="新建收发渠道"
-                    title="新建收发渠道"
                     onClick={() => {
                       setDrawer(false)
                       setMsgChannelsOpen(true)
@@ -2247,7 +2219,6 @@ function InformationWorkspaceInner({
                     key={ch.id}
                     nodeKey={`channel:${ch.id}`}
                     label={ch.name}
-                    tooltip={`${ch.name} · ${channelStatusDotTitle(ch)}`}
                     icon={<ProviderIcon provider={ch.provider} size={13} />}
                     meta={<StatusDot tone={channelVisualTone(ch)} label={channelStatusDotTitle(ch)} />}
                     selected={selection.kind === 'messages' && selection.view === 'channels' && selection.channelId === ch.id}
@@ -2262,7 +2233,6 @@ function InformationWorkspaceInner({
               <NavTreeItem
                 nodeKey="messages:runs"
                 label="批量运行"
-                tooltip="新建批量运行与最近批次"
                 icon={<Zap size={14} aria-hidden="true" />}
                 expandable={filteredMsgRuns.length > 0}
                 expanded={hasScopeQuery || msgRunsOpen}
@@ -2276,7 +2246,6 @@ function InformationWorkspaceInner({
                     className="icon-button"
                     disabled={navBusy}
                     aria-label="新建批量运行"
-                    title="新建批量运行"
                     onClick={() => {
                       setDrawer(false)
                       setMsgRunsOpen(true)
@@ -2293,7 +2262,6 @@ function InformationWorkspaceInner({
                     key={run.id}
                     nodeKey={`run:${run.id}`}
                     label={run.name}
-                    tooltip={`${run.name} · ${batchRunStatusLabels[run.status]}`}
                     icon={<Zap size={13} aria-hidden="true" />}
                     meta={
                       <StatusDot
@@ -2327,7 +2295,6 @@ function InformationWorkspaceInner({
             nodeKey="group:files"
             emphasis="root"
             label="文件"
-            tooltip={enableUnifiedDrive ? '存储与镜像管理' : undefined}
             selected={enableUnifiedDrive && selection.kind === 'storage-admin'}
             disabled={navBusy}
             icon={<FolderOpen size={15} aria-hidden="true" />}
@@ -2337,20 +2304,18 @@ function InformationWorkspaceInner({
             onToggle={() => setFilesGroupOpen((open) => !open)}
             actions={
               enableUnifiedDrive ? (
-                <Tooltip content="新建私人存储卷">
-                  <Button
-                    variant="quiet"
-                    className="icon-button"
-                    disabled={navBusy}
-                    aria-label="新建私人存储卷"
-                    onClick={() => {
-                      setDrawer(false)
-                      setQuickCreateVolumeOpen(true)
-                    }}
-                  >
-                    <Plus size={13} aria-hidden="true" />
-                  </Button>
-                </Tooltip>
+                <Button
+                  variant="quiet"
+                  className="icon-button"
+                  disabled={navBusy}
+                  aria-label="新建私人存储卷"
+                  onClick={() => {
+                    setDrawer(false)
+                    setQuickCreateVolumeOpen(true)
+                  }}
+                >
+                  <Plus size={13} aria-hidden="true" />
+                </Button>
               ) : undefined
             }
             onSelect={() => {
@@ -2369,7 +2334,6 @@ function InformationWorkspaceInner({
                     key={`drive:${vol.id}`}
                     nodeKey={`drive:${vol.id}`}
                     label={vol.name || '平台个人空间'}
-                    tooltip={vol.description ? `${vol.name} · ${vol.description}` : '平台自动分配的个人空间'}
                     icon={<Home size={14} aria-hidden="true" />}
                     selected={selection.kind === 'storage-volume' && selection.volumeId === vol.id}
                     disabled={navBusy}
@@ -2381,7 +2345,6 @@ function InformationWorkspaceInner({
                     key={`drive:${vol.id}`}
                     nodeKey={`drive:${vol.id}`}
                     label={vol.name}
-                    tooltip={vol.description ? `${vol.name} · ${vol.description}` : `私人存储卷 · ${vol.webdavPath}`}
                     icon={<HardDrive size={14} aria-hidden="true" />}
                     selected={selection.kind === 'storage-volume' && selection.volumeId === vol.id}
                     disabled={navBusy}
@@ -2393,7 +2356,6 @@ function InformationWorkspaceInner({
                     key={`drive:${vol.id}`}
                     nodeKey={`drive:${vol.id}`}
                     label={`项目空间 · ${vol.name}`}
-                    tooltip={`项目共享空间 · ${vol.name}`}
                     icon={<FolderKanban size={14} aria-hidden="true" />}
                     selected={selection.kind === 'storage-volume' && selection.volumeId === vol.id}
                     disabled={navBusy}
@@ -2406,7 +2368,6 @@ function InformationWorkspaceInner({
                     key={`drive:${vol.id}`}
                     nodeKey={`drive:${vol.id}`}
                     label={vol.name || '全局根空间'}
-                    tooltip="网站管理员可浏览全站 /users、/projects 与 /mirrors 目录"
                     icon={<Globe size={14} aria-hidden="true" />}
                     selected={selection.kind === 'storage-volume' && selection.volumeId === vol.id}
                     disabled={navBusy}
@@ -2432,7 +2393,6 @@ function InformationWorkspaceInner({
                     key={`files:project:${project.id}`}
                     nodeKey={`files:project:${project.id}`}
                     label={`项目文件 · ${project.name}`}
-                    tooltip={`项目文件 · ${project.name}`}
                     icon={<FolderKanban size={14} aria-hidden="true" />}
                     selected={selection.kind === 'files' && selection.projectId === project.id}
                     disabled={navBusy}

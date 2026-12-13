@@ -1,11 +1,11 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
-import type { CSSProperties, DragEvent, ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Bot, Columns2, ExternalLink, FolderKanban, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SquarePen, Trash2 } from 'lucide-react'
+import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
+import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import type { Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
 import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
 import type { OpenPlacement, Resource } from './workspace-state'
-import { ActionMenu, Button, statusNames, Tooltip } from './ui'
+import { ActionMenu, Button, ContextMenu, statusNames } from './ui'
 import type { ActionMenuItem } from './ui'
 import { canCreateProjectSession, canManageProject } from './composer-helpers'
 import { isBusySession } from './session-state'
@@ -17,7 +17,7 @@ import { remoteSessionLabel } from './remote-session-label'
 import { remoteQueryKey } from './use-remote-workspace'
 import type { RemoteWorkspace } from './use-remote-workspace'
 import type { RemoteDrag } from './kubernetes-workspace'
-import { clusterReplicaSummary, MachineIcon } from './machine-icon'
+import { MachineIcon } from './machine-icon'
 import { NavTree, NavTreeItem } from './nav-tree'
 import { buildResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
 import type { ResidentAgentTreeNode } from './resident-agent-modal'
@@ -96,6 +96,14 @@ export function groupSessionTree(
   return roots
 }
 
+type RailContextMenu = {
+  x: number
+  y: number
+  label: string
+  items: ActionMenuItem[]
+  host: HTMLElement | null
+}
+
 const EMPTY_RESIDENT_AGENTS: ResidentAgent[] = []
 
 export const WorkspaceRail = memo(function WorkspaceRail({
@@ -141,6 +149,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   const [expandedIdleParents, setExpandedIdleParents] = useState<Set<string>>(new Set())
   const [collapsedActiveParents, setCollapsedActiveParents] = useState<Map<string, string>>(new Map())
   const [archivedExpanded, setArchivedExpanded] = useState(false)
+  const [contextMenu, setContextMenu] = useState<RailContextMenu | null>(null)
   const { railWidth, resizing, commitRailWidth, startResize, handleResizerKeyDown } = useRailResize(collapsed)
   const searchInput = useRef<HTMLInputElement>(null)
   const pendingSearchFocusRef = useRef(false)
@@ -177,9 +186,17 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         ? selected.machineId
         : undefined
 
-  function sessionHarnessDisplay(session: Session, machine?: Machine): string {
-    const matched = machine?.harnesses.find((item) => item.id === session.harnessId)
-    return matched ? harnessLabel(matched, machine?.harnesses ?? []) : session.harnessId
+  function openContextMenu(event: ReactMouseEvent<HTMLElement>, label: string, items: ActionMenuItem[]) {
+    if (items.length === 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    setContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      label,
+      items,
+      host: event.currentTarget.closest('dialog') ?? document.body,
+    })
   }
 
   function sessionMatches(session: Session, machine?: Machine): boolean {
@@ -432,6 +449,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const canOpen = Boolean(onOpenResidentAgent || agent.activeSessionId)
     const openItems: ActionMenuItem[] = canOpen
       ? [
+          { id: 'open', label: '打开对话', icon: <MessageSquare size={13} />, onSelect: () => openResidentAgent(agent) },
           { id: 'tab', label: '在新工作区打开', icon: <Plus size={13} />, onSelect: () => openResidentAgent(agent, 'tab') },
           {
             id: 'split',
@@ -493,7 +511,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const resolved = effectiveSessionByAgentId.get(agent.id)
     const activeSession = resolved?.session
     const effectiveSessionId = resolved?.sessionId
-    const effectiveEpoch = resolved?.epoch ?? agent.epoch
     const childSessions = childSessionsByAgentId.get(agent.id) ?? []
     const visibleChildSessions = hasQuery
       ? childSessions.filter((session) => sessionMatches(session, machineMap.get(session.machineId)))
@@ -528,13 +545,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           : agent.activeSessionStatus && agent.activeSessionStatus in statusNames
             ? statusNames[agent.activeSessionStatus as keyof typeof statusNames]
             : '待命'
-    const tooltipParts = [
-      agent.name,
-      residentAgentRoleKindLabels[agent.roleKind],
-      `第 ${effectiveEpoch} 代`,
-      agent.enabled ? statusSummary : '已暂停自动唤醒',
-      agent.description,
-    ].filter(Boolean)
 
     return (
       <NavTreeItem
@@ -544,10 +554,10 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         ariaLabel={agent.name}
         ariaDescribedBy={descId}
         icon={<ResidentRoleIcon roleKind={agent.roleKind} size={14} />}
-        tooltip={tooltipParts.join(' · ')}
         selected={isSelected}
         muted={!agent.enabled}
         onSelect={() => openResidentAgent(agent)}
+        onContextMenu={(event) => openContextMenu(event, `${agent.name} 操作`, menuItems)}
         expandable={hasNested}
         expanded={isExpanded}
         expandToggleDisabled={hasQuery}
@@ -578,7 +588,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           menuItems.length > 0 ? (
             <ActionMenu
               label={`${agent.name} 操作`}
-              title="常驻节点操作"
+              showTooltip={false}
               items={menuItems}
             />
           ) : undefined
@@ -666,9 +676,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const isSelected = selected?.kind === 'session' && selected.sessionId === session.id
     const harness = resolvedMachine?.harnesses.find((item) => item.id === session.harnessId) ?? { id: session.harnessId }
     const unread = unreadSessionIds?.has(session.id)
-    const machinePrefix = resolvedMachine && showMachinePrefix ? `${resolvedMachine.name} · ` : ''
     const descId = `${statusId}-${keyPrefix}-${encodeURIComponent(session.id)}`
     const hasChildren = children.length > 0
+    const menuItems = sessionMenuItems(session)
 
     let isExpanded = false
     let activeSignature = ''
@@ -691,9 +701,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         ariaLabel={session.title}
         ariaDescribedBy={descId}
         icon={<HarnessIcon harness={harness} size={14} />}
-        tooltip={`${machinePrefix}${sessionHarnessDisplay(session, resolvedMachine)} · ${session.cwd} · ${statusNames[session.status]}`}
         selected={isSelected}
         onSelect={() => onOpen({ kind: 'session', sessionId: session.id })}
+        onContextMenu={(event) => openContextMenu(event, `${session.title} 操作`, menuItems)}
         draggable={Boolean(onSessionDragStart)}
         onDragStart={(event) => onSessionDragStart?.(event, session)}
         onDragEnd={onSessionDragEnd}
@@ -719,8 +729,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         actions={
           <ActionMenu
             label={`${session.title} 打开方式`}
-            title="打开方式"
-            items={sessionMenuItems(session)}
+            showTooltip={false}
+            items={menuItems}
           />
         }
       >
@@ -785,6 +795,63 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     ]
   }
 
+  function projectMenuItems(project: Project, isFolded: boolean, allowToggle = true): ActionMenuItem[] {
+    return [
+      ...(canCreateProjectSession(project.myRole)
+        ? [{
+            id: 'new-session',
+            label: '新建对话',
+            icon: <SquarePen size={13} />,
+            onSelect: () => onOpen({ kind: 'new', projectId: project.id }),
+          }]
+        : []),
+      {
+        id: 'open-overview',
+        label: '打开项目概览',
+        icon: <FolderKanban size={13} />,
+        onSelect: () => onOpen({ kind: 'project', projectId: project.id }),
+      },
+      ...(allowToggle && !hasQuery
+        ? [{
+            id: 'toggle-fold',
+            label: isFolded ? '展开项目列表' : '收起项目列表',
+            icon: isFolded ? <ChevronRight size={13} /> : <ChevronDown size={13} />,
+            dividerBefore: true,
+            onSelect: () => toggleProjectGroup(project.id),
+          }]
+        : []),
+    ]
+  }
+
+  function machineMenuItems(machine: Machine, isFolded: boolean, allowToggle = true): ActionMenuItem[] {
+    const isOnline = machine.online && !machine.revoked
+    const canStart = isOnline && (machine.kind === 'kubernetes_cluster' || machine.harnesses.some((harness) => harness.available))
+    return [
+      {
+        id: 'open-detail',
+        label: '查看机器详情',
+        icon: <Monitor size={13} />,
+        onSelect: () => onOpen({ kind: 'machine', machineId: machine.id }),
+      },
+      {
+        id: 'new-session',
+        label: '在此机器新建对话',
+        icon: <SquarePen size={13} />,
+        disabled: !canStart,
+        onSelect: () => onOpen({ kind: 'new', machineId: machine.id }),
+      },
+      ...(allowToggle && !hasQuery
+        ? [{
+            id: 'toggle-fold',
+            label: isFolded ? '展开会话列表' : '收起会话列表',
+            icon: isFolded ? <ChevronRight size={13} /> : <ChevronDown size={13} />,
+            dividerBefore: true,
+            onSelect: () => toggleMachine(machine.id),
+          }]
+        : []),
+    ]
+  }
+
   const showCollapsedDivider =
     collapsed &&
     showProjects &&
@@ -803,7 +870,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           variant="primary"
           className="rail-create-button"
           aria-label="新建对话"
-          title="新建对话"
           onClick={() => onOpen({ kind: 'new' })}
         >
           <SquarePen size={15} />
@@ -815,7 +881,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             variant="quiet"
             className="rail-collapsed-search"
             aria-label="展开并搜索工作区"
-            title="展开并搜索工作区"
             onClick={expandAndFocusSearch}
           >
             <Search size={15} />
@@ -833,46 +898,39 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         {!collapsed ? (
           <div className="rail-filter-bar" role="group" aria-label="工作区显示筛选">
             <div className="rail-filter-toggles">
-              <Tooltip side="below" content={showProjects ? '项目 · 点击隐藏' : '项目 · 点击展示'}>
-                <button
-                  type="button"
-                  className={`rail-filter-btn${showProjects ? ' is-active' : ''}`}
-                  aria-label="展示项目"
-                  aria-pressed={showProjects}
-                  onClick={() => setShowProjects((current) => !current)}
-                >
-                  <FolderKanban size={14} aria-hidden="true" />
-                </button>
-              </Tooltip>
-              <Tooltip side="below" content={showMachines ? '机器与设备 · 点击隐藏' : '机器与设备 · 点击展示'}>
-                <button
-                  type="button"
-                  className={`rail-filter-btn${showMachines ? ' is-active' : ''}`}
-                  aria-label="展示机器"
-                  aria-pressed={showMachines}
-                  onClick={() => setShowMachines((current) => !current)}
-                >
-                  <Monitor size={14} aria-hidden="true" />
-                </button>
-              </Tooltip>
-              <Tooltip side="below" content={showArchived ? '已归档 · 点击隐藏' : '已归档 · 点击展示'}>
-                <button
-                  type="button"
-                  className={`rail-filter-btn${showArchived ? ' is-active' : ''}`}
-                  aria-label="展示归档"
-                  aria-pressed={showArchived}
-                  onClick={() => setShowArchived((current) => !current)}
-                >
-                  <Archive size={14} aria-hidden="true" />
-                </button>
-              </Tooltip>
+              <button
+                type="button"
+                className={`rail-filter-btn${showProjects ? ' is-active' : ''}`}
+                aria-label="展示项目"
+                aria-pressed={showProjects}
+                onClick={() => setShowProjects((current) => !current)}
+              >
+                <FolderKanban size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={`rail-filter-btn${showMachines ? ' is-active' : ''}`}
+                aria-label="展示机器"
+                aria-pressed={showMachines}
+                onClick={() => setShowMachines((current) => !current)}
+              >
+                <Monitor size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={`rail-filter-btn${showArchived ? ' is-active' : ''}`}
+                aria-label="展示归档"
+                aria-pressed={showArchived}
+                onClick={() => setShowArchived((current) => !current)}
+              >
+                <Archive size={14} aria-hidden="true" />
+              </button>
             </div>
             {!isLegacy ? (
               <Button
                 variant="quiet"
                 className="icon-button rail-filter-action"
                 aria-label="新建项目"
-                title="新建项目"
                 onClick={onNewProject}
               >
                 <Plus size={14} />
@@ -886,21 +944,17 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         {collapsed ? (
           <>
             {showProjects ? visibleProjects.map((project) => (
-              <Tooltip
+              <button
                 key={project.id}
-                side="right"
-                content={project.description ? `${project.name} · ${project.description} · 打开项目详情` : `${project.name} · 打开项目详情`}
+                type="button"
+                className={`rail-collapsed-icon${selectedProjectId === project.id ? ' resource-selected' : ''}`}
+                aria-label={project.name}
+                aria-current={selectedProjectId === project.id ? 'page' : undefined}
+                onClick={() => onOpen({ kind: 'project', projectId: project.id })}
+                onContextMenu={(event) => openContextMenu(event, `${project.name} 操作`, projectMenuItems(project, false, false))}
               >
-                <button
-                  type="button"
-                  className={`rail-collapsed-icon${selectedProjectId === project.id ? ' resource-selected' : ''}`}
-                  aria-label={project.name}
-                  aria-current={selectedProjectId === project.id ? 'page' : undefined}
-                  onClick={() => onOpen({ kind: 'project', projectId: project.id })}
-                >
-                  <FolderKanban size={16} aria-hidden="true" />
-                </button>
-              </Tooltip>
+                <FolderKanban size={16} aria-hidden="true" />
+              </button>
             )) : null}
 
             {showCollapsedDivider ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
@@ -908,23 +962,22 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             {showMachines ? machines.map((machine) => {
               const isOnline = machine.online && !machine.revoked
               const statusLabel = machine.revoked ? '已撤销' : machine.online ? '在线' : '离线'
-              const replicaLabel = clusterReplicaSummary(machine)
               return (
-                <Tooltip key={machine.id} side="right" content={`${machine.name} · ${replicaLabel ?? `${statusLabel} · ${machine.os}`} · 打开机器详情`}>
-                  <button
-                    type="button"
-                    className={`rail-collapsed-icon${selectedMachineId === machine.id ? ' resource-selected' : ''}`}
-                    aria-label={machine.name}
-                    aria-current={selectedMachineId === machine.id ? 'page' : undefined}
-                    onClick={() => onOpen({ kind: 'machine', machineId: machine.id })}
-                  >
-                    <span className={`machine-node-icon ${isOnline ? 'online' : ''}`}>
-                      <MachineIcon os={machine.os} kind={machine.kind} size={16} />
-                      <i aria-hidden="true" />
-                    </span>
-                    <span className="sr-only">{statusLabel}</span>
-                  </button>
-                </Tooltip>
+                <button
+                  key={machine.id}
+                  type="button"
+                  className={`rail-collapsed-icon${selectedMachineId === machine.id ? ' resource-selected' : ''}`}
+                  aria-label={machine.name}
+                  aria-current={selectedMachineId === machine.id ? 'page' : undefined}
+                  onClick={() => onOpen({ kind: 'machine', machineId: machine.id })}
+                  onContextMenu={(event) => openContextMenu(event, `${machine.name} 操作`, machineMenuItems(machine, false, false))}
+                >
+                  <span className={`machine-node-icon ${isOnline ? 'online' : ''}`}>
+                    <MachineIcon os={machine.os} kind={machine.kind} size={16} />
+                    <i aria-hidden="true" />
+                  </span>
+                  <span className="sr-only">{statusLabel}</span>
+                </button>
               )
             }) : null}
 
@@ -946,7 +999,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   label="系统守护"
                   ariaLabel="系统守护"
                   icon={<Shield size={15} aria-hidden="true" />}
-                  tooltip="站点管理员系统级常驻守护节点"
                   expandable={systemAgentTree.length > 0}
                   expanded={hasQuery ? true : !foldedResidentGroups.has('system')}
                   expandToggleDisabled={hasQuery}
@@ -957,7 +1009,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                         variant="quiet"
                         className="icon-button"
                         aria-label="新建系统守护节点"
-                        title="新建系统守护节点"
                         onClick={() => onCreateResidentAgent({ scope: 'system' })}
                       >
                         <Plus size={14} />
@@ -976,7 +1027,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   label="个人常驻管家"
                   ariaLabel="个人常驻管家"
                   icon={<Bot size={15} aria-hidden="true" />}
-                  tooltip="个人常驻智能体，可直接挂载本人名下的远程设备"
                   expandable={personalAgentTree.length > 0}
                   expanded={hasQuery ? true : !foldedResidentGroups.has('personal')}
                   expandToggleDisabled={hasQuery}
@@ -987,7 +1037,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                         variant="quiet"
                         className="icon-button"
                         aria-label="新建个人常驻管家"
-                        title="新建个人常驻管家"
                         onClick={() => onCreateResidentAgent({ scope: 'personal' })}
                       >
                         <Plus size={14} />
@@ -1009,9 +1058,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                     emphasis="root"
                     label={project.name}
                     icon={<FolderKanban size={15} aria-hidden="true" />}
-                    tooltip={project.description ? `${project.name} · ${project.description}` : project.name}
                     selected={isProjectSelected}
                     onSelect={() => onOpen({ kind: 'project', projectId: project.id })}
+                    onContextMenu={(event) => openContextMenu(event, `${project.name} 操作`, projectMenuItems(project, isFolded))}
                     expandable
                     expanded={!isFolded}
                     expandToggleDisabled={hasQuery}
@@ -1023,7 +1072,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                           variant="quiet"
                           className="icon-button"
                           aria-label={`在 ${project.name} 新建对话`}
-                          title={`在 ${project.name} 新建对话`}
                           onClick={() => onOpen({ kind: 'new', projectId: project.id })}
                         >
                           <Plus size={14} />
@@ -1042,7 +1090,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
               {showMachines ? visibleMachineGroups.map(({ machine, sessions: matches }) => {
                 const isOnline = machine.online && !machine.revoked
                 const statusLabel = machine.revoked ? '已撤销' : machine.online ? '在线' : '离线'
-                const replicaLabel = clusterReplicaSummary(machine)
                 const compactReplicaTag = machine.kind === 'kubernetes_cluster'
                   ? `${machine.clusterStatus?.readyReplicas ?? 0}/${machine.clusterConfig?.maxReplicas ?? machine.capacity} Pod`
                   : null
@@ -1062,9 +1109,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                         <i aria-hidden="true" />
                       </span>
                     }
-                    tooltip={`${machine.name} · ${replicaLabel ?? `${statusLabel} · ${machine.os}`}`}
                     selected={(selected?.kind === 'machine' || selected?.kind === 'machines') && selected.machineId === machine.id}
                     onSelect={() => onOpen({ kind: 'machine', machineId: machine.id })}
+                    onContextMenu={(event) => openContextMenu(event, `${machine.name} 操作`, machineMenuItems(machine, isFolded))}
                     expandable
                     expanded={!isFolded}
                     expandToggleDisabled={hasQuery}
@@ -1094,23 +1141,43 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                 const deletableArchived = archivedSessions.filter((session) =>
                   (canControlSession ? canControlSession(session) : true) && !isBusySession(session),
                 )
+                const archivedGroupMenuItems: ActionMenuItem[] = [
+                  ...(!hasQuery
+                    ? [{
+                        id: 'toggle-archived',
+                        label: isArchivedOpen ? '收起已归档' : '展开已归档',
+                        icon: isArchivedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />,
+                        onSelect: () => setArchivedExpanded((current) => !current),
+                      }]
+                    : []),
+                  ...(onPurgeArchivedSessions && deletableArchived.length > 0
+                    ? [{
+                        id: 'purge-archived',
+                        label: '清空已归档',
+                        icon: <Trash2 size={13} />,
+                        danger: true,
+                        dividerBefore: !hasQuery,
+                        onSelect: () => onPurgeArchivedSessions(deletableArchived),
+                      }]
+                    : []),
+                ]
                 return (
                 <NavTreeItem
                   nodeKey="archived"
                   emphasis="root"
                   label="已归档"
                   icon={<Archive size={15} aria-hidden="true" />}
-                  tooltip={`已归档 · ${visibleArchivedSessions.length}`}
                   expandable
                   expanded={isArchivedOpen}
                   expandToggleDisabled={hasQuery}
                   onToggle={() => setArchivedExpanded((current) => !current)}
+                  onContextMenu={(event) => openContextMenu(event, '已归档操作', archivedGroupMenuItems)}
                   meta={<span className="nav-tree-count">{visibleArchivedSessions.length}</span>}
                   actions={
                     onPurgeArchivedSessions && deletableArchived.length > 0 ? (
                       <ActionMenu
                         label="已归档操作"
-                        title="已归档操作"
+                        showTooltip={false}
                         items={[
                           {
                             id: 'purge-archived',
@@ -1127,6 +1194,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                   {visibleArchivedSessions.map((session) => {
                     const machine = machineMap.get(session.machineId)
                     const descId = `${statusId}-archived-${encodeURIComponent(session.id)}`
+                    const menuItems = sessionMenuItems(session)
                     return (
                       <NavTreeItem
                         key={session.id}
@@ -1136,9 +1204,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                         ariaLabel={session.title}
                         ariaDescribedBy={descId}
                         icon={<HarnessIcon harness={machine?.harnesses.find((harness) => harness.id === session.harnessId) ?? { id: session.harnessId }} size={14} />}
-                        tooltip={`${machine ? `${machine.name} · ` : ''}${sessionHarnessDisplay(session, machine)} · ${session.cwd} · 已归档`}
                         selected={selected?.kind === 'session' && selected.sessionId === session.id}
                         onSelect={() => onOpen({ kind: 'session', sessionId: session.id })}
+                        onContextMenu={(event) => openContextMenu(event, `${session.title} 操作`, menuItems)}
                         draggable={Boolean(onSessionDragStart)}
                         onDragStart={(event) => onSessionDragStart?.(event, session)}
                         onDragEnd={onSessionDragEnd}
@@ -1146,8 +1214,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                         actions={
                           <ActionMenu
                             label={`${session.title} 打开方式`}
-                            title="打开方式"
-                            items={sessionMenuItems(session)}
+                            showTooltip={false}
+                            items={menuItems}
                           />
                         }
                       />
@@ -1175,7 +1243,6 @@ export const WorkspaceRail = memo(function WorkspaceRail({
             variant="quiet"
             className="icon-button rail-collapse"
             aria-label={collapsed ? '展开工作区导航' : '收起工作区导航'}
-            title={collapsed ? '展开工作区导航' : '收起工作区导航'}
             onClick={onCollapse}
           >
             {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
@@ -1198,6 +1265,16 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           onKeyDown={handleResizerKeyDown}
         />
       ) : null}
+
+      <ContextMenu
+        open={contextMenu !== null}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        label={contextMenu?.label ?? ''}
+        items={contextMenu?.items ?? []}
+        host={contextMenu?.host}
+        onClose={() => setContextMenu(null)}
+      />
     </aside>
   )
 })

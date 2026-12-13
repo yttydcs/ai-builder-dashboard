@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
+import type { DragEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { Tooltip } from './ui'
 import './nav-tree.css'
 
 export type NavTreeSemantics = 'navigation' | 'tree'
@@ -176,10 +175,9 @@ export type NavTreeItemProps = {
   icon?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
-  tooltip?: ReactNode
-  tooltipSide?: 'above' | 'below' | 'left' | 'right'
   selected?: boolean
   onSelect?: () => void
+  onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void
   expandable?: boolean
   expanded?: boolean
   expandDisabled?: boolean
@@ -206,10 +204,9 @@ export function NavTreeItem({
   icon,
   meta,
   actions,
-  tooltip,
-  tooltipSide = 'below',
   selected = false,
   onSelect,
+  onContextMenu,
   expandable = false,
   expanded = false,
   expandDisabled = false,
@@ -239,6 +236,10 @@ export function NavTreeItem({
   const canToggle = expandable && !expandDisabled && !expandToggleDisabled && !isDisabled && Boolean(onToggle)
   const hasSelect = Boolean(onSelect)
   const isFullToggleRow = expandable && !hasSelect && !isTree
+  const hasIcon = icon !== undefined && icon !== null
+  const usesIconSwap = expandable && hasIcon
+  const canSwapToChevron = usesIconSwap && canToggle
+  const hasLeadingTwistie = expandable && !isFullToggleRow
 
   const childContext = useMemo<NavTreeContextValue>(
     () => ({ ...ctx, depth: ctx.depth + 1 }),
@@ -313,7 +314,7 @@ export function NavTreeItem({
     <button
       ref={mainRef}
       type="button"
-      className={`nav-tree-main${isFullToggleRow ? ' is-toggle-row' : ''}${!hasSelect ? ' is-static' : ''}`}
+      className={`nav-tree-main${isFullToggleRow ? ' is-toggle-row' : ''}${hasLeadingTwistie ? ' has-leading-twistie' : ''}${!hasSelect ? ' is-static' : ''}`}
       data-nav-tree-main=""
       data-nav-tree-key={itemKey}
       role={isTree ? 'treeitem' : undefined}
@@ -338,11 +339,20 @@ export function NavTreeItem({
       onDoubleClick={handleMainDoubleClick}
     >
       {isFullToggleRow ? (
-        <span className="nav-tree-twistie is-decorative" aria-hidden="true">
-          {chevron}
-        </span>
-      ) : null}
-      {icon !== undefined && icon !== null ? (
+        hasIcon ? (
+          <span
+            className={`nav-tree-twistie is-decorative has-icon-swap${canSwapToChevron ? ' can-swap' : ''}`}
+            aria-hidden="true"
+          >
+            <span className="nav-tree-icon nav-tree-slot-icon">{icon}</span>
+            <span className="nav-tree-slot-chevron">{chevron}</span>
+          </span>
+        ) : (
+          <span className="nav-tree-twistie is-decorative" aria-hidden="true">
+            {chevron}
+          </span>
+        )
+      ) : !expandable && hasIcon ? (
         <span className="nav-tree-icon">{icon}</span>
       ) : null}
       <span className="nav-tree-label">{label}</span>
@@ -352,8 +362,6 @@ export function NavTreeItem({
     </button>
   )
 
-  const hasTooltip = tooltip !== undefined && tooltip !== null && tooltip !== ''
-  const tooltipAlign = tooltipSide === 'left' || tooltipSide === 'right' ? 'center' : 'start'
   const showGroup = isExpanded && (isTree || (children !== undefined && children !== null && children !== false))
 
   return (
@@ -362,33 +370,31 @@ export function NavTreeItem({
         className={`nav-tree-row${selected ? ' is-selected' : ''}${emphasis === 'root' ? ' is-root' : ''}${muted ? ' is-muted' : ''}${isDisabled ? ' is-disabled' : ''}`}
         data-nav-tree-row=""
         onKeyDown={handleRowKeyDown}
+        onContextMenu={onContextMenu}
       >
-        {expandable ? (
-          isFullToggleRow ? null : (
-            <button
-              type="button"
-              className="nav-tree-twistie"
-              data-nav-tree-twistie=""
-              tabIndex={isTree ? -1 : undefined}
-              disabled={isDisabled || expandDisabled || expandToggleDisabled}
-              aria-expanded={expandDisabled ? undefined : isExpanded}
-              aria-label={resolvedExpandLabel}
-              onClick={() => {
-                if (canToggle) onToggle?.()
-                if (isTree) mainRef.current?.focus()
-              }}
-            >
-              {chevron}
-            </button>
-          )
-        ) : (
-          <span className="nav-tree-twistie is-leaf" aria-hidden="true" />
-        )}
-        {hasTooltip ? (
-          <Tooltip side={tooltipSide} align={tooltipAlign} content={tooltip}>
-            {mainButton}
-          </Tooltip>
-        ) : mainButton}
+        {hasLeadingTwistie ? (
+          <button
+            type="button"
+            className={`nav-tree-twistie${usesIconSwap ? ` has-icon-swap${canSwapToChevron ? ' can-swap' : ''}` : ''}`}
+            data-nav-tree-twistie=""
+            tabIndex={isTree ? -1 : undefined}
+            disabled={isDisabled || expandDisabled || expandToggleDisabled}
+            aria-expanded={expandDisabled ? undefined : isExpanded}
+            aria-label={resolvedExpandLabel}
+            onClick={() => {
+              if (canToggle) onToggle?.()
+              if (isTree) mainRef.current?.focus()
+            }}
+          >
+            {usesIconSwap ? (
+              <>
+                <span className="nav-tree-icon nav-tree-slot-icon" aria-hidden="true">{icon}</span>
+                <span className="nav-tree-slot-chevron" aria-hidden="true">{chevron}</span>
+              </>
+            ) : chevron}
+          </button>
+        ) : null}
+        {mainButton}
         {actions ? <div className="nav-tree-actions">{actions}</div> : null}
       </div>
       {showGroup ? (

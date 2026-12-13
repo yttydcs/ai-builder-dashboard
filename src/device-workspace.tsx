@@ -353,7 +353,7 @@ function DeviceWorkspaceContent({
   const addDeviceAction = (
     <ActionMenu
       label="添加设备"
-      title="添加设备"
+      showTooltip={false}
       icon={<Plus size={16} />}
       items={[
         ...(onEnroll ? [
@@ -379,31 +379,27 @@ function DeviceWorkspaceContent({
 
   const collapsedNavigation = (
     <>
-      <Tooltip side="right" content="展开并搜索设备">
-        <button
-          type="button"
-          className="rail-collapsed-icon"
-          aria-label="展开并搜索设备"
-          onClick={() => {
-            pendingSearchFocusRef.current = true
-            setRailCollapsed(false)
-          }}
-        >
-          <Search size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <Tooltip side="right" content="机器概览">
-        <button
-          type="button"
-          className={`rail-collapsed-icon${!connectionView && resource.kind === 'machines' ? ' resource-selected' : ''}`}
-          aria-label="机器概览"
-          aria-current={!connectionView && resource.kind === 'machines' ? 'page' : undefined}
-          disabled={editor.busy}
-          onClick={() => navigate({ kind: 'node', resource: { kind: 'machines' } })}
-        >
-          <Monitor size={16} aria-hidden="true" />
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className="rail-collapsed-icon"
+        aria-label="展开并搜索设备"
+        onClick={() => {
+          pendingSearchFocusRef.current = true
+          setRailCollapsed(false)
+        }}
+      >
+        <Search size={16} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={`rail-collapsed-icon${!connectionView && resource.kind === 'machines' ? ' resource-selected' : ''}`}
+        aria-label="机器概览"
+        aria-current={!connectionView && resource.kind === 'machines' ? 'page' : undefined}
+        disabled={editor.busy}
+        onClick={() => navigate({ kind: 'node', resource: { kind: 'machines' } })}
+      >
+        <Monitor size={16} aria-hidden="true" />
+      </button>
       {allDeviceRows.length > 0 ? <div className="rail-collapsed-divider" aria-hidden="true" /> : null}
       {allDeviceRows.map(row => {
         if ('machine' in row) {
@@ -415,38 +411,36 @@ function DeviceWorkspaceContent({
           const subSummary = replicaSummary ?? k8sNodeSummary
           const kindText = machine.kind === 'kubernetes_cluster' ? '弹性计划' : machine.k8sNodeConfig ? 'K8s 常用节点' : 'Node'
           return (
-            <Tooltip key={row.key} side="right" content={`${machine.name} · ${subSummary ?? `${kindText} · ${status}`}`}>
-              <button
-                type="button"
-                className={`rail-collapsed-icon${selectedRow ? ' resource-selected' : ''}`}
-                aria-label={`${machine.name} ${kindText} · ${subSummary ?? status}`}
-                aria-current={selectedRow ? 'page' : undefined}
-                disabled={editor.busy}
-                onClick={() => navigate({ kind: 'node', resource: resource.kind === 'machine' && resource.machineId === machine.id ? resource : { kind: 'machine', machineId: machine.id } })}
-              >
-                <span className={`machine-node-icon${machine.online && !machine.revoked ? ' online' : ''}`}>
-                  <MachineIcon os={machine.os} kind={machine.kind} size={16} />
-                  <i aria-hidden="true" />
-                </span>
-              </button>
-            </Tooltip>
+            <button
+              key={row.key}
+              type="button"
+              className={`rail-collapsed-icon${selectedRow ? ' resource-selected' : ''}`}
+              aria-label={`${machine.name} ${kindText} · ${subSummary ?? status}`}
+              aria-current={selectedRow ? 'page' : undefined}
+              disabled={editor.busy}
+              onClick={() => navigate({ kind: 'node', resource: resource.kind === 'machine' && resource.machineId === machine.id ? resource : { kind: 'machine', machineId: machine.id } })}
+            >
+              <span className={`machine-node-icon${machine.online && !machine.revoked ? ' online' : ''}`}>
+                <MachineIcon os={machine.os} kind={machine.kind} size={16} />
+                <i aria-hidden="true" />
+              </span>
+            </button>
           )
         }
         const entry = row.entry
         const selectedRow = connectionView && entry.id === editor.selectedId
         return (
-          <Tooltip key={row.key} side="right" content={`${entry.name} · ${deviceTypeLabels[entry.type]}`}>
-            <button
-              type="button"
-              className={`rail-collapsed-icon${selectedRow ? ' resource-selected' : ''}`}
-              aria-label={`${entry.name} ${deviceTypeLabels[entry.type]}`}
-              aria-current={selectedRow ? 'page' : undefined}
-              disabled={editor.busy}
-              onClick={() => navigate({ kind: 'connection', id: entry.id })}
-            >
-              <DeviceIcon type={entry.type} size={16} />
-            </button>
-          </Tooltip>
+          <button
+            key={row.key}
+            type="button"
+            className={`rail-collapsed-icon${selectedRow ? ' resource-selected' : ''}`}
+            aria-label={`${entry.name} ${deviceTypeLabels[entry.type]}`}
+            aria-current={selectedRow ? 'page' : undefined}
+            disabled={editor.busy}
+            onClick={() => navigate({ kind: 'connection', id: entry.id })}
+          >
+            <DeviceIcon type={entry.type} size={16} />
+          </button>
         )
       })}
     </>
@@ -504,7 +498,6 @@ function DeviceWorkspaceContent({
                 nodeKey={row.key}
                 label={machine.name}
                 ariaLabel={`${machine.name} ${kindText} · ${subSummary ?? status}`}
-                tooltip={`${machine.name} · ${subSummary ?? `${kindText} · ${status}`}${machine.version ? ` · ${machine.version}` : ''}${upgradable && nodeTargetVersion ? `（可升级至 ${nodeTargetVersion}）` : ''}`}
                 icon={
                   <span className={`machine-node-icon${machine.online && !machine.revoked ? ' online' : ''}`}>
                     <MachineIcon os={machine.os} kind={machine.kind} size={16} />
@@ -536,7 +529,6 @@ function DeviceWorkspaceContent({
               nodeKey={row.key}
               label={entry.name}
               ariaLabel={`${entry.name} ${deviceTypeLabels[entry.type]}`}
-              tooltip={`${entry.name} · ${deviceTypeLabels[entry.type]}`}
               icon={<DeviceIcon type={entry.type} size={15} />}
               selected={selectedRow}
               disabled={editor.busy}

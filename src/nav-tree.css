@@ -12,10 +12,10 @@
 .nav-tree-row {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
   min-height: 32px;
-  padding: 0 4px 0 3px;
+  padding: 0 4px;
   border-radius: 6px;
   font-size: 13px;
   line-height: 18px;
@@ -56,9 +56,10 @@
 }
 
 .nav-tree-twistie {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -67,6 +68,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--muted-foreground);
+  cursor: pointer;
   transition: background 110ms, color 110ms;
 }
 
@@ -85,9 +87,63 @@ button.nav-tree-twistie:disabled {
   cursor: default;
 }
 
-.nav-tree-twistie.is-decorative,
-.nav-tree-twistie.is-leaf {
+button.nav-tree-twistie.has-icon-swap:disabled {
+  opacity: 1;
+}
+
+.nav-tree-twistie.is-decorative {
   pointer-events: none;
+  cursor: inherit;
+}
+
+.nav-tree-twistie.has-icon-swap .nav-tree-slot-icon,
+.nav-tree-twistie.has-icon-swap .nav-tree-slot-chevron {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 130ms ease, transform 130ms ease;
+}
+
+.nav-tree-twistie.has-icon-swap .nav-tree-slot-icon {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.nav-tree-twistie.has-icon-swap .nav-tree-slot-chevron {
+  opacity: 0;
+  transform: scale(0.75);
+  pointer-events: none;
+}
+
+.nav-tree-row:hover:not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-icon,
+.nav-tree-row:has(:focus-visible):not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-icon {
+  opacity: 0;
+  transform: scale(0.75);
+}
+
+.nav-tree-row:hover:not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-chevron,
+.nav-tree-row:has(:focus-visible):not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-chevron {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-tree-twistie.has-icon-swap .nav-tree-slot-icon,
+  .nav-tree-twistie.has-icon-swap .nav-tree-slot-chevron {
+    transition: opacity 80ms ease;
+    transform: none;
+  }
+
+  .nav-tree-row:hover:not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-icon,
+  .nav-tree-row:has(:focus-visible):not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-icon,
+  .nav-tree-row:hover:not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-chevron,
+  .nav-tree-row:has(:focus-visible):not(.is-disabled) .nav-tree-twistie.has-icon-swap.can-swap .nav-tree-slot-chevron {
+    transform: none;
+  }
 }
 
 .nav-tree-main {
@@ -97,7 +153,7 @@ button.nav-tree-twistie:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 4px 4px 2px;
+  padding: 4px 4px 4px 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -105,6 +161,10 @@ button.nav-tree-twistie:disabled {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.nav-tree-main.has-leading-twistie {
+  padding-left: 2px;
 }
 
 .nav-tree-main:focus-visible {
@@ -117,19 +177,10 @@ button.nav-tree-twistie:disabled {
   cursor: not-allowed;
 }
 
-/* Pure toggle row keeps decorative chevron at x = 12px and icon at x = 25px, matching split-hotspot rows */
-.nav-tree-main.is-toggle-row {
-  padding-left: 0;
-}
-
-.nav-tree-main.is-toggle-row > .nav-tree-twistie {
-  margin-right: -2px;
-}
-
 .nav-tree-icon {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -188,8 +239,8 @@ button.nav-tree-twistie:disabled {
 }
 
 .nav-tree-group {
-  margin: 1px 0 2px 11.5px;
-  padding-left: 5px;
+  margin: 1px 0 2px 13.5px;
+  padding-left: 7px;
   border-left: 1px solid var(--border);
   display: grid;
   gap: 1px;
