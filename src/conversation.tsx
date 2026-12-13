@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
-import type { Case, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
+import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUpRight, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
+import type { Case, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, SessionInboxItem, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
 import { CaseHandoffInlineCard } from './case-handoff-modal'
 import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
@@ -340,7 +340,110 @@ type QueuedFollowup = {
   id: string
   envelopeId?: string
   text: string
-  cancelling?: boolean
+  submittedAtRevision?: number
+}
+
+type SteerMode = 'steer' | 'interrupt_and_send' | 'deliver'
+
+function steerNotice(mode: SteerMode) {
+  if (mode === 'steer') return '已引导注入当前回合'
+  return mode === 'interrupt_and_send' ? '已中断当前回合，将立即发送' : '已立即发送'
+}
+
+function mergeInbox(items: SessionInboxItem[], current: QueuedFollowup[], revision: number) {
+  const ids = new Set(items.map(item => item.id))
+  return [
+    ...items.map(({ id, text }) => ({ id, envelopeId: id, text })),
+    // A read started before a send completed may not include its envelope yet.
+    ...current.filter(item => item.submittedAtRevision === revision && !ids.has(item.id)),
+  ]
+}
+
+function QueueDock({ items, disabled, nativeSteer, onMove, onSteer, onCancel }: {
+  items: QueuedFollowup[]
+  disabled: boolean
+  nativeSteer: boolean
+  onMove?: (from: number, to: number) => void
+  onSteer?: (item: QueuedFollowup) => void
+  onCancel?: (item: QueuedFollowup, edit: boolean) => void
+}) {
+  const [dragId, setDragId] = useState<string>()
+  const [target, setTarget] = useState<number>()
+  const from = items.findIndex(item => item.id === dragId)
+  const sortable = Boolean(onMove && items.length > 1)
+  const label = nativeSteer ? '引导' : '插队发送'
+
+  function endDrag() {
+    setDragId(undefined)
+    setTarget(undefined)
+  }
+
+  return (
+    <section className="composer-queue-dock" aria-label="排队中的消息">
+      <header>
+        <Clock size={13} />待发送 · {items.length} 条
+        {sortable && <span>拖拽排序</span>}
+      </header>
+      <div className="composer-queue-list">
+        {items.map((item, index) => (
+          <div
+            key={item.id}
+            className="composer-queue-item"
+            data-dragging={from === index || undefined}
+            data-drop={index === target && from !== index ? (from < index ? 'after' : 'before') : undefined}
+            draggable={sortable && !disabled}
+            tabIndex={sortable ? 0 : undefined}
+            aria-keyshortcuts={sortable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+            onKeyDown={event => {
+              if (!event.altKey || !sortable || disabled || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
+              event.preventDefault()
+              onMove?.(index, index + (event.key === 'ArrowUp' ? -1 : 1))
+            }}
+            onDragStart={event => {
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', item.id)
+              setDragId(item.id)
+            }}
+            onDragOver={event => {
+              if (from < 0 || disabled) return
+              event.preventDefault()
+              setTarget(index)
+            }}
+            onDrop={event => {
+              if (from < 0 || disabled) return
+              event.preventDefault()
+              endDrag()
+              onMove?.(from, index)
+            }}
+            onDragEnd={endDrag}
+          >
+            <GripVertical size={14} aria-hidden="true" />
+            <span className="composer-queue-text" title={item.text}>{item.text || '[附件]'}</span>
+            {item.envelopeId && (
+              <div className="composer-queue-actions">
+                {onSteer && (
+                  <button type="button" disabled={disabled} onClick={() => onSteer(item)}
+                    title={nativeSteer ? '引导当前回合' : '中断当前回合并立即发送'}>
+                    <ArrowUpRight size={14} />{label}
+                  </button>
+                )}
+                {onCancel && (
+                  <>
+                    <button type="button" disabled={disabled || !item.text} aria-label="返回编辑" title="返回编辑" onClick={() => onCancel(item, true)}>
+                      <Pencil size={13} />
+                    </button>
+                    <button type="button" disabled={disabled} aria-label="撤回排队消息" title="撤回排队消息" onClick={() => onCancel(item, false)}>
+                      <X size={14} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
 }
 
 function detectReplayedResumeIndices(events: readonly SessionEvent[]): Set<number> {
@@ -1534,6 +1637,10 @@ type ConversationProps = {
   actionError?: string | null
   onAction: (action: 'messages' | 'interrupt' | 'permissions' | 'close', payload?: object) => Promise<boolean>
   onSendMessage?: (payload: MessageInput) => Promise<SendMessageResult | null>
+  allowSteer?: boolean
+  onLoadSessionInbox?: () => Promise<SessionInboxItem[]>
+  onReorderQueuedMessages?: (ids: string[]) => Promise<SessionInboxItem[]>
+  onSteerQueuedMessage?: (id: string) => Promise<{ mode: SteerMode }>
   onCancelQueuedMessage?: (envelopeId: string) => Promise<boolean>
   api?: PlatformApi
   apiOrigin?: string
@@ -1644,6 +1751,10 @@ function ConversationInner({
   actionError,
   onAction,
   onSendMessage,
+  allowSteer = true,
+  onLoadSessionInbox,
+  onReorderQueuedMessages,
+  onSteerQueuedMessage,
   onCancelQueuedMessage,
   api,
   apiOrigin,
@@ -1711,6 +1822,8 @@ function ConversationInner({
   const [unknownConfirmed, setUnknownConfirmed] = useState(false)
   const [nearBottom, setNearBottom] = useState(true)
   const [answered, setAnswered] = useState<Set<string>>(new Set())
+  const [queuePending, setQueuePending] = useState(false)
+  const inboxRevision = useRef(0)
   const [queuedItems, setQueuedItems] = useState<QueuedFollowup[]>([])
   const [diffTarget, setDiffTarget] = useState<{ kind: 'self' } | { kind: 'child'; sessionId: string; title: string } | null>(null)
   const [workspaceDetailOpen, setWorkspaceDetailOpen] = useState(false)
@@ -1878,12 +1991,19 @@ function ConversationInner({
   }, [historyReady, latestAnchorSeq, sampleFocusSequence])
 
   useEffect(() => {
-    if (session.status === 'idle' && (session.queuedInboxCount ?? 0) === 0) {
-      setQueuedItems([])
-    } else if (session.queuedInboxCount === 0 && queuedItems.length > 0) {
-      setQueuedItems([])
+    if (!onLoadSessionInbox) {
+      if (session.status === 'idle' || session.queuedInboxCount === 0) setQueuedItems([])
+      return
     }
-  }, [session.status, session.queuedInboxCount, queuedItems.length])
+    const revision = ++inboxRevision.current
+    void onLoadSessionInbox().then(items => {
+      if (revision !== inboxRevision.current) return
+      setQueuedItems(current => mergeInbox(items, current, revision))
+    }).catch(error => {
+      if (revision === inboxRevision.current) toast.error(errorMessage(error))
+    })
+    return () => { inboxRevision.current++ }
+  }, [session.id, session.status, session.queuedInboxCount, onLoadSessionInbox, toast])
 
   useEffect(() => {
     if (nearBottom && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
@@ -1898,9 +2018,10 @@ function ConversationInner({
 
   async function send(inputPayload: MessageInput): Promise<boolean> {
     const submittedText = text
-    const isQueueSubmit = Boolean(inputPayload.queueIfBusy && canQueue)
+    const steer = allowSteer && canQueue && inputPayload.steer
+    const isQueueSubmit = !steer && inputPayload.queueIfBusy && canQueue
     const hasContent = Boolean(inputPayload.text.trim() || inputPayload.attachments?.length)
-    if ((!canSend && !isQueueSubmit) || !hasContent) return false
+    if ((!canSend && !isQueueSubmit && !steer) || !hasContent) return false
     const body: MessageInput = {
       text: inputPayload.text,
       ...(inputPayload.modelId ? { modelId: inputPayload.modelId } : {}),
@@ -1909,6 +2030,7 @@ function ConversationInner({
       ...(inputPayload.configOptions ? { configOptions: inputPayload.configOptions } : {}),
       ...(inputPayload.attachments?.length ? { attachments: inputPayload.attachments } : {}),
       ...(inputPayload.references?.length ? { references: inputPayload.references } : {}),
+      ...(steer ? { steer: true } : {}),
       ...(isQueueSubmit ? { queueIfBusy: true } : {}),
       ...(session.autoApprove ? { autoApprove: true } : {}),
     }
@@ -1918,13 +2040,16 @@ function ConversationInner({
         const result = await onSendMessage(body)
         if (result) {
           setText((current) => current === submittedText ? '' : current)
-          if (result.queued || isQueueSubmit) {
-            setQueuedItems((current) => [
+          if (result.mode) toast.success(steerNotice(result.mode))
+          if (result.queued) {
+            const submittedAtRevision = inboxRevision.current
+            setQueuedItems(current => current.some(item => item.id === result.envelopeId) ? current : [
               ...current,
               {
                 id: result.envelopeId || `local-${Date.now()}-${current.length}`,
                 envelopeId: result.envelopeId,
                 text: queueLabelText,
+                submittedAtRevision,
               },
             ])
           }
@@ -1948,20 +2073,57 @@ function ConversationInner({
     }
   }
 
-  async function cancelQueued(item: QueuedFollowup) {
-    if (!item.envelopeId || !onCancelQueuedMessage || item.cancelling) return
-    setQueuedItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, cancelling: true } : entry))
+  async function updateQueue(action: () => Promise<void>) {
+    inboxRevision.current++
+    setQueuePending(true)
     try {
-      const ok = await onCancelQueuedMessage(item.envelopeId)
-      if (ok) {
-        setQueuedItems((current) => current.filter((entry) => entry.id !== item.id))
-      } else {
-        setQueuedItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, cancelling: false } : entry))
-      }
+      await action()
     } catch (error) {
-      setQueuedItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, cancelling: false } : entry))
       toast.error(errorMessage(error))
+    } finally {
+      inboxRevision.current++
+      setQueuePending(false)
     }
+  }
+
+  function actOnQueued(item: QueuedFollowup, action: 'steer' | 'edit' | 'cancel') {
+    const id = item.envelopeId
+    if (!id) return
+    void updateQueue(async () => {
+      if (action === 'steer') {
+        if (!onSteerQueuedMessage) return
+        const { mode } = await onSteerQueuedMessage(id)
+        toast.success(steerNotice(mode))
+      } else if (!await onCancelQueuedMessage?.(id)) return
+      setQueuedItems(current => current.filter(entry => entry.id !== id))
+      if (action === 'edit') {
+        setText(current => current ? `${current}\n\n${item.text}` : item.text)
+        requestAnimationFrame(() => {
+          const input = document.getElementById(messageInputId) as HTMLTextAreaElement | null
+          input?.focus()
+          input?.setSelectionRange(input.value.length, input.value.length)
+        })
+      }
+    })
+  }
+
+  function reorderQueued(from: number, to: number) {
+    if (!onReorderQueuedMessages || from === to || to < 0 || to >= queuedItems.length) return
+    const next = [...queuedItems]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    setQueuedItems(next)
+    void updateQueue(async () => {
+      const revision = inboxRevision.current
+      try {
+        const items = await onReorderQueuedMessages(next.map(item => item.id))
+        setQueuedItems(current => mergeInbox(items, current, revision))
+      } catch (error) {
+        const ids = new Set(queuedItems.map(item => item.id))
+        setQueuedItems(current => [...queuedItems, ...current.filter(item => !ids.has(item.id))])
+        throw error
+      }
+    })
   }
 
   async function copyNative() {
@@ -2765,43 +2927,6 @@ function ConversationInner({
             ) : null}
           </Notice>
         ) : null}
-        {!showRecovery && (queuedItems.length > 0 || (session.queuedInboxCount ?? 0) > 0) ? (
-          <div className="composer-queue-strip" role="status" aria-label="排队中的消息">
-            {queuedItems.map((item) => (
-              <div className="composer-queue-item" key={item.id}>
-                <Clock size={12} aria-hidden="true" />
-                <span className="composer-queue-label">已排队</span>
-                <Tooltip content={item.text}>
-                  <span className="composer-queue-text">{item.text}</span>
-                </Tooltip>
-                {item.envelopeId && onCancelQueuedMessage ? (
-                  <Tooltip content="撤回排队消息">
-                    <button
-                      type="button"
-                      className="composer-queue-cancel"
-                      disabled={item.cancelling}
-                      aria-label="撤回排队消息"
-                      onClick={() => void cancelQueued(item)}
-                    >
-                      <X size={12} />
-                    </button>
-                  </Tooltip>
-                ) : null}
-              </div>
-            ))}
-            {(session.queuedInboxCount ?? 0) > queuedItems.length ? (
-              <div className="composer-queue-item">
-                <Clock size={12} aria-hidden="true" />
-                <span className="composer-queue-label">信箱排队</span>
-                <span className="composer-queue-text">
-                  {queuedItems.length > 0
-                    ? `另有 ${(session.queuedInboxCount ?? 0) - queuedItems.length} 条消息等待当前回合结束`
-                    : `${session.queuedInboxCount} 条消息等待当前回合结束后自动处理`}
-                </span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
         {session.circuitBroken ? (
           <Notice tone="warning" className="archived-session-notice">
             <span>连续自动唤醒已达上限并暂停，发送一条人工消息即可恢复处理信箱。</span>
@@ -2839,6 +2964,17 @@ function ConversationInner({
             disabled={readOnly || (!online && !canDraftOffline) || !session.capabilities.prompt || showRecovery || session.status === 'closing'}
             canSend={canSend}
             canQueue={canQueue}
+            steerMode={allowSteer ? (session.capabilities.steer ? 'steer' : 'interrupt_and_send') : undefined}
+            queueDock={!readOnly && queuedItems.length > 0 && (
+              <QueueDock
+                items={queuedItems}
+                disabled={queuePending || !online || effectiveBusy}
+                nativeSteer={session.capabilities.steer}
+                onMove={onReorderQueuedMessages && queuedItems.every(item => item.envelopeId) ? reorderQueued : undefined}
+                onSteer={onSteerQueuedMessage && (item => actOnQueued(item, 'steer'))}
+                onCancel={onCancelQueuedMessage && ((item, edit) => actOnQueued(item, edit ? 'edit' : 'cancel'))}
+              />
+            )}
             active={showInterrupt}
             canInterrupt={canInterrupt}
             onInterrupt={() => void onAction('interrupt')}

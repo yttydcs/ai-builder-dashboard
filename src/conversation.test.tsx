@@ -14,6 +14,124 @@ const modelError = JSON.stringify({ type: 'error', status: 400, error: { type: '
 function event(sequence: number, type: string, text?: string, data?: Record<string, unknown>): SessionEvent { return { eventId: `event-${sequence}`, sessionId: session.id, sequence, type, text, data, createdAt: session.createdAt } }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+describe('session inbox', () => {
+  const running: Session = { ...session, status: 'running', capabilities: { ...capabilities, steer: true } }
+  const items = ['第一条', '第二条'].map((text, index) => ({
+    id: `env_${index}`, kind: 'user_message', text, createdAt: session.createdAt,
+  }))
+
+  function renderInbox(fetcher: ReturnType<typeof vi.fn>) {
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    render(
+      <Conversation {...baseProps} session={{ ...running, queuedInboxCount: 2 }} busy={false} onAction={vi.fn()}
+        onLoadSessionInbox={() => api.listSessionInbox(session.id)}
+        onReorderQueuedMessages={ids => api.reorderSessionInbox(session.id, ids)}
+        onSteerQueuedMessage={id => api.steerSessionInbox(session.id, id)}
+        onCancelQueuedMessage={async id => { await api.cancelInboxItem(session.id, id); return true }}
+      />,
+    )
+  }
+
+  it('keeps a new envelope across a slow initial read and deduplicates it on refresh', async () => {
+    let finishRead!: (value: typeof items) => void
+    const load = vi.fn()
+      .mockReturnValueOnce(new Promise(resolve => { finishRead = resolve }))
+      .mockResolvedValueOnce(items)
+      .mockResolvedValueOnce([])
+    const props = {
+      ...baseProps, busy: false, onAction: vi.fn(), onLoadSessionInbox: load,
+      onSendMessage: vi.fn().mockResolvedValue({ queued: true, envelopeId: 'env_1' }),
+    }
+    const view = render(<Conversation {...props} session={{ ...running, queuedInboxCount: 0 }} />)
+    const input = screen.getByLabelText('会话消息')
+    fireEvent.change(input, { target: { value: '第二条' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('待发送 · 1 条')
+    await act(async () => finishRead(items.slice(0, 1)))
+    expect(screen.getByText('待发送 · 2 条')).toBeTruthy()
+    view.rerender(<Conversation {...props} session={{ ...running, queuedInboxCount: 2 }} />)
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    expect(screen.getAllByText('第二条')).toHaveLength(1)
+    view.rerender(<Conversation {...props} session={{ ...running, id: 'other' }} />)
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
+    expect(screen.queryByLabelText('排队中的消息')).toBeNull()
+  })
+
+  it('loads the inbox, persists drops optimistically and rolls back before a keyboard retry', async () => {
+    let rejectOrder!: (error: Error) => void
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items }))
+      .mockReturnValueOnce(new Promise((_, reject) => { rejectOrder = reject }))
+      .mockResolvedValueOnce(Response.json({ items: [...items].reverse() }))
+    renderInbox(fetcher)
+    await screen.findByText('待发送 · 2 条')
+    expect(fetcher.mock.calls[0][0]).toBe('https://controller.example/api/v1/sessions/session/inbox')
+    const first = screen.getByText('第一条').parentElement!
+    const second = screen.getByText('第二条').parentElement!
+    const order = () => Array.from(document.querySelectorAll('.composer-queue-text'), node => node.textContent)
+    fireEvent.dragStart(first, { dataTransfer: { setData: vi.fn() } })
+    fireEvent.dragOver(second)
+    expect(second.dataset.drop).toBe('after')
+    fireEvent.drop(second)
+    expect(order()).toEqual(['第二条', '第一条'])
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    const [url, init] = fetcher.mock.calls[1]
+    expect(url).toBe('https://controller.example/api/v1/sessions/session/inbox/order')
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body)).toEqual({ envelopeIds: ['env_1', 'env_0'] })
+    rejectOrder(new Error('排序失败'))
+    await waitFor(() => expect(order()).toEqual(['第一条', '第二条']))
+    fireEvent.keyDown(second, { key: 'ArrowUp', altKey: true })
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+    expect(order()).toEqual(['第二条', '第一条'])
+  })
+
+  it('withdraws before appending to a draft and steers the remaining item', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ items }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ ok: true, mode: 'steer' }))
+    renderInbox(fetcher)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '已有草稿' } })
+    fireEvent.click((await screen.findAllByLabelText('返回编辑'))[0])
+    expect(input.value).toBe('已有草稿')
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(input.value).toBe('已有草稿\n\n第一条')
+    expect(input.selectionStart).toBe(input.value.length)
+    expect(fetcher.mock.calls[1][0]).toMatch(/inbox\/env_0$/)
+    expect(fetcher.mock.calls[1][1].method).toBe('DELETE')
+    fireEvent.click(within(screen.getByLabelText('排队中的消息')).getByRole('button', { name: '引导' }))
+    await screen.findByText('已引导注入当前回合')
+    expect(fetcher.mock.calls[2][0]).toMatch(/inbox\/env_1\/steer$/)
+    expect(fetcher.mock.calls[2][1].method).toBe('POST')
+    expect(screen.queryByLabelText('排队中的消息')).toBeNull()
+  })
+
+  it('steers from the busy composer by click or shortcut while plain Enter queues', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ mode: 'steer' }))
+      .mockResolvedValueOnce(Response.json({ mode: 'interrupt_and_send', commandId: 'cmd' }))
+      .mockResolvedValueOnce(Response.json({ queued: true, envelopeId: 'env_0' }))
+    vi.stubGlobal('fetch', fetcher)
+    const api = new PlatformApi('https://controller.example', 'token')
+    render(<Conversation {...baseProps} session={running} busy={false} onAction={vi.fn()}
+      onSendMessage={payload => api.sendMessage(session.id, payload)} />)
+    const input = screen.getByLabelText('会话消息') as HTMLTextAreaElement
+    for (const text of ['点击', '快捷键', '普通回车']) {
+      fireEvent.change(input, { target: { value: text } })
+      if (text === '点击') fireEvent.click(screen.getByRole('button', { name: '引导' }))
+      else fireEvent.keyDown(input, { key: 'Enter', ctrlKey: text === '快捷键' })
+      await waitFor(() => expect(input.value).toBe(''))
+    }
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { text: '点击', steer: true }, { text: '快捷键', steer: true }, { text: '普通回车', queueIfBusy: true },
+    ])
+    expect(screen.getByText('待发送 · 1 条')).toBeTruthy()
+  })
+})
+
 describe('conversation command transitions', () => {
   it('shows the first received text without a replay queue and leaves a reader scrolled above the tail', () => {
     const initial = [event(1, 'user_message', 'Synthetic prompt')]

@@ -293,7 +293,7 @@ import type {
   WorkspaceDiffResponse,
   WorkspaceMergeBackResult,
 } from './workspace-contract'
-import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, CreateSessionInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { AccountInput, AuthResponse, AuthStatus, Capabilities, CatalogActivity, CatalogErrorCode, CatalogStatus, ClusterMachineConfig, ClusterMachineStatus, ClusterWorkerSummary, CreateClusterMachineInput, CreateK8sNodeInput, CreatedInvitation, CreateProjectInput, CreateResidentAgentInput, CreateSessionInput, GitDiffFile, GitDiffResponse, HandoffMode, Harness, InspectCapabilities, InspectInput, InspectKind, InspectResult, Invitation, InvitationInput, InvitationPreview, InvitationRole, K8sNodeConfig, K8sNodeStatus, Machine, MachineKind, MachineUpdateState, Member, MessageInput, Model, NativeSession, NativeSessionDetail, NodeReleaseArtifact, NodeReleaseSummary, NodeReleasesResponse, NodeSelfUpdateMode, NodeUpdateSettings, OpenSession, Operation, PresenceViewer, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocation, ProjectLocationInput, ProjectLocationMode, ProjectLocationSyncStatus, PublicShareOpenResult, PublicSharePollResult, RegisterInput, RepoManifest, ResidentAgent, ResidentAgentBoundDevice, ResidentAgentScope, SaveSystemSettingsInput, SendMessageResult, Session, SessionInboxItem, SessionContextUsage, SessionEvent, SessionRole, SessionShare, SessionShareInput, SessionSharedAccess, StartConversationInput, SyncNodeReleaseInput, SystemSettings, Token, UpdateClusterMachineInput, UpdateK8sNodeInput, UpdateMachineInput, UpdateMachineResult, UpdateMachinesBatchInput, UpdateMachinesBatchItem, UpdateMachinesBatchResult, UpdateProjectInput, UpdateResidentAgentInput, User, WorkspaceFileEntry, WorkspaceFilesResponse, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -852,6 +852,20 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], label: s
   if (typeof value !== 'string' || !options.includes(value as T)) throw new ApiError(`Controller 返回了未知的${label}。`, 0, 'INVALID_RESPONSE')
   return value as T
 }
+function parseSessionInbox(value: unknown): SessionInboxItem[] {
+  return array(object(value, '会话信箱').items, '排队消息').map((entry) => {
+    const item = object(entry, '排队消息')
+    return {
+      id: identifier(item.id, '信箱 ID'),
+      kind: string(item.kind, '消息类型'),
+      text: string(item.text, '消息内容'),
+      source: optionalString(item.source, '消息来源'),
+      senderName: optionalString(item.senderName, '发送者'),
+      createdAt: string(item.createdAt, '创建时间'),
+    }
+  })
+}
+
 function identifier(value: unknown, label: string): string {
   const result = string(value, label)
   if (!result.trim()) throw new ApiError(`Controller 返回的${label}为空。`, 0, 'INVALID_RESPONSE')
@@ -2751,6 +2765,7 @@ export class PlatformApi {
   async sendMessage(id: string, input: MessageInput, signal?: AbortSignal): Promise<SendMessageResult> {
     return this.request(`/sessions/${encodeURIComponent(id)}/messages`, input, signal, (value) => {
       const data = object(value, '操作结果')
+      const mode = data.mode === undefined ? undefined : oneOf(data.mode, ['steer', 'interrupt_and_send'] as const, '发送模式')
       if (data.queued === true) {
         return {
           queued: true,
@@ -2759,9 +2774,27 @@ export class PlatformApi {
         }
       }
       return {
-        commandId: identifier(data.commandId, '命令 ID'),
+        ...(mode ? { mode } : {}),
+        ...(mode && data.commandId === undefined ? {} : { commandId: identifier(data.commandId, '命令 ID') }),
         ...(data.queued === undefined ? {} : { queued: boolean(data.queued, '排队状态') }),
         ...(data.envelopeId === undefined ? {} : { envelopeId: identifier(data.envelopeId, '信箱 ID') }),
+      }
+    })
+  }
+  async listSessionInbox(id: string, signal?: AbortSignal) {
+    return this.request(`/sessions/${encodeURIComponent(id)}/inbox`, undefined, signal, parseSessionInbox)
+  }
+  async reorderSessionInbox(id: string, envelopeIds: string[], signal?: AbortSignal) {
+    return this.request(`/sessions/${encodeURIComponent(id)}/inbox/order`, { envelopeIds }, signal, parseSessionInbox, { method: 'PUT' })
+  }
+  async steerSessionInbox(id: string, envelopeId: string, signal?: AbortSignal) {
+    return this.request(`/sessions/${encodeURIComponent(id)}/inbox/${encodeURIComponent(envelopeId)}/steer`, {}, signal, (value) => {
+      const data = object(value, '引导发送结果')
+      if (data.ok !== true) throw new ApiError('服务未确认引导发送。', 0, 'INVALID_RESPONSE')
+      return {
+        ok: true as const,
+        mode: oneOf(data.mode, ['steer', 'interrupt_and_send', 'deliver'] as const, '发送模式'),
+        ...(data.commandId === undefined ? {} : { commandId: identifier(data.commandId, '命令 ID') }),
       }
     })
   }

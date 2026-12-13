@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useCallback } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
@@ -199,6 +199,7 @@ export const SessionViewPane = memo(function SessionViewPane({
   setDeleteSessionTarget,
   onRequestSaveMemory,
 }: SessionViewPaneProps) {
+  const loadSessionInbox = useCallback(() => api.listSessionInbox(session.id), [api, session.id])
   const machine = machines.find((item) => item.id === session.machineId)
   const project = session.projectId ? projects.find((item) => item.id === session.projectId) : undefined
   const isCollaboratorShare = Boolean(!api.hasLegacyCredential && session.ownerId && activeUser?.id && session.ownerId !== activeUser.id)
@@ -446,6 +447,9 @@ export const SessionViewPane = memo(function SessionViewPane({
               })
               return ok ? result : null
             }}
+            onLoadSessionInbox={readOnly ? undefined : loadSessionInbox}
+            onReorderQueuedMessages={(ids) => api.reorderSessionInbox(session.id, ids)}
+            onSteerQueuedMessage={(id) => api.steerSessionInbox(session.id, id)}
             onCancelQueuedMessage={(envelopeId) =>
               runSession(session.id, async () => {
                 await api.cancelInboxItem(session.id, envelopeId)

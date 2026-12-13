@@ -2691,51 +2691,89 @@
   color: var(--muted-foreground);
 }
 
-.composer-queue-strip {
-  display: grid;
-  gap: 4px;
-  margin-bottom: 6px;
-  padding: 6px 10px;
+.composer-queue-dock {
+  padding: 4px 6px 5px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
   background: var(--surface-subtle);
+  color: var(--muted-foreground);
+  font-size: 12px;
 }
-.composer-queue-item {
+.composer-queue-dock + .composer {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.composer-queue-dock > header,
+.composer-queue-item,
+.composer-queue-actions {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--muted-foreground);
 }
-.composer-queue-item > svg { flex-shrink: 0 }
-.composer-queue-label {
-  flex-shrink: 0;
+.composer-queue-dock > header {
+  height: 26px;
+  padding: 0 7px;
+  font-weight: 500;
+}
+.composer-queue-dock > header span {
+  margin-left: auto;
   font-size: 11px;
-  font-weight: 600;
-  color: var(--foreground);
+  font-weight: 400;
+  opacity: .75;
 }
+.composer-queue-list {
+  max-height: min(160px, 25vh);
+  overflow-y: auto;
+}
+.composer-queue-item {
+  position: relative;
+  height: 32px;
+  padding: 0 3px 0 6px;
+  border-radius: 6px;
+}
+.composer-queue-item[draggable="true"] { cursor: grab }
+.composer-queue-item[data-dragging] { opacity: .45 }
+.composer-queue-item[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 4px;
+  border-top: 2px solid var(--accent);
+}
+.composer-queue-item[data-drop="before"]::after { top: 0 }
+.composer-queue-item[data-drop="after"]::after { bottom: 0 }
+.composer-queue-item:is(:hover, :focus-within) { background: var(--surface) }
+.composer-queue-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px }
+.composer-queue-item > svg { flex-shrink: 0 }
 .composer-queue-text {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--foreground);
 }
-.composer-queue-cancel {
+.composer-queue-actions { gap: 2px; flex-shrink: 0 }
+.composer-queue-actions button,
+.composer-steer {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  gap: 3px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 5px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted-foreground);
-  flex-shrink: 0;
+  font-size: 12px;
+  white-space: nowrap;
 }
-.composer-queue-cancel:hover:not(:disabled) {
+.composer-steer { height: var(--composer-control-height); padding: 0 8px }
+.composer-queue-item:is(:hover, :focus-within) button:enabled { color: var(--foreground) }
+.composer-queue-actions button:enabled:is(:hover, :focus-visible),
+.composer-steer:is(:hover, :focus-visible) {
   background: var(--secondary);
   color: var(--foreground);
 }

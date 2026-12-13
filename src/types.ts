@@ -625,7 +625,17 @@ export type HandoffFromData = {
   upToSequence?: number
   mode?: HandoffMode
 }
+export type SessionInboxItem = {
+  id: string
+  kind: string
+  text: string
+  source?: string
+  senderName?: string
+  createdAt: string
+}
+
 export type SendMessageResult = {
+  mode?: 'steer' | 'interrupt_and_send'
   commandId?: string
   queued?: boolean
   envelopeId?: string
@@ -659,6 +669,7 @@ export type MessageInput = {
   references?: ResourceReference[]
   attachments?: MessageAttachment[]
   queueIfBusy?: boolean
+  steer?: boolean
   autoApprove?: boolean
 }
 export type StartConversationInput = SessionOpenOptions & { machineId: string; cwd: string; workspaceId?: string; title?: string }

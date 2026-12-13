@@ -490,6 +490,7 @@ export function PublicShareView({
             apiOrigin={api.origin}
             attachmentUrl={viewToken ? resolveAttachmentUrl : undefined}
             onAction={async () => false}
+            allowSteer={false}
             onSendMessage={canWrite ? handleSendMessage : undefined}
             onMachine={() => {}}
             showTitle

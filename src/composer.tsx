@@ -56,6 +56,8 @@ type ComposerProps = {
   disabled?: boolean
   canSend: boolean
   canQueue?: boolean
+  steerMode?: 'steer' | 'interrupt_and_send'
+  queueDock?: ReactNode
   queueLabel?: string
   active?: boolean
   canInterrupt?: boolean
@@ -226,6 +228,8 @@ export function Composer({
   disabled = false,
   canSend,
   canQueue = false,
+  steerMode,
+  queueDock,
   queueLabel = '加入排队',
   active = false,
   canInterrupt = false,
@@ -599,7 +603,7 @@ export function Composer({
   const invalidNativeOptions = !settingsUnloaded && Object.keys(validatedNativeValues).length !== Object.keys(nativeValues).length
   const invalidModel = Boolean(selectedModelId && (!modelSelection || !models.some(model => model.id === selectedModelId)))
   const sendAllowed = canSend && !invalidNativeOptions && !invalidModel
-  const queueAllowed = Boolean(active && canQueue && !invalidNativeOptions && !invalidModel)
+  const queueAllowed = Boolean(canQueue && !canSend && !invalidNativeOptions && !invalidModel)
   const submitAllowed = sendAllowed || queueAllowed
   const activeModelState = effectiveNativeModel ? modelStates?.[effectiveNativeModel] : undefined
   const modelSettingsLoading = Boolean(inspectLoading || activeModelState?.loading)
@@ -828,7 +832,7 @@ export function Composer({
     onChange(nextValue)
   }
 
-  async function submitCurrent(event?: FormEvent) {
+  async function submitCurrent(event?: FormEvent, steer = false) {
     event?.preventDefault()
     if (!submitAllowed || !hasSubmittableContent || !attachmentsReadyToSubmit || composing.current) return
     const skillIds = extractReferencedSkillIds(value, tokens, protocol)
@@ -843,7 +847,7 @@ export function Composer({
       size: item.size,
       previewable: item.previewable ?? item.mediaType.startsWith('image/'),
     }))
-    const shouldQueue = queueAllowed && !sendAllowed
+    const shouldSteer = queueAllowed && steer && steerMode
     const payload: MessageInput = {
       text: value.trim(),
       ...(effectiveModelId ? { modelId: effectiveModelId } : {}),
@@ -852,7 +856,8 @@ export function Composer({
       ...(Object.keys(effectiveNativeValues).length ? { configOptions: { ...effectiveNativeValues } } : {}),
       ...(attachmentsPayload.length ? { attachments: attachmentsPayload } : {}),
       ...(references.length ? { references } : {}),
-      ...(shouldQueue ? { queueIfBusy: true } : {}),
+      ...(shouldSteer ? { steer: true } : {}),
+      ...(queueAllowed && !shouldSteer ? { queueIfBusy: true } : {}),
     }
     try {
       const result = await onSubmit(payload)
@@ -912,10 +917,11 @@ export function Composer({
 
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      void submitCurrent()
+      void submitCurrent(undefined, event.ctrlKey || event.metaKey)
     }
   }
 
+  const showQueue = queueAllowed && hasSubmittableContent && attachmentsReadyToSubmit
   const showModelPicker = Boolean(onModelChange && ((modelSelection && models.length > 0) || selectedModelId))
   const catalogStatus = describeCatalogStatus(catalog, inspectError, inspectLoading, {
     canWarmCluster: Boolean(onWarmClusterCatalog),
@@ -964,6 +970,7 @@ export function Composer({
 
   return (
     <div className="composer-shell">
+      {queueDock}
       <form
         ref={formRef}
         className={`composer${fileDragOver ? ' is-file-drag-over' : ''}`}
@@ -1266,9 +1273,20 @@ export function Composer({
             <div className="composer-submit-group">
             <ContextUsageIndicator usage={contextUsage} onHandoff={onContextHandoff} disabled={disabled} />
             {trailingAction}
-            {active ? (
+            {active || (canQueue && !canSend) ? (
               <>
-                {queueAllowed && hasSubmittableContent && attachmentsReadyToSubmit ? (
+                {showQueue && steerMode && (
+                  <button
+                    type="button"
+                    className="composer-steer"
+                    title={`${steerMode === 'steer' ? '引导当前回合' : '中断当前回合并立即发送'} (Ctrl/⌘ + Enter)`}
+                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                    onClick={() => void submitCurrent(undefined, true)}
+                  >
+                    {steerMode === 'steer' ? '引导' : '插队发'}
+                  </button>
+                )}
+                {showQueue ? (
                   <ComposerActionTooltip label="加入排队，当前回合结束后自动发送">
                     {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
                       <Button
@@ -1288,7 +1306,7 @@ export function Composer({
                     )}
                   </ComposerActionTooltip>
                 ) : null}
-                <ComposerActionTooltip label="停止当前回合">
+                {active && <ComposerActionTooltip label="停止当前回合">
                   {({ ariaDescribedBy, onFocus, onBlur, onKeyDown }) => (
                     <Button
                       key="interrupt"
@@ -1306,7 +1324,7 @@ export function Composer({
                       <Square size={12} fill="currentColor" aria-hidden="true" />
                     </Button>
                   )}
-                </ComposerActionTooltip>
+                </ComposerActionTooltip>}
               </>
             ) : (
               <ComposerActionTooltip label={hasUploadingAttachments ? '等待附件上传完成' : submitLabel}>
