@@ -42,6 +42,7 @@ export type {
   CaseInboxEntry,
   CaseInboxListResponse,
   CaseListResponse,
+  CaseMergeBackResult,
   CaseStatus,
   CaseTakeoverResult,
   CreateCaseInput,
@@ -849,9 +850,12 @@ export type ProjectLocationInput = {
   mode?: 'attached' | 'managed'
   gitRemoteFingerprint?: string
 }
+export type ProjectTemplateId = 'blank' | 'software' | 'hardware' | 'research-ops'
+
 export type CreateProjectInput = {
   name: string
   description?: string
+  templateId?: ProjectTemplateId
   gitCredentialId?: string
   gitCredentialIds?: Record<string, string>
   gitPushPolicy?: GitPushPolicy

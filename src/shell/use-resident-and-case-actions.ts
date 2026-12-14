@@ -4,6 +4,7 @@ import type { PlatformApi } from '@/api'
 import type {
   Case,
   CaseActionResult,
+  CaseMergeBackResult,
   CaseTakeoverResult,
   CreateResidentAgentInput,
   DecideCaseInput,
@@ -258,6 +259,19 @@ export function useResidentAndCaseActions({
     [api, handleCaseUpdated, toast],
   )
 
+  const handleMergeBackCase = useCallback(
+    async (caseId: string, strategy?: 'ff' | 'merge'): Promise<CaseMergeBackResult> => {
+      const res = await api.mergeBackCase(caseId, strategy)
+      void api.getCase(caseId).then((detail) => handleCaseUpdated(detail.case)).catch(() => {})
+      const target = res.targetBranch || res.branch || '目标工作区'
+      const sha = (res.headCommit || res.candidateCommit || '').trim()
+      const shortSha = sha.length > 10 ? sha.slice(0, 10) : sha
+      toast.success(shortSha ? `已合回至 ${target}（${shortSha}）` : `已合回至 ${target}`)
+      return res
+    },
+    [api, handleCaseUpdated, toast],
+  )
+
   const handleHandoffCaseSubmit = useCallback(
     async (input: HandoffCaseInput): Promise<Case> => {
       const created = await api.handoffCase(input)
@@ -290,6 +304,7 @@ export function useResidentAndCaseActions({
     handleRetryCase,
     handleCancelCase,
     handleTakeoverCase,
+    handleMergeBackCase,
     handleHandoffCaseSubmit,
     resetResidentActionState,
   }

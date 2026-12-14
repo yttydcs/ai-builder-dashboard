@@ -6,6 +6,7 @@ import type { PlatformApi } from '@/api'
 import type {
   Case,
   CaseActionResult,
+  CaseMergeBackResult,
   CaseTakeoverResult,
   CreateWorkspaceInput,
   DecideCaseInput,
@@ -157,6 +158,7 @@ export type WorkspacePaneContextProps = {
   handleRetryCase: (caseId: string, reason: string) => Promise<CaseActionResult>
   handleCancelCase: (caseId: string, reason: string) => Promise<CaseActionResult>
   handleTakeoverCase: (caseId: string) => Promise<CaseTakeoverResult>
+  handleMergeBackCase: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
   handleCaseUpdated: (updated: Case) => void
   markReadThrough: (sessionId: string, sequence: number) => void
   sessionViewSharedProps: Omit<SessionViewPaneProps, 'session' | 'paneId' | 'actions' | 'dragHandle' | 'allowPopout' | 'onReadThrough'>
@@ -201,7 +203,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     reconnectRemoteTerminal, startFromPane, resumeOnlyFromPane, handleOpenResidentAgent,
     handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, handleBootstrapProjectResidentTeam,
-    handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase, handleCaseUpdated, markReadThrough,
+    handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase, handleMergeBackCase, handleCaseUpdated, markReadThrough,
     sessionViewSharedProps, hasMemorySaveTarget, toast,
   } = ctx
 
@@ -413,7 +415,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
       onLoadDetail={(id, signal) => api.getCase(id, signal)}
       onLoadEvents={(id, afterSeq, signal) => api.listCaseEvents(id, { afterSeq, limit: 100 }, signal)}
       onDecide={handleDecideCase} onRetry={handleRetryCase} onCancel={handleCancelCase}
-      onTakeover={handleTakeoverCase} onCaseUpdated={handleCaseUpdated} />
+      onTakeover={handleTakeoverCase} onMergeBack={!api.hasLegacyCredential ? handleMergeBackCase : undefined} onCaseUpdated={handleCaseUpdated} />
   }
 
   if (resource.kind === 'project') {
@@ -561,6 +563,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             onRetryCase={!api.hasLegacyCredential ? handleRetryCase : undefined}
             onCancelCase={!api.hasLegacyCredential ? handleCancelCase : undefined}
             onTakeoverCase={!api.hasLegacyCredential ? handleTakeoverCase : undefined}
+            onMergeBackCase={!api.hasLegacyCredential ? handleMergeBackCase : undefined}
             onOpenCaseSession={(sessionId) => open({ kind: 'session', sessionId })}
             onCaseUpdated={handleCaseUpdated}
           />

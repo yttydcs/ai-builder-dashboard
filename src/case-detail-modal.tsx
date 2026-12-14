@@ -30,6 +30,7 @@ import type {
   CaseDetailResponse,
   CaseEvent,
   CaseEventsResponse,
+  CaseMergeBackResult,
   CaseStatus,
   Session,
   CaseTakeoverResult,
@@ -85,8 +86,13 @@ function shortCommit(sha?: string): string {
   return trimmed.length > 10 ? trimmed.slice(0, 10) : trimmed
 }
 
-function extractCandidateCommit(detail: CaseDetailResponse | null, events: readonly CaseEvent[]): string {
+function extractCandidateCommit(
+  item: Case | null,
+  detail: CaseDetailResponse | null,
+  events: readonly CaseEvent[],
+): string {
   if (detail?.candidateCommit?.trim()) return detail.candidateCommit.trim()
+  if (item?.candidateCommit?.trim()) return item.candidateCommit.trim()
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const ev = events[i]
     if (!ev.payload || typeof ev.payload !== 'object' || Array.isArray(ev.payload)) continue
@@ -107,6 +113,62 @@ function extractCandidateCommit(detail: CaseDetailResponse | null, events: reado
   return ''
 }
 
+function extractMergedBackInfo(
+  item: Case | null,
+  events: readonly CaseEvent[],
+  mergeBackInfo: CaseMergeBackResult | null,
+): { commit: string; branch: string } {
+  if (mergeBackInfo?.merged) {
+    const commit = (mergeBackInfo.headCommit || mergeBackInfo.candidateCommit || '').trim()
+    const branch = (mergeBackInfo.targetBranch || mergeBackInfo.branch || '').trim()
+    if (commit) return { commit, branch }
+  }
+  if (item?.mergedBackCommit?.trim()) {
+    return { commit: item.mergedBackCommit.trim(), branch: (item.mergedBackBranch || '').trim() }
+  }
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i]
+    if (ev.type !== 'case.merged_back') continue
+    if (!ev.payload || typeof ev.payload !== 'object' || Array.isArray(ev.payload)) continue
+    const payload = ev.payload as Record<string, unknown>
+    const commit = [payload.headCommit, payload.mergedBackCommit, payload.candidateCommit]
+      .find((v): v is string => typeof v === 'string' && v.trim().length > 0)?.trim() ?? ''
+    const branch = [payload.targetBranch, payload.branch]
+      .find((v): v is string => typeof v === 'string' && v.trim().length > 0)?.trim() ?? ''
+    if (commit) return { commit, branch }
+  }
+  return { commit: '', branch: '' }
+}
+
+function extractMergeConflictFiles(details?: Record<string, unknown>): string[] {
+  if (!details) return []
+  const out: string[] = []
+  const raw = details.conflictFiles
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (typeof entry === 'string' && entry.trim()) out.push(entry.trim())
+    }
+  }
+  if (out.length === 0 && Array.isArray(details.repos)) {
+    for (const repo of details.repos) {
+      if (!repo || typeof repo !== 'object' || Array.isArray(repo)) continue
+      const files = (repo as Record<string, unknown>).conflictFiles
+      if (Array.isArray(files)) {
+        for (const f of files) {
+          if (typeof f === 'string' && f.trim()) out.push(f.trim())
+        }
+      }
+    }
+  }
+  return out
+}
+
+type MergeBackWarningState = {
+  code: string
+  message: string
+  conflictFiles: string[]
+}
+
 export type CaseDetailModalProps = {
   caseId: string
   initialCase?: Case | null
@@ -117,6 +179,7 @@ export type CaseDetailModalProps = {
   onRetry?: (caseId: string, reason: string) => Promise<CaseActionResult>
   onCancel?: (caseId: string, reason: string) => Promise<CaseActionResult>
   onTakeover?: (caseId: string) => Promise<CaseTakeoverResult>
+  onMergeBack?: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
   onOpenSession?: (sessionId: string) => void
   onCaseUpdated?: (updated: Case) => void
   onClose: () => void
@@ -153,6 +216,7 @@ function CaseDetail({
   onRetry,
   onCancel,
   onTakeover,
+  onMergeBack,
   onOpenSession,
   onCaseUpdated,
   onClose,
@@ -177,6 +241,8 @@ function CaseDetail({
   const [actionError, setActionError] = useState<string | null>(null)
   const [conflictNotice, setConflictNotice] = useState<string | null>(null)
   const [takeoverInfo, setTakeoverInfo] = useState<CaseTakeoverResult | null>(null)
+  const [mergeBackInfo, setMergeBackInfo] = useState<CaseMergeBackResult | null>(null)
+  const [mergeBackWarning, setMergeBackWarning] = useState<MergeBackWarningState | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
   const loadDetailRef = useRef(onLoadDetail)
@@ -195,6 +261,8 @@ function CaseDetail({
     setActionError(null)
     setConflictNotice(null)
     setTakeoverInfo(null)
+    setMergeBackInfo(null)
+    setMergeBackWarning(null)
     lastSeqRef.current = 0
     setEvents([])
   }, [activeCaseId])
@@ -292,7 +360,14 @@ function CaseDetail({
   }))
   const dependsOn = detail?.dependsOn.length ? detail.dependsOn : item?.dependsOn ?? []
   const navigate = onOpenCase ?? ((id: string) => setNavStack((prev) => [...prev, id]))
-  const candidateCommit = useMemo(() => extractCandidateCommit(detail, events), [detail, events])
+  const candidateCommit = useMemo(() => extractCandidateCommit(item, detail, events), [item, detail, events])
+  const integrationBranch = detail?.integrationBranch?.trim() || item?.integrationBranch?.trim() || ''
+  const mergedBack = useMemo(() => extractMergedBackInfo(item, events, mergeBackInfo), [item, events, mergeBackInfo])
+  const mergedBackCommit = mergedBack.commit
+  const mergedBackBranch = mergedBack.branch
+  const isCodeCase = Boolean(candidateCommit || integrationBranch)
+  const isRootSucceededCodeCase = Boolean(item && !item.parentCaseId && item.status === 'succeeded' && isCodeCase)
+  const canMergeBack = Boolean(isRootSucceededCodeCase && !mergedBackCommit && !mergeBackInfo?.merged && canDecide && onMergeBack)
   const formattedEvents = useMemo(() => events.map(formatCaseEvent), [events])
   const visibleEvents = useMemo(
     () => (timelineFilter === 'all' ? formattedEvents : formattedEvents.filter((ev) => ev.category === timelineFilter)),
@@ -365,6 +440,34 @@ function CaseDetail({
       triggerReload()
     } catch (caught) {
       setActionError(errorMessage(caught))
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
+  async function handleMergeBack() {
+    if (!item || !onMergeBack || actionsDisabled) return
+    setActionBusy('merge-back')
+    setActionError(null)
+    setMergeBackWarning(null)
+    try {
+      const res = await onMergeBack(item.id)
+      setMergeBackInfo(res)
+      triggerReload()
+    } catch (caught) {
+      if (caught instanceof ApiError && (caught.code === 'ORIGIN_DIRTY' || caught.code === 'MERGE_CONFLICT')) {
+        setMergeBackWarning({
+          code: caught.code,
+          message:
+            caught.message ||
+            (caught.code === 'ORIGIN_DIRTY'
+              ? '目标工作区存在未提交改动，无法安全合回。'
+              : '合回工作区时发生代码冲突，请先解决冲突。'),
+          conflictFiles: extractMergeConflictFiles(caught.details),
+        })
+      } else {
+        setActionError(errorMessage(caught))
+      }
     } finally {
       setActionBusy(null)
     }
@@ -539,6 +642,17 @@ function CaseDetail({
             {item ? <Badge variant={caseStatusBadgeVariant(item.status)}>{caseStatusLabel(item.status)}</Badge> : null}
           </div>
           <div className="remote-pane-actions">
+            {canMergeBack ? (
+              <UIButton
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={actionsDisabled}
+                onClick={() => void handleMergeBack()}
+              >
+                <GitMerge size={13} />{actionBusy === 'merge-back' ? '合回中…' : '合回工作区'}
+              </UIButton>
+            ) : null}
             {item?.sourceSessionId && onOpenSession ? (
               <UIButton type="button" variant="ghost" size="sm" onClick={() => onOpenSession(item.sourceSessionId!)}>
                 <ExternalLink size={13} />来源对话
@@ -592,6 +706,33 @@ function CaseDetail({
                 </span>
               </Notice>
             ) : null}
+            {mergeBackInfo ? (
+              <Notice tone="success">
+                <span>
+                  已合回至 {mergeBackInfo.targetBranch || mergeBackInfo.branch || '目标工作区'}
+                  {shortCommit(mergeBackInfo.headCommit || mergeBackInfo.candidateCommit)
+                    ? `（${shortCommit(mergeBackInfo.headCommit || mergeBackInfo.candidateCommit)}）`
+                    : ''}
+                </span>
+              </Notice>
+            ) : null}
+            {mergeBackWarning ? (
+              <Notice tone="warning">
+                <span>
+                  {mergeBackWarning.message}
+                  {mergeBackWarning.conflictFiles.length > 0 ? (
+                    <>
+                      {' '}冲突文件：<span className="mono">{mergeBackWarning.conflictFiles.join('、')}</span>
+                    </>
+                  ) : null}
+                </span>
+                {item?.sourceSessionId && onOpenSession ? (
+                  <UIButton type="button" variant="ghost" size="sm" onClick={() => onOpenSession(item.sourceSessionId!)}>
+                    打开来源对话
+                  </UIButton>
+                ) : null}
+              </Notice>
+            ) : null}
 
             {loading && !item ? (
               <p className="muted-note" role="status">正在加载事项详情…</p>
@@ -605,15 +746,26 @@ function CaseDetail({
                   </Notice>
                 ) : null}
 
-                {(item.protocolNodes?.length || detail?.protocolNodes?.length || index.get(item.id)?.protocolNodes?.length || candidateCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
+                {(item.protocolNodes?.length || detail?.protocolNodes?.length || index.get(item.id)?.protocolNodes?.length || candidateCommit || mergedBackCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
                   <section className="case-overview-panel case-overview-summary" aria-label="执行摘要">
                     <ProtocolSteps item={{ ...item, protocolNodes: detail?.protocolNodes ?? item.protocolNodes ?? index.get(item.id)?.protocolNodes }} />
-                    {(candidateCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
+                    {(candidateCommit || mergedBackCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
                       <div className="case-overview-meta">
                         {candidateCommit ? (
                           <span className="case-overview-meta-chip" title={`提交 ${candidateCommit}`}>
                             <GitCommitHorizontal size={12} aria-hidden="true" />
                             <span className="mono">{shortCommit(candidateCommit)}</span>
+                          </span>
+                        ) : null}
+                        {mergedBackCommit ? (
+                          <span
+                            className="case-overview-meta-chip is-merged"
+                            title={mergedBackBranch ? `已合回至 ${mergedBackBranch}（${mergedBackCommit}）` : `已合回 ${mergedBackCommit}`}
+                          >
+                            <GitMerge size={12} aria-hidden="true" />
+                            <span>
+                              已合回 <span className="mono">{shortCommit(mergedBackCommit)}</span>
+                            </span>
                           </span>
                         ) : null}
                         {metaParts.map((part) => (
@@ -777,6 +929,43 @@ function CaseDetail({
           </Notice>
         ) : null}
 
+        {mergeBackInfo ? (
+          <Notice tone="success">
+            <span>
+              已合回至 {mergeBackInfo.targetBranch || mergeBackInfo.branch || '目标工作区'}
+              {shortCommit(mergeBackInfo.headCommit || mergeBackInfo.candidateCommit)
+                ? `（${shortCommit(mergeBackInfo.headCommit || mergeBackInfo.candidateCommit)}）`
+                : ''}
+            </span>
+          </Notice>
+        ) : null}
+
+        {mergeBackWarning ? (
+          <Notice tone="warning">
+            <span>
+              {mergeBackWarning.message}
+              {mergeBackWarning.conflictFiles.length > 0 ? (
+                <>
+                  {' '}冲突文件：<span className="mono">{mergeBackWarning.conflictFiles.join('、')}</span>
+                </>
+              ) : null}
+            </span>
+            {item?.sourceSessionId && onOpenSession ? (
+              <UIButton
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  onClose()
+                  onOpenSession(item.sourceSessionId!)
+                }}
+              >
+                打开来源对话
+              </UIButton>
+            ) : null}
+          </Notice>
+        ) : null}
+
         {loading && !item ? (
           <p className="muted-note" role="status">正在加载事项详情…</p>
         ) : item ? (
@@ -794,6 +983,28 @@ function CaseDetail({
                   <GitCommitHorizontal size={11} aria-hidden="true" />
                   候选提交 {shortCommit(candidateCommit)}
                 </Badge>
+              ) : null}
+              {mergedBackCommit ? (
+                <span
+                  className="case-overview-meta-chip is-merged"
+                  title={mergedBackBranch ? `已合回至 ${mergedBackBranch}（${mergedBackCommit}）` : `已合回 ${mergedBackCommit}`}
+                >
+                  <GitMerge size={12} aria-hidden="true" />
+                  <span>
+                    已合回 <span className="mono">{shortCommit(mergedBackCommit)}</span>
+                  </span>
+                </span>
+              ) : null}
+              {canMergeBack ? (
+                <UIButton
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={actionsDisabled}
+                  onClick={() => void handleMergeBack()}
+                >
+                  <GitMerge size={13} />{actionBusy === 'merge-back' ? '合回中…' : '合回工作区'}
+                </UIButton>
               ) : null}
               <span className="case-detail-meta-text">
                 {[

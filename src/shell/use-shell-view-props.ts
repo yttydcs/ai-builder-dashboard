@@ -75,7 +75,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, setDeleteSessionTarget,
     setPurgeArchivedTargets, handleBootstrapProjectResidentTeam, handleDecideCase,
-    handleRetryCase, handleCancelCase, handleTakeoverCase, handleCaseUpdated, markReadThrough, handleOpenReference,
+    handleRetryCase, handleCancelCase, handleTakeoverCase, handleMergeBackCase, handleCaseUpdated, markReadThrough, handleOpenReference,
     handleOpenResource, setShareSessionId, shareSessionId, setHandoffTarget, handoffTarget,
     handleHandoffCaseSubmit, setCaseHandoffTarget, setInspectCaseTarget, memorySaveTarget, setMemorySaveTarget,
     markMemorySaveDirty, handleRequestSaveMemory, popoutClosePrompt, setPopoutClosePrompt,
@@ -145,7 +145,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     loadChildEvents, canControlSession, sessionModelRevision, selectedSessionModel,
     toggleSessionAutoApprove, runSession, refreshPlatform, loadWorkspaces,
     createWorkspaceAction, deleteWorkspaceAction, handoffConversation,
-    reopenConversation, archiveSession, unarchiveSession, handleTakeoverCase,
+    reopenConversation, archiveSession, unarchiveSession, handleTakeoverCase, handleMergeBackCase,
     open, exitPopoutToWorkspace, popoutSession, onOpenReference: handleOpenReference,
     onOpenResource: handleOpenResource, setShareSessionId, setHandoffTarget,
     setCaseHandoffTarget, setInspectCaseTarget, setDeleteSessionTarget,
@@ -164,7 +164,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     sessionModelRevision, selectedSessionModel, toggleSessionAutoApprove, runSession,
     refreshPlatform, loadWorkspaces, createWorkspaceAction, deleteWorkspaceAction,
     handoffConversation, reopenConversation, archiveSession, unarchiveSession,
-    handleTakeoverCase, open, exitPopoutToWorkspace, popoutSession, handleOpenReference,
+    handleTakeoverCase, handleMergeBackCase, open, exitPopoutToWorkspace, popoutSession, handleOpenReference,
     handleOpenResource, setShareSessionId, setHandoffTarget, setCaseHandoffTarget,
     setInspectCaseTarget, setDeleteSessionTarget, handleRequestSaveMemory,
   ])
@@ -190,7 +190,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     reconnectRemoteTerminal, startFromPane, resumeOnlyFromPane, handleOpenResidentAgent,
     handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, handleBootstrapProjectResidentTeam,
-    handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase, handleCaseUpdated, markReadThrough,
+    handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase, handleMergeBackCase, handleCaseUpdated, markReadThrough,
     sessionViewSharedProps, hasMemorySaveTarget: Boolean(memorySaveTarget), toast,
   }), [
     api, identityKey, section, activeFocusedPaneId, view, mobileRail, accountLocked, activeUser,
@@ -213,7 +213,7 @@ export function useShellViewProps(p: UseShellViewPropsParams) {
     reconnectRemoteTerminal, startFromPane, resumeOnlyFromPane, handleOpenResidentAgent,
     handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget,
-    handleBootstrapProjectResidentTeam, handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase,
+    handleBootstrapProjectResidentTeam, handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase, handleMergeBackCase,
     handleCaseUpdated, markReadThrough, sessionViewSharedProps, memorySaveTarget, toast,
   ])
 

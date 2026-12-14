@@ -1,7 +1,9 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from './api'
 import type { PlatformApi } from './api'
-import { CaseHandoffModal, sessionNeedsCaseRefresh } from './case-handoff-modal'
+import { CaseHandoffInlineCard, CaseHandoffModal, sessionNeedsCaseRefresh } from './case-handoff-modal'
+import { formatCaseEvent } from './domains/automation/case-event-format'
 import { publishKernelHintBatch } from './kernel-hints'
 import { useCaseTreeSync, useShellProjectData } from './shell/use-shell-auth-and-data'
 import { Conversation } from './conversation'
@@ -901,5 +903,216 @@ describe('Event trace case delivery parsing & session inline case auto-refresh p
       data: { kind: 'case_handoff', caseId: 'case_2', title: '任务 2', status: 'queued', nodeId: 'implement' },
     }
     expect(sessionNeedsCaseRefresh([handoffEvent, secondEvent], [{ ...baseCase, status: 'succeeded' }])).toBe(true)
+  })
+})
+
+describe('Case merge-back UI on CaseWarRoom, CaseHandoffInlineCard & case.merged_back formatting', () => {
+  it('parses mergedBackCommit/mergedBackBranch in parseCaseCard and formats case.merged_back as a trusted fact', () => {
+    const parsed = parseCaseCard({
+      id: 'case_mb_1',
+      title: '完成网关重构',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'succeeded',
+      nodeId: 'accept',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 12,
+      updatedAt: '2026-12-14T06:00:00Z',
+      candidateCommit: '1234567890abcdef',
+      integrationBranch: 'aib/case-case_mb_1',
+      mergedBackCommit: 'abcdef1234567890',
+      mergedBackBranch: 'main',
+    })
+    expect(parsed.mergedBackCommit).toBe('abcdef1234567890')
+    expect(parsed.mergedBackBranch).toBe('main')
+    expect(parsed.candidateCommit).toBe('1234567890abcdef')
+    expect(parsed.integrationBranch).toBe('aib/case-case_mb_1')
+
+    const formatted = formatCaseEvent({
+      caseId: 'case_mb_1',
+      seq: 12,
+      attempt: 1,
+      type: 'case.merged_back',
+      idempotencyKey: 'k12',
+      payloadHash: '0'.repeat(64),
+      actor: { kind: 'user', id: 'u1' },
+      payload: {
+        targetBranch: 'main',
+        headCommit: 'abcdef1234567890',
+      },
+      recordedAt: '2026-12-14T06:00:00Z',
+    })
+    expect(formatted.category).toBe('fact')
+    expect(formatted.badgeLabel).toBe('平台事实')
+    expect(formatted.title).toBe('已合回目标工作区')
+    expect(formatted.detailLines).toEqual(['目标分支 main · 提交 abcdef1234'])
+  })
+
+  it('shows merge-back button on root succeeded code Case in CaseWarRoom, handles success & MERGE_CONFLICT, and hides button once merged', async () => {
+    const rootCase: Case = {
+      id: 'case_root_code',
+      title: '实现工作区合回',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'succeeded',
+      nodeId: 'done',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 8,
+      updatedAt: '2026-12-14T06:10:00Z',
+      sourceSessionId: 'sess_src_1',
+    }
+    const onLoadDetail = vi.fn().mockResolvedValue({
+      case: rootCase,
+      protocolId: 'code-change/v1',
+      protocolHash: 'a'.repeat(64),
+      configVersion: 1,
+      children: [],
+      dependsOn: [],
+      integrationBranch: 'aib/case-case_root_code',
+      candidateCommit: 'deadbeef12345678',
+    })
+    const onLoadEvents = vi.fn().mockResolvedValue({ items: [], nextAfterSeq: 0 })
+    const onOpenSession = vi.fn()
+    const onMergeBackConflict = vi.fn().mockRejectedValue(
+      new ApiError('合回时检测到代码冲突', 409, 'MERGE_CONFLICT', {
+        conflictFiles: ['src/app.ts', 'src/case-detail-modal.tsx'],
+      }),
+    )
+
+    const conflictView = render(
+      <CaseWarRoom
+        caseId={rootCase.id}
+        initialCase={rootCase}
+        cases={[rootCase]}
+        sessions={[]}
+        canDecide={true}
+        onOpenCase={vi.fn()}
+        onOpenSession={onOpenSession}
+        onLoadDetail={onLoadDetail}
+        onLoadEvents={onLoadEvents}
+        onMergeBack={onMergeBackConflict}
+      />,
+    )
+
+    const mergeBtn = await screen.findByRole('button', { name: '合回工作区' })
+    fireEvent.click(mergeBtn)
+    await waitFor(() => expect(onMergeBackConflict).toHaveBeenCalledWith('case_root_code'))
+    expect(await screen.findByText(/合回时检测到代码冲突/)).toBeTruthy()
+    expect(screen.getByText('src/app.ts、src/case-detail-modal.tsx')).toBeTruthy()
+
+    const openSourceFromNotice = screen.getByRole('button', { name: '打开来源对话' })
+    fireEvent.click(openSourceFromNotice)
+    expect(onOpenSession).toHaveBeenCalledWith('sess_src_1')
+    conflictView.unmount()
+
+    // Success flow: reloads detail and displays success notice + quiet merged-back chip
+    const onMergeBackOk = vi.fn().mockResolvedValue({
+      merged: true,
+      caseId: rootCase.id,
+      targetBranch: 'main',
+      headCommit: 'abcdef1234567890',
+      strategy: 'ff',
+    })
+    onLoadDetail.mockClear()
+    const okView = render(
+      <CaseWarRoom
+        caseId={rootCase.id}
+        initialCase={rootCase}
+        cases={[rootCase]}
+        sessions={[]}
+        canDecide={true}
+        onOpenCase={vi.fn()}
+        onOpenSession={onOpenSession}
+        onLoadDetail={onLoadDetail}
+        onLoadEvents={onLoadEvents}
+        onMergeBack={onMergeBackOk}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '合回工作区' }))
+    await waitFor(() => expect(onMergeBackOk).toHaveBeenCalledWith('case_root_code'))
+    expect(await screen.findByText('已合回至 main（abcdef1234）')).toBeTruthy()
+    expect(screen.getByText('abcdef1234')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '合回工作区' })).toBeNull()
+    await waitFor(() => expect(onLoadDetail).toHaveBeenCalledTimes(2))
+    okView.unmount()
+
+    // Already merged via case.merged_back event: shows chip, no merge button
+    render(
+      <CaseWarRoom
+        caseId={rootCase.id}
+        initialCase={{ ...rootCase, mergedBackCommit: '9988776655443322', mergedBackBranch: 'main' }}
+        cases={[{ ...rootCase, mergedBackCommit: '9988776655443322', mergedBackBranch: 'main' }]}
+        sessions={[]}
+        canDecide={true}
+        onOpenCase={vi.fn()}
+        onMergeBack={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('9988776655')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '合回工作区' })).toBeNull()
+  })
+
+  it('supports merge-back button, merged-back status, and conflict error notice in CaseHandoffInlineCard', async () => {
+    const succeededCodeCase: Case = {
+      id: 'case_inline_1',
+      title: '补齐合回入口',
+      scope: { scope: 'project', id: 'proj_1' },
+      status: 'succeeded',
+      nodeId: 'accept',
+      attempt: 1,
+      queueReason: '',
+      lastSeq: 6,
+      updatedAt: '2026-12-14T06:20:00Z',
+      candidateCommit: 'deadbeef9988',
+      integrationBranch: 'aib/case-case_inline_1',
+    }
+    const onMergeBackErr = vi.fn().mockRejectedValue(
+      new ApiError('目标工作区存在未提交改动', 409, 'ORIGIN_DIRTY'),
+    )
+    const errView = render(
+      <CaseHandoffInlineCard
+        data={{ kind: 'case_handoff', caseId: succeededCodeCase.id, title: succeededCodeCase.title }}
+        liveCase={succeededCodeCase}
+        onMergeBackCase={onMergeBackErr}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '合回工作区' }))
+    await waitFor(() => expect(onMergeBackErr).toHaveBeenCalledWith('case_inline_1'))
+    const alert = await screen.findByRole('alert')
+    expect(alert.className).toContain('notice-warning')
+    expect(alert.textContent).toContain('目标工作区存在未提交改动')
+    errView.unmount()
+
+    const onMergeBackOk = vi.fn().mockResolvedValue({
+      merged: true,
+      caseId: succeededCodeCase.id,
+      targetBranch: 'main',
+      headCommit: 'fedcba9876543210',
+    })
+    const okView = render(
+      <CaseHandoffInlineCard
+        data={{ kind: 'case_handoff', caseId: succeededCodeCase.id, title: succeededCodeCase.title }}
+        liveCase={succeededCodeCase}
+        onMergeBackCase={onMergeBackOk}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '合回工作区' }))
+    await waitFor(() => expect(onMergeBackOk).toHaveBeenCalledWith('case_inline_1'))
+    expect(await screen.findByText('fedcba9876')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '合回工作区' })).toBeNull()
+    okView.unmount()
+
+    // Already merged case shows subtle 已合回 <shortSha> without button
+    render(
+      <CaseHandoffInlineCard
+        data={{ kind: 'case_handoff', caseId: succeededCodeCase.id, title: succeededCodeCase.title }}
+        liveCase={{ ...succeededCodeCase, mergedBackCommit: '1122334455667788', mergedBackBranch: 'main' }}
+        onMergeBackCase={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('1122334455')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '合回工作区' })).toBeNull()
   })
 })

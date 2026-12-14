@@ -4,6 +4,7 @@ import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
 import type {
   Case,
+  CaseMergeBackResult,
   HandoffCaseInput,
   CaseTakeoverResult,
   ComposerAttachmentItem,
@@ -111,6 +112,7 @@ export type SessionViewPaneProps = {
   archiveSession: (session: Session) => Promise<void>
   unarchiveSession: (session: Session) => Promise<void>
   handleTakeoverCase: (caseId: string) => Promise<CaseTakeoverResult>
+  handleMergeBackCase: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
   open: (resource: Resource, placement?: OpenPlacement) => void
   exitPopoutToWorkspace: (sessionId?: string) => void
   popoutSession: (sessionId: string) => void
@@ -192,6 +194,7 @@ export const SessionViewPane = memo(function SessionViewPane({
   archiveSession,
   unarchiveSession,
   handleTakeoverCase,
+  handleMergeBackCase,
   open,
   exitPopoutToWorkspace,
   popoutSession,
@@ -340,6 +343,7 @@ export const SessionViewPane = memo(function SessionViewPane({
             onTakeoverCase={canControlSession(session) && !api.hasLegacyCredential ? async (caseId) => {
               await handleTakeoverCase(caseId)
             } : undefined}
+            onMergeBackCase={canControlSession(session) && !api.hasLegacyCredential ? (caseId) => handleMergeBackCase(caseId) : undefined}
             onBranchSession={canControlSession(session) && !session.archivedAt ? handoffConversation : undefined}
             onLoadDiff={(signal) => api.getSessionDiff(session.id, signal)}
             onLoadChildDiff={(childSessionId, signal) => {

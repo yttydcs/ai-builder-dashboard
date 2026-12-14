@@ -22,6 +22,7 @@ const FACT_EVENT_TYPES = new Set([
   'case.candidate_pinned',
   'case.integration_ready',
   'case.child_integrated',
+  'case.merged_back',
 ])
 
 const FACT_KIND_LABELS: Record<string, string> = {
@@ -53,6 +54,7 @@ const EVENT_TYPE_TITLES: Record<string, string> = {
   'case.candidate_pinned': '已锁定候选提交',
   'case.integration_ready': '集成分支已就绪',
   'case.child_integrated': '子事项已合入集成分支',
+  'case.merged_back': '已合回目标工作区',
   'case.timer_fired': '定时检查触发',
   'case.retry_requested': '发起重试执行',
   'case.blocked': '事项进入阻塞暂停',
@@ -188,6 +190,14 @@ export function formatCaseEvent(event: CaseEvent): FormattedCaseEvent {
     const base = shortCommit(payload.baseCommit)
     const branch = typeof payload.branch === 'string' ? payload.branch : ''
     detailLines.push([branch ? `分支 ${branch}` : '', base ? `基线 ${base}` : ''].filter(Boolean).join(' · '))
+  } else if (event.type === 'case.merged_back' && payload) {
+    const targetBranch =
+      (typeof payload.targetBranch === 'string' && payload.targetBranch.trim()) ||
+      (typeof payload.branch === 'string' && payload.branch.trim()) ||
+      ''
+    const head = shortCommit(payload.headCommit ?? payload.mergedBackCommit ?? payload.candidateCommit)
+    const parts = [targetBranch ? `目标分支 ${targetBranch}` : '', head ? `提交 ${head}` : ''].filter(Boolean)
+    if (parts.length > 0) detailLines.push(parts.join(' · '))
   } else if (event.type === 'case.created' && payload) {
     if (typeof payload.objective === 'string' && payload.objective.trim()) {
       detailLines.push(payload.objective.trim())

@@ -124,12 +124,12 @@ function markAutofocus(children: ReactNode): ReactNode {
   return Children.map(children, (child) => markAutofocus(child))
 }
 
-export type NoticeTone = 'warning' | 'error' | 'info'
+export type NoticeTone = 'warning' | 'error' | 'info' | 'success'
 
 export function Notice({ children, tone = 'warning', className = '' }: { children: ReactNode; tone?: NoticeTone; className?: string }) {
   return (
     <div
-      role={tone === 'info' ? 'status' : 'alert'}
+      role={tone === 'info' || tone === 'success' ? 'status' : 'alert'}
       className={`notice notice-${tone}${className ? ` ${className}` : ''}`}
     >
       {children}

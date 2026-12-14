@@ -24,6 +24,7 @@ import {
   parseCaseEventsResponse,
   parseCaseInboxListResponse,
   parseCaseListResponse,
+  parseCaseMergeBackResult,
   parseCaseTakeoverResult,
   parseVisibleProjectsResponse,
 } from './kernel-contract'
@@ -50,6 +51,7 @@ import type {
   CaseEventsResponse,
   CaseInboxListResponse,
   CaseListResponse,
+  CaseMergeBackResult,
   CaseTakeoverResult,
   CreateCaseInput,
   CreateChildCaseInput,
@@ -3898,6 +3900,14 @@ export class PlatformApi {
   }
   async takeoverCase(id: string, signal?: AbortSignal): Promise<CaseTakeoverResult> {
     return this.request(`/cases/${encodeURIComponent(id)}/takeover`, {}, signal, parseCaseTakeoverResult)
+  }
+  async mergeBackCase(caseId: string, strategy?: 'ff' | 'merge', signal?: AbortSignal): Promise<CaseMergeBackResult> {
+    return this.request(
+      `/cases/${encodeURIComponent(caseId)}/merge-back`,
+      strategy ? { strategy } : {},
+      signal,
+      parseCaseMergeBackResult,
+    )
   }
   async discoverAutomation(
     params: { scope: KernelScope; scopeId?: string; kind: AutomationDiscoverKind; cursor?: string; limit?: number },

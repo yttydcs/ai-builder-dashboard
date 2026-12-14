@@ -1002,6 +1002,10 @@
   background: var(--surface-subtle);
   border-color: var(--border-strong);
 }
+.notice-success {
+  background: color-mix(in oklab, var(--success) 10%, var(--surface));
+  border-color: color-mix(in oklab, var(--success) 35%, var(--border));
+}
 .notice button:not(.button) { border: 0; padding: 0; margin-left: 8px; background: transparent; color: var(--foreground); font-weight: 600; text-decoration: underline; font-size: inherit }
 .notice .button { margin-left: 8px; vertical-align: middle }
 
@@ -3271,6 +3275,56 @@
 }
 
 /* Directory browser & grounded project views */
+.project-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2, 8px);
+}
+.project-template-card {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-subtle);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.project-template-card:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+.project-template-card.is-selected {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.project-template-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.project-template-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.project-template-title {
+  font-size: var(--text-base, 13px);
+  font-weight: 600;
+  line-height: var(--leading-base, 20px);
+  color: var(--foreground);
+}
+.project-template-desc {
+  font-size: var(--text-sm, 12px);
+  line-height: var(--leading-sm, 18px);
+  color: var(--muted-foreground);
+}
+@media (max-width: 540px) {
+  .project-template-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .project-import-block {
   display: grid;
   gap: 10px;

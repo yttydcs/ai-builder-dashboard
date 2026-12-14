@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Briefcase, ExternalLink, FolderGit2, Hand, Workflow } from 'lucide-react'
+import { Briefcase, ExternalLink, FolderGit2, GitMerge, Hand, Workflow } from 'lucide-react'
+import { ApiError } from './api'
 import {
   Badge,
   Input,
@@ -19,6 +20,7 @@ import { FormField } from './form-controls'
 import type {
   AutomationInventoryItem,
   Case,
+  CaseMergeBackResult,
   CaseStatus,
   HandoffCaseInput,
   ScopeRef,
@@ -449,6 +451,23 @@ export function CaseHandoffModal({
   )
 }
 
+function shortCommit(sha?: string): string {
+  if (!sha) return ''
+  const trimmed = sha.trim()
+  return trimmed.length > 10 ? trimmed.slice(0, 10) : trimmed
+}
+
+function extractInlineConflictFiles(details?: Record<string, unknown>): string[] {
+  if (!details) return []
+  const out: string[] = []
+  if (Array.isArray(details.conflictFiles)) {
+    for (const entry of details.conflictFiles) {
+      if (typeof entry === 'string' && entry.trim()) out.push(entry.trim())
+    }
+  }
+  return out
+}
+
 export type CaseHandoffInlineCardProps = {
   text?: string
   data: Record<string, unknown>
@@ -458,6 +477,7 @@ export type CaseHandoffInlineCardProps = {
   liveCase?: Case | null
   onViewCase?: (caseId: string, liveCase?: Case | null) => void
   onTakeoverCase?: (caseId: string) => Promise<void>
+  onMergeBackCase?: (caseId: string) => Promise<CaseMergeBackResult>
 }
 
 export function CaseHandoffInlineCard({
@@ -469,9 +489,17 @@ export function CaseHandoffInlineCard({
   liveCase = null,
   onViewCase,
   onTakeoverCase,
+  onMergeBackCase,
 }: CaseHandoffInlineCardProps) {
   const [takingOver, setTakingOver] = useState(false)
   const [takeoverError, setTakeoverError] = useState<string | null>(null)
+  const [mergingBack, setMergingBack] = useState(false)
+  const [mergeResult, setMergeResult] = useState<CaseMergeBackResult | null>(null)
+  const [mergeError, setMergeError] = useState<{
+    tone: 'warning' | 'error'
+    message: string
+    conflictFiles?: string[]
+  } | null>(null)
 
   const caseId = liveCase?.id || (typeof data.caseId === 'string' ? data.caseId.trim() : '')
   const rawTitle = liveCase?.title || (typeof data.title === 'string' ? data.title.trim() : '')
@@ -486,8 +514,26 @@ export function CaseHandoffInlineCard({
   const isRedundantNoticeText = trimmedText === `已交接后台事项：${displayTitle}` || trimmedText === `已交接后台事项：${rawTitle}`
   const summary = queueText || (isRedundantNoticeText ? '' : trimmedText)
   const isTerminal = isTerminalCaseStatus(status)
+  const parentCaseId = liveCase?.parentCaseId || (typeof data.parentCaseId === 'string' ? data.parentCaseId.trim() : '')
+  const candidateCommit = liveCase?.candidateCommit?.trim() || (typeof data.candidateCommit === 'string' ? data.candidateCommit.trim() : '')
+  const integrationBranch = liveCase?.integrationBranch?.trim() || (typeof data.integrationBranch === 'string' ? data.integrationBranch.trim() : '')
+  const mergedBackCommit =
+    mergeResult?.headCommit?.trim() ||
+    mergeResult?.candidateCommit?.trim() ||
+    liveCase?.mergedBackCommit?.trim() ||
+    (typeof data.mergedBackCommit === 'string' ? data.mergedBackCommit.trim() : '')
+  const mergedBackBranch =
+    mergeResult?.targetBranch?.trim() ||
+    mergeResult?.branch?.trim() ||
+    liveCase?.mergedBackBranch?.trim() ||
+    (typeof data.mergedBackBranch === 'string' ? data.mergedBackBranch.trim() : '')
+  const isMergedBack = Boolean(mergedBackCommit || mergeResult?.merged)
+  const isCodeCase = Boolean(candidateCommit || integrationBranch)
+  const canMergeBack = Boolean(
+    caseId && !parentCaseId && status === 'succeeded' && isCodeCase && !isMergedBack && onMergeBackCase,
+  )
   const rootWorkers = sessions.filter((s) => s.caseId === caseId && !s.archivedAt)
-  const showFooterActions = Boolean(caseId && (rootWorkers.length > 0 || (!isTerminal && onTakeoverCase)))
+  const showFooterActions = Boolean(caseId && (rootWorkers.length > 0 || (!isTerminal && onTakeoverCase) || canMergeBack))
 
   async function handleTakeover() {
     if (!caseId || !onTakeoverCase || takingOver) return
@@ -502,6 +548,33 @@ export function CaseHandoffInlineCard({
     }
   }
 
+  async function handleMergeBack() {
+    if (!caseId || !onMergeBackCase || mergingBack) return
+    setMergingBack(true)
+    setMergeError(null)
+    try {
+      const res = await onMergeBackCase(caseId)
+      setMergeResult(res)
+    } catch (caught) {
+      if (caught instanceof ApiError && (caught.code === 'ORIGIN_DIRTY' || caught.code === 'MERGE_CONFLICT')) {
+        const conflictFiles = extractInlineConflictFiles(caught.details)
+        setMergeError({
+          tone: 'warning',
+          message:
+            caught.message ||
+            (caught.code === 'ORIGIN_DIRTY'
+              ? '目标工作区存在未提交改动，无法安全合回。'
+              : '合回工作区时存在代码冲突，请先解决冲突。'),
+          conflictFiles,
+        })
+      } else {
+        setMergeError({ tone: 'error', message: errorMessage(caught) })
+      }
+    } finally {
+      setMergingBack(false)
+    }
+  }
+
   return (
     <div className="case-handoff-card" role="region" aria-label={`后台事项：${displayTitle}`}>
       <div className="case-handoff-card-top">
@@ -511,6 +584,14 @@ export function CaseHandoffInlineCard({
         </span>
         <div className="case-handoff-card-badges">
           <Badge variant={caseStatusBadgeVariant(status)}>{caseStatusLabel(status)}</Badge>
+          {isMergedBack ? (
+            <span
+              className="case-detail-meta-text case-handoff-merged-meta"
+              title={mergedBackBranch ? `已合回至 ${mergedBackBranch}${mergedBackCommit ? `（${mergedBackCommit}）` : ''}` : mergedBackCommit ? `已合回 ${mergedBackCommit}` : '已合回目标工作区'}
+            >
+              已合回{mergedBackCommit ? <> <span className="mono">{shortCommit(mergedBackCommit)}</span></> : null}
+            </span>
+          ) : null}
           {nodeId && !liveCase?.protocolNodes?.length ? <span className="case-detail-meta-text">{nodeId}</span> : null}
           {liveCase && liveCase.attempt > 1 ? <span className="case-detail-meta-text">第 {liveCase.attempt} 轮</span> : null}
           {caseId && onViewCase ? (
@@ -529,9 +610,32 @@ export function CaseHandoffInlineCard({
       {liveCase && <ProtocolSteps item={liveCase} />}
       <LiveMilestones root={caseId} raw={data.children} cases={cases} sessions={sessions} open={onViewCase} openSession={onOpenSession} />
       {takeoverError ? <Notice tone="error">{takeoverError}</Notice> : null}
+      {mergeError ? (
+        <Notice tone={mergeError.tone}>
+          <span>
+            {mergeError.message}
+            {mergeError.conflictFiles && mergeError.conflictFiles.length > 0 ? (
+              <>
+                {' '}冲突文件：<span className="mono">{mergeError.conflictFiles.join('、')}</span>
+              </>
+            ) : null}
+          </span>
+        </Notice>
+      ) : null}
       {showFooterActions ? (
         <div className="case-handoff-card-actions">
           <WorkerLinks workers={rootWorkers} open={onOpenSession} />
+          {canMergeBack ? (
+            <UIButton
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={mergingBack}
+              onClick={() => void handleMergeBack()}
+            >
+              <GitMerge size={13} />{mergingBack ? '合回中…' : '合回工作区'}
+            </UIButton>
+          ) : null}
           {!isTerminal && onTakeoverCase ? (
             <UIButton
               type="button"

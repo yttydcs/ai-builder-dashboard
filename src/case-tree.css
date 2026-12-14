@@ -134,6 +134,9 @@
   gap: 4px;
   color: var(--foreground);
 }
+.case-overview-meta-chip.is-merged {
+  color: var(--success);
+}
 .case-overview-deps {
   display: inline-flex;
   align-items: center;

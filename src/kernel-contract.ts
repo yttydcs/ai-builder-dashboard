@@ -118,6 +118,10 @@ export type CaseCard = {
   lastSeq: number
   updatedAt: string
   sourceSessionId?: string
+  integrationBranch?: string
+  candidateCommit?: string
+  mergedBackCommit?: string
+  mergedBackBranch?: string
 }
 
 export type Case = CaseCard
@@ -269,6 +273,19 @@ export type CaseTakeoverResult = CaseActionResult & {
   workspaceId?: string
   branch?: string
   candidate?: string
+}
+
+export type CaseMergeBackResult = {
+  merged: boolean
+  alreadyMerged?: boolean
+  caseId?: string
+  workspaceId?: string
+  branch?: string
+  targetBranch?: string
+  beforeHead?: string
+  headCommit?: string
+  candidateCommit?: string
+  strategy?: string
 }
 
 export const automationDiscoverKinds = [
@@ -693,6 +710,11 @@ export function parseCaseCard(value: unknown): CaseCard {
   const data = asObject(value, '事项卡片')
   const parentCaseId = asOptionalString(data.parentCaseId, '父事项标识')
   const sourceSessionId = asOptionalString(data.sourceSessionId, '来源会话标识')
+  const integrationBranch = asOptionalString(data.integrationBranch, '集成分支')
+  const candidateCommit =
+    asOptionalString(data.candidateCommit, '候选提交') ?? asOptionalString(data.candidate, '候选提交')
+  const mergedBackCommit = asOptionalString(data.mergedBackCommit, '已合回提交')
+  const mergedBackBranch = asOptionalString(data.mergedBackBranch, '已合回分支')
   return {
     id: asIdentifier(data.id, '事项标识'),
     title: asString(data.title, '事项标题'),
@@ -708,6 +730,10 @@ export function parseCaseCard(value: unknown): CaseCard {
     lastSeq: data.lastSeq === undefined || data.lastSeq === null ? 0 : asNonNegativeInt(data.lastSeq, '最新序号'),
     updatedAt: asOptionalString(data.updatedAt, '更新时间') ?? '',
     ...(sourceSessionId ? { sourceSessionId } : {}),
+    ...(integrationBranch ? { integrationBranch } : {}),
+    ...(candidateCommit ? { candidateCommit } : {}),
+    ...(mergedBackCommit ? { mergedBackCommit } : {}),
+    ...(mergedBackBranch ? { mergedBackBranch } : {}),
   }
 }
 
@@ -829,6 +855,32 @@ export function parseCaseTakeoverResult(value: unknown): CaseTakeoverResult {
     ...(workspaceId ? { workspaceId } : {}),
     ...(branch ? { branch } : {}),
     ...(candidate ? { candidate } : {}),
+  }
+}
+
+export function parseCaseMergeBackResult(value: unknown): CaseMergeBackResult {
+  const data = asObject(value, '合回工作区结果')
+  const caseId = asOptionalString(data.caseId, '事项标识')
+  const workspaceId = asOptionalString(data.workspaceId, '工作区标识')
+  const branch = asOptionalString(data.branch, '分支名称')
+  const targetBranch = asOptionalString(data.targetBranch, '目标分支')
+  const beforeHead = asOptionalString(data.beforeHead, '合回前提交')
+  const headCommit = asOptionalString(data.headCommit, '合回后提交')
+  const candidateCommit = asOptionalString(data.candidateCommit, '候选提交')
+  const strategy = asOptionalString(data.strategy, '合回策略')
+  return {
+    merged: asBoolean(data.merged, '是否已合回'),
+    ...(data.alreadyMerged === undefined || data.alreadyMerged === null
+      ? {}
+      : { alreadyMerged: asBoolean(data.alreadyMerged, '是否重复合回') }),
+    ...(caseId ? { caseId } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(branch ? { branch } : {}),
+    ...(targetBranch ? { targetBranch } : {}),
+    ...(beforeHead ? { beforeHead } : {}),
+    ...(headCommit ? { headCommit } : {}),
+    ...(candidateCommit ? { candidateCommit } : {}),
+    ...(strategy ? { strategy } : {}),
   }
 }
 

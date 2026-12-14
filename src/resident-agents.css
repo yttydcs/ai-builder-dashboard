@@ -633,6 +633,11 @@
   flex-wrap: wrap;
 }
 
+.case-handoff-merged-meta {
+  color: var(--success);
+  white-space: nowrap;
+}
+
 .case-handoff-card-summary {
   margin: 0;
   font-size: 12px;

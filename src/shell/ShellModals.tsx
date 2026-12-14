@@ -4,6 +4,7 @@ import { PlatformApi } from '@/api'
 import type {
   Case,
   CaseActionResult,
+  CaseMergeBackResult,
   CaseTakeoverResult,
   CreateResidentAgentInput,
   DecideCaseInput,
@@ -261,6 +262,7 @@ export type ShellModalsProps = {
   onRetryCase: (caseId: string, reason: string) => Promise<CaseActionResult>
   onCancelCase: (caseId: string, reason: string) => Promise<CaseActionResult>
   onTakeoverCase: (caseId: string) => Promise<CaseTakeoverResult>
+  onMergeBackCase: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
   onCaseUpdated: (updated: Case) => void
 }
 
@@ -282,7 +284,7 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
     purgeArchivedTargets, purgingArchived, setPurgeArchivedTargets, onConfirmPurgeArchived,
     resetScopedState, setApi, setAuthPhase, setProfileOverride, runInspect, onOpen,
     onSaveResidentAgent, onConfirmRolloverResidentAgent,
-    onHandoffCaseSubmit, onOpenAutomation, onDecideCase, onRetryCase, onCancelCase, onTakeoverCase, onCaseUpdated,
+    onHandoffCaseSubmit, onOpenAutomation, onDecideCase, onRetryCase, onCancelCase, onTakeoverCase, onMergeBackCase, onCaseUpdated,
   } = props
 
   const dialogMachine = view === 'machine' ? machines.find((machine) => machine.id === machineId) : undefined
@@ -510,6 +512,7 @@ export const ShellModals = memo(function ShellModals(props: ShellModalsProps) {
           onRetry={onRetryCase}
           onCancel={onCancelCase}
           onTakeover={onTakeoverCase}
+          onMergeBack={onMergeBackCase}
           onOpenSession={(sessionId) => onOpen({ kind: 'session', sessionId })}
           onCaseUpdated={onCaseUpdated}
           onClose={() => setInspectCaseTarget(null)}

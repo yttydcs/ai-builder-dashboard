@@ -313,7 +313,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     handleSaveResidentAgent, handleToggleResidentAgentEnabled,
     handleConfirmRolloverResidentAgent, handleConfirmDeleteResidentAgent,
     handleBootstrapProjectResidentTeam, handleDecideCase, handleRetryCase, handleCancelCase, handleTakeoverCase,
-    handleHandoffCaseSubmit, resetResidentActionState,
+    handleMergeBackCase, handleHandoffCaseSubmit, resetResidentActionState,
   } = residentActions
 
   const { selectSection, isDisposableNewPane, open, authorizedRemote } = useWorkspaceRouting({
@@ -652,7 +652,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     handleOpenCreateResidentAgent, handleOpenEditResidentAgent, setRolloverAgentTarget,
     handleToggleResidentAgentEnabled, setDeleteAgentTarget, setDeleteSessionTarget,
     setPurgeArchivedTargets, handleBootstrapProjectResidentTeam, handleDecideCase,
-    handleRetryCase, handleCancelCase, handleTakeoverCase, handleCaseUpdated, markReadThrough, handleOpenReference,
+    handleRetryCase, handleCancelCase, handleTakeoverCase, handleMergeBackCase, handleCaseUpdated, markReadThrough, handleOpenReference,
     handleOpenResource, setShareSessionId, shareSessionId, setHandoffTarget, handoffTarget,
     handleHandoffCaseSubmit, setCaseHandoffTarget, setInspectCaseTarget, memorySaveTarget, setMemorySaveTarget,
     markMemorySaveDirty, handleRequestSaveMemory, popoutClosePrompt, setPopoutClosePrompt,
@@ -893,6 +893,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
               onRetryCase={handleRetryCase}
               onCancelCase={handleCancelCase}
               onTakeoverCase={handleTakeoverCase}
+              onMergeBackCase={handleMergeBackCase}
               onCaseUpdated={handleCaseUpdated}
             />
           </>

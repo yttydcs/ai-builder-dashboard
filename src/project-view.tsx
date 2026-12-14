@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowUpRight, BookOpen, Check, ChevronRight, Clock, Cloud, Copy, CornerLeftUp, Cpu, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, KeyRound, Layers, LogOut, Pause, Pencil, Play, Plus, RefreshCw, Sparkles, Terminal, Ticket, Trash2, UserMinus } from 'lucide-react'
-import type { Case, CaseActionResult, CaseDetailResponse, CaseEventsResponse, CaseTakeoverResult, CreatedInvitation, CreateProjectInput, DecideCaseInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
+import type { Case, CaseActionResult, CaseDetailResponse, CaseEventsResponse, CaseMergeBackResult, CaseTakeoverResult, CreatedInvitation, CreateProjectInput, DecideCaseInput, GitDiffResponse, InspectResult, InvitationInput, InvitationPreview, InvitationRole, Machine, Model, Project, ProjectBoundDevice, ProjectBoundDeviceMode, ProjectDetail, ProjectLocationInput, ProjectLocationSyncStatus, ProjectTemplateId, RepoManifest, ResidentAgent, Session, UpdateProjectInput, User, WorkspaceProbeDetail, WorkspaceProbeEntry, WorkspaceProbeResponse } from './types'
 import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
 import { CaseLedgerPanel } from './case-ledger-panel'
 import { buildResidentAgentTree, flattenResidentAgentTree, ResidentRoleIcon } from './resident-agent-modal'
@@ -108,6 +108,7 @@ type ProjectViewProps = {
   onRetryCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
   onCancelCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
   onTakeoverCase?: (caseId: string) => Promise<CaseTakeoverResult>
+  onMergeBackCase?: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
   onOpenCaseSession?: (sessionId: string) => void
   onCaseUpdated?: (updated: Case) => void
 }
@@ -537,6 +538,7 @@ function ProjectViewInner({
   onRetryCase,
   onCancelCase,
   onTakeoverCase,
+  onMergeBackCase,
   onOpenCaseSession,
   onCaseUpdated,
 }: ProjectViewProps) {
@@ -2144,6 +2146,7 @@ function ProjectViewInner({
                   onRetryCase={onRetryCase}
                   onCancelCase={onCancelCase}
                   onTakeoverCase={onTakeoverCase}
+                  onMergeBackCase={onMergeBackCase}
                   onOpenSession={(sessionId) => {
                     if (onOpenCaseSession) {
                       onOpenCaseSession(sessionId)
@@ -3936,6 +3939,13 @@ export function CreateProjectModal(props: CreateProjectModalProps) {
 
 const EMPTY_MACHINES: readonly Machine[] = []
 
+const PROJECT_TEMPLATES: readonly { id: ProjectTemplateId; title: string; description: string }[] = [
+  { id: 'blank', title: '空白项目', description: '不预置自动化协议，按需自行配置。' },
+  { id: 'software', title: '软件研发', description: '预置「单任务自动交付」与「多里程碑编排」协议。' },
+  { id: 'hardware', title: '硬件与嵌入式研发', description: '预置「方案设计评审」与「固件台架联调」协议（含人工签收）。' },
+  { id: 'research-ops', title: '运维与研究分析', description: '预置「只读排障调研」与「诊断变更评审」协议。' },
+]
+
 function CreateProjectModalInner({
   close,
   machines = EMPTY_MACHINES,
@@ -3963,6 +3973,7 @@ function CreateProjectModalInner({
   const [name, setName] = useState('')
   const [nameAutoFilled, setNameAutoFilled] = useState(true)
   const [description, setDescription] = useState('')
+  const [templateId, setTemplateId] = useState<ProjectTemplateId>('blank')
   const [directRepoUrl, setDirectRepoUrl] = useState('')
   const [directRepoBranch, setDirectRepoBranch] = useState('')
   const [selectedMachineId, setSelectedMachineId] = useState(() => onlineOwnedMachines[0]?.id ?? '')
@@ -4104,12 +4115,14 @@ function CreateProjectModalInner({
             ...(directRepoBranch.trim() ? { defaultBranch: directRepoBranch.trim() } : {}),
           }
         : undefined)
-      const hasExtra = Boolean(trimmedDesc || effectiveManifest || initialLocations.length > 0)
+      const effectiveTemplateId = templateId !== 'blank' ? templateId : undefined
+      const hasExtra = Boolean(trimmedDesc || effectiveManifest || initialLocations.length > 0 || effectiveTemplateId)
       if (hasExtra) {
         await onCreate(trimmedName, {
           ...(trimmedDesc ? { description: trimmedDesc } : {}),
           ...(effectiveManifest ? { repoManifest: effectiveManifest } : {}),
           ...(initialLocations.length ? { initialLocations } : {}),
+          ...(effectiveTemplateId ? { templateId: effectiveTemplateId } : {}),
         })
       } else {
         await onCreate(trimmedName)
@@ -4302,6 +4315,27 @@ function CreateProjectModalInner({
             />
           </FormField>
         ) : null}
+        <FormField className="field-block" label="项目模板">
+          <div className="project-template-grid" role="radiogroup" aria-label="项目模板">
+            {PROJECT_TEMPLATES.map((tpl) => {
+              const selected = templateId === tpl.id
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={busy}
+                  className={`project-template-card${selected ? ' is-selected' : ''}`}
+                  onClick={() => setTemplateId(tpl.id)}
+                >
+                  <span className="project-template-title">{tpl.title}</span>
+                  <span className="project-template-desc">{tpl.description}</span>
+                </button>
+              )
+            })}
+          </div>
+        </FormField>
         {error ? <Notice tone="error">{error}</Notice> : null}
         <div className="dialog-actions">
           <Button variant="quiet" disabled={busy} onClick={close}>取消</Button>

@@ -8,6 +8,7 @@ import type {
   CaseActionResult,
   CaseDetailResponse,
   CaseEventsResponse,
+  CaseMergeBackResult,
   CaseTakeoverResult,
   DecideCaseInput,
 } from './types'
@@ -33,6 +34,7 @@ export type CaseLedgerPanelProps = {
   onRetryCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
   onCancelCase?: (caseId: string, reason: string) => Promise<CaseActionResult>
   onTakeoverCase?: (caseId: string) => Promise<CaseTakeoverResult>
+  onMergeBackCase?: (caseId: string, strategy?: 'ff' | 'merge') => Promise<CaseMergeBackResult>
   onOpenSession?: (sessionId: string) => void
   onCaseUpdated?: (updated: Case) => void
 }
@@ -50,6 +52,7 @@ export function CaseLedgerPanel({
   onRetryCase,
   onCancelCase,
   onTakeoverCase,
+  onMergeBackCase,
   onOpenSession,
   onCaseUpdated,
 }: CaseLedgerPanelProps) {
@@ -169,6 +172,7 @@ export function CaseLedgerPanel({
           onRetry={onRetryCase}
           onCancel={onCancelCase}
           onTakeover={onTakeoverCase}
+          onMergeBack={onMergeBackCase}
           onOpenSession={onOpenSession}
           onCaseUpdated={(updated) => {
             setSelectedCase((prev) => (prev && prev.id === updated.id ? updated : prev))

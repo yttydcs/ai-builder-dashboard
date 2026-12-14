@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
-import type { Case, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, SessionInboxItem, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
+import type { Case, CaseMergeBackResult, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, SessionInboxItem, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
 import { friendlyWorkspace, ProposalCard } from './case-chat'
 import type { ProposalActions, Resolution } from './case-chat'
 import { CaseHandoffInlineCard } from './case-handoff-modal'
@@ -1618,6 +1618,7 @@ type ConversationProps = {
   sessionCases?: readonly Case[]
   onInspectCase?: (caseId: string, initialCase?: Case | null) => void
   onTakeoverCase?: (caseId: string) => Promise<void>
+  onMergeBackCase?: (caseId: string) => Promise<CaseMergeBackResult>
   onBranchSession?: (input: StartConversationInput, message?: MessageInput) => Promise<boolean>
   onLoadDiff?: (signal: AbortSignal) => Promise<GitDiffResponse>
   onLoadChildDiff?: (childSessionId: string, signal: AbortSignal) => Promise<GitDiffResponse>
@@ -1734,6 +1735,7 @@ function ConversationInner({
   sessionCases,
   onInspectCase,
   onTakeoverCase,
+  onMergeBackCase,
   onBranchSession,
   onLoadDiff,
   onLoadChildDiff,
@@ -2660,6 +2662,7 @@ function ConversationInner({
                     onOpenSession={onOpenSession && ((id) => onOpenSession(id, 'tab'))}
                     onViewCase={onInspectCase}
                     onTakeoverCase={onTakeoverCase}
+                    onMergeBackCase={onMergeBackCase}
                   />,
                 )
               }
