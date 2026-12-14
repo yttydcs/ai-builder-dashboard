@@ -268,27 +268,35 @@ button.case-jump:not(:disabled):hover { text-decoration: underline; }
 }
 .case-dag-edge {
   fill: none;
-  stroke: color-mix(in srgb, var(--muted-foreground) 40%, transparent);
-  color: color-mix(in srgb, var(--muted-foreground) 52%, transparent);
+  stroke: color-mix(in srgb, var(--muted-foreground) 42%, var(--surface));
   stroke-width: 1.5;
   transition: stroke 160ms ease, opacity 160ms ease, stroke-width 160ms ease;
 }
 .case-dag-edge.is-done {
-  stroke: color-mix(in srgb, #16a34a 58%, transparent);
-  color: color-mix(in srgb, #16a34a 70%, transparent);
+  stroke: color-mix(in srgb, #16a34a 58%, var(--surface));
 }
 .case-dag-edge.is-active {
-  stroke: color-mix(in srgb, var(--foreground) 60%, transparent);
-  color: color-mix(in srgb, var(--foreground) 72%, transparent);
+  stroke: color-mix(in srgb, var(--foreground) 60%, var(--surface));
   stroke-dasharray: 4 3;
 }
 .case-dag-edge.is-highlighted {
   stroke: var(--foreground);
-  color: var(--foreground);
   stroke-width: 2;
 }
 .case-dag-edge.is-dimmed {
   opacity: 0.25;
+}
+.case-dag-arrow.is-default {
+  fill: color-mix(in srgb, var(--muted-foreground) 42%, var(--surface));
+}
+.case-dag-arrow.is-done {
+  fill: color-mix(in srgb, #16a34a 58%, var(--surface));
+}
+.case-dag-arrow.is-active {
+  fill: color-mix(in srgb, var(--foreground) 60%, var(--surface));
+}
+.case-dag-arrow.is-highlighted {
+  fill: var(--foreground);
 }
 .case-dag-node {
   position: absolute;

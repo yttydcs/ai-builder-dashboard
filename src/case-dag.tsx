@@ -184,7 +184,7 @@ function computeLayout(items: readonly DagNode[], mode: 'compact' | 'room'): Dag
 function edgePath(edge: DagEdge, cardWidth: number, cardHeight: number) {
   const x1 = edge.from.x + cardWidth
   const y1 = edge.from.y + cardHeight / 2
-  const x2 = edge.to.x - 4
+  const x2 = edge.to.x - 8.5
   const y2 = edge.to.y + cardHeight / 2
   const dx = Math.max(24, Math.abs(x2 - x1) * 0.5)
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
@@ -246,13 +246,35 @@ export function CaseDagGraph({
             aria-hidden="true"
           >
             <defs>
-              <marker id={`${markerPrefix}-arrow`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="currentColor" />
-              </marker>
+              {(['default', 'done', 'active', 'highlighted'] as const).map((variant) => (
+                <marker
+                  key={variant}
+                  id={`${markerPrefix}-arrow-${variant}`}
+                  viewBox="0 0 9 9"
+                  refX="1.5"
+                  refY="4.5"
+                  markerWidth="9"
+                  markerHeight="9"
+                  markerUnits="userSpaceOnUse"
+                  orient="auto"
+                >
+                  <path
+                    className={`case-dag-arrow is-${variant}`}
+                    d="M 1 1.5 L 8 4.5 L 1 7.5 z"
+                  />
+                </marker>
+              ))}
             </defs>
             {layout.edges.map((edge) => {
               const highlighted = hoveredId === edge.from.node.id || hoveredId === edge.to.node.id
               const dimmed = hoveredId !== null && !highlighted
+              const markerVariant = highlighted
+                ? 'highlighted'
+                : edge.active
+                  ? 'active'
+                  : edge.done
+                    ? 'done'
+                    : 'default'
               const cls = [
                 'case-dag-edge',
                 edge.done ? 'is-done' : '',
@@ -265,7 +287,7 @@ export function CaseDagGraph({
                   key={`${edge.from.node.id}->${edge.to.node.id}`}
                   className={cls}
                   d={edgePath(edge, layout.cardWidth, layout.cardHeight)}
-                  markerEnd={`url(#${markerPrefix}-arrow)`}
+                  markerEnd={`url(#${markerPrefix}-arrow-${markerVariant})`}
                 />
               )
             })}
