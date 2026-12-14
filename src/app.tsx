@@ -46,7 +46,7 @@ import type {
   ResidentAgentModalState,
   SharedOpenStatus,
 } from './shell/types'
-import { useShellProjectData } from './shell/use-shell-auth-and-data'
+import { useCaseTreeSync, useShellProjectData } from './shell/use-shell-auth-and-data'
 import { useSessionActions } from './shell/use-session-actions'
 import { useResidentAndCaseActions } from './shell/use-resident-and-case-actions'
 import { useShellNavigation, useWorkspaceRouting } from './shell/use-shell-navigation'
@@ -544,7 +544,9 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
   const markMemorySaveDirty = useCallback((dirty: boolean) => setMemorySaveDirty((current) => (current === dirty ? current : dirty)), [])
   const previewInvite = useCallback((token: string) => api.previewInvitation(token), [api])
 
+  useCaseTreeSync(projects, allSessions, projectCasesByProject, loadProjectCases)
   const nav = useShellNavigation({
+    projectCasesByProject,
     api,
     isPopoutMode,
     nodeTargetVersion,
@@ -652,7 +654,7 @@ function AppContent({ initialApi }: { initialApi?: PlatformApi } = {}) {
     setPurgeArchivedTargets, handleBootstrapProjectResidentTeam, handleDecideCase,
     handleRetryCase, handleCancelCase, handleTakeoverCase, handleCaseUpdated, markReadThrough, handleOpenReference,
     handleOpenResource, setShareSessionId, shareSessionId, setHandoffTarget, handoffTarget,
-    setCaseHandoffTarget, setInspectCaseTarget, memorySaveTarget, setMemorySaveTarget,
+    handleHandoffCaseSubmit, setCaseHandoffTarget, setInspectCaseTarget, memorySaveTarget, setMemorySaveTarget,
     markMemorySaveDirty, handleRequestSaveMemory, popoutClosePrompt, setPopoutClosePrompt,
     managedWindowSession: Boolean(managedWindowSession), confirmPopoutClose,
     startWorkspaceDrag, endWorkspaceDrag, requestAccountAction, toast,

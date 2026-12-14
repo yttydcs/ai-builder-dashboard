@@ -1,3 +1,5 @@
+import { CaseWarRoom } from '@/case-detail-modal'
+import { canCreateProjectSession } from '@/composer-helpers'
 import { memo } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import type { PlatformApi } from '@/api'
@@ -399,6 +401,20 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     )
   }
 
+  if (resource.kind === 'case') {
+    const cases = Object.values(projectCasesByProject).flat()
+    const initial = cases.find((item) => item.id === resource.caseId)
+    const project = projects.find((entry) => entry.id === initial?.scope.id)
+    return <CaseWarRoom caseId={resource.caseId} initialCase={initial} cases={cases} sessions={allSessions}
+      canDecide={initial?.scope.scope === 'personal' || canCreateProjectSession(project?.myRole)}
+      onOpenCase={(caseId) => open({ kind: 'case', caseId })}
+      onOpenSession={(sessionId) => open({ kind: 'session', sessionId }, 'tab')}
+      onLoadDetail={(id, signal) => api.getCase(id, signal)}
+      onLoadEvents={(id, afterSeq, signal) => api.listCaseEvents(id, { afterSeq, limit: 100 }, signal)}
+      onDecide={handleDecideCase} onRetry={handleRetryCase} onCancel={handleCancelCase}
+      onTakeover={handleTakeoverCase} onCaseUpdated={handleCaseUpdated} />
+  }
+
   if (resource.kind === 'project') {
     const project = projects.find((item) => item.id === resource.projectId)
     if (!project) {
@@ -533,7 +549,8 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
             onToggleResidentAgentEnabled={!api.hasLegacyCredential ? (agent, enabled) => void handleToggleResidentAgentEnabled(agent, enabled) : undefined}
             onDeleteResidentAgent={!api.hasLegacyCredential ? (agent) => setDeleteAgentTarget(agent) : undefined}
             onBootstrapResidentTeam={!api.hasLegacyCredential ? () => handleBootstrapProjectResidentTeam(project.id) : undefined}
-            projectCases={!api.hasLegacyCredential ? (projectCasesByProject[project.id] ?? []) : undefined}
+            onOpenCase={(caseId) => open({ kind: 'case', caseId })}
+            projectCases={!api.hasLegacyCredential ? (projectCasesByProject[project.id] ?? []).filter((item) => !item.parentCaseId) : undefined}
             projectCasesLoading={Boolean(projectCasesLoading[project.id])}
             projectCasesError={projectCasesError[project.id] ?? null}
             onRefreshCases={!api.hasLegacyCredential ? () => loadProjectCases(project.id) : undefined}

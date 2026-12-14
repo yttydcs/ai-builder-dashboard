@@ -51,6 +51,7 @@ export type {
   DecisionOption,
   DecisionPacket,
   ExecutionRef,
+  HandoffChildPlan,
   HandoffCaseInput,
   KernelScope,
   ListCasesParams,
@@ -508,7 +509,7 @@ export type Session = {
   circuitBroken?: boolean
   caseId?: string
   caseAttempt?: number
-  caseRole?: 'worker' | 'reviewer'
+  caseRole?: string
   parentSessionId?: string
   delegationDepth?: number
   routedCrossMachine?: boolean

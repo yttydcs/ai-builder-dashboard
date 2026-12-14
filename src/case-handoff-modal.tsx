@@ -12,6 +12,8 @@ import {
   Textarea,
   UIButton,
 } from '@/components/ui'
+import { friendlyWorkspace, LiveMilestones } from './case-chat'
+import { ProtocolSteps, WorkerLinks } from './case-tree'
 import { caseStatusBadgeVariant, caseStatusLabel } from './case-detail-modal'
 import { FormField } from './form-controls'
 import type {
@@ -94,6 +96,7 @@ export function CaseHandoffModal({
   const formId = useId()
   const projectId = session.projectId?.trim() || ''
   const sessionWorkspaceId = session.workspaceId?.trim() || ''
+  const needsWorkspaceName = Boolean(projectId && sessionWorkspaceId && !session.workspaceName && !session.workspaceBranch)
   const canPickWorkspace = Boolean(projectId && !sessionWorkspaceId)
   const scope: ScopeRef = projectId
     ? { scope: 'project', id: projectId }
@@ -151,7 +154,7 @@ export function CaseHandoffModal({
   }, [providedProtocols, onLoadProtocols, scopeKey, projectId])
 
   useEffect(() => {
-    if (!canPickWorkspace) {
+    if (!canPickWorkspace && !needsWorkspaceName) {
       setWorkspaces([])
       setLoadingWorkspaces(false)
       setWorkspacesError(null)
@@ -184,7 +187,7 @@ export function CaseHandoffModal({
         if (!controller.signal.aborted) setLoadingWorkspaces(false)
       })
     return () => controller.abort()
-  }, [canPickWorkspace, providedWorkspaces, onLoadWorkspaces, projectId])
+  }, [canPickWorkspace, needsWorkspaceName, providedWorkspaces, onLoadWorkspaces, projectId])
 
   const usableWorkspaces = useMemo(
     () => workspaces.filter((ws) => ws.status === 'ready' && !ws.needsRebuild),
@@ -355,9 +358,9 @@ export function CaseHandoffModal({
             <span>
               已沿用当前会话工作区：
               <strong className="font-medium text-foreground">
-                {session.workspaceName || sessionWorkspaceId}
+                {friendlyWorkspace(session, workspaces.find((ws) => ws.id === sessionWorkspaceId))}
               </strong>
-              {session.workspaceBranch ? ` (${session.workspaceBranch})` : ''}
+              {session.workspaceName && session.workspaceBranch ? ` (${session.workspaceBranch})` : ''}
             </span>
           </div>
         ) : canPickWorkspace && (loadingWorkspaces || usableWorkspaces.length > 0 || requiresWorkspace || workspacesError) ? (
@@ -449,6 +452,9 @@ export function CaseHandoffModal({
 export type CaseHandoffInlineCardProps = {
   text?: string
   data: Record<string, unknown>
+  cases?: readonly Case[]
+  sessions?: readonly Session[]
+  onOpenSession?: (id: string) => void
   liveCase?: Case | null
   onViewCase?: (caseId: string, liveCase?: Case | null) => void
   onTakeoverCase?: (caseId: string) => Promise<void>
@@ -457,6 +463,9 @@ export type CaseHandoffInlineCardProps = {
 export function CaseHandoffInlineCard({
   text,
   data,
+  cases = [],
+  sessions = [],
+  onOpenSession,
   liveCase = null,
   onViewCase,
   onTakeoverCase,
@@ -498,11 +507,13 @@ export function CaseHandoffInlineCard({
         </span>
         <div className="case-handoff-card-badges">
           <Badge variant={caseStatusBadgeVariant(status)}>{caseStatusLabel(status)}</Badge>
-          {nodeId ? <span className="case-detail-meta-text">{nodeId}</span> : null}
+          {nodeId && !liveCase?.protocolNodes?.length ? <span className="case-detail-meta-text">{nodeId}</span> : null}
           {liveCase ? <span className="case-detail-meta-text">第 {liveCase.attempt} 轮</span> : null}
         </div>
       </div>
       {summary ? <p className="case-handoff-card-summary">{summary}</p> : null}
+      {liveCase && <ProtocolSteps item={liveCase} />}
+      <LiveMilestones root={caseId} raw={data.children} cases={cases} sessions={sessions} open={onViewCase} openSession={onOpenSession} />
       {takeoverError ? <Notice tone="error">{takeoverError}</Notice> : null}
       {caseId ? (
         <div className="case-handoff-card-actions">
@@ -516,6 +527,7 @@ export function CaseHandoffInlineCard({
               <ExternalLink size={13} />查看事项
             </UIButton>
           ) : null}
+          <WorkerLinks workers={sessions.filter((s) => s.caseId === caseId)} open={onOpenSession} />
           {!isTerminal && onTakeoverCase ? (
             <UIButton
               type="button"

@@ -156,7 +156,7 @@ const multiRepoDiff: WorkspaceDiffResponse = {
       ahead: 1,
       behind: 0,
       dirty: true,
-      stat: '1 file changed, 12 insertions(+)',
+      stat: ' a.ts | 12 ++++++++++++\n b.ts |  1 -',
       diff: 'diff --git a/handler.go b/handler.go\n@@ -1,2 +1,3 @@\n+func handleWorkspace() {}',
     },
     {
@@ -408,6 +408,10 @@ describe('Conversation workspace header and WorkspaceDetailModal', () => {
 
     // Multi-repo switcher & non-Git changes
     await within(dialog).findByText('docs/plan.md')
+    const stat = dialog.querySelector('.workspace-diff-stat')
+    expect(getComputedStyle(stat!).whiteSpace).toBe('pre-wrap')
+    expect(getComputedStyle(stat!).fontFamily).toBe('var(--font-mono)')
+    expect(stat?.textContent).toBe(' a.ts | 12 ++++++++++++\n b.ts |  1 -')
     expect(within(dialog).getByRole('tab', { name: '全部仓库' })).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('tab', { name: /repo\/dashboard/ }))
     expect(dialog.querySelector('.git-diff-code')?.textContent).toContain('export function WorkspacePicker()')

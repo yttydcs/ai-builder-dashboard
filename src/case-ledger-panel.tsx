@@ -21,6 +21,7 @@ export type { CaseDetailModalProps } from './case-detail-modal'
 type FilterMode = 'active' | 'finished'
 
 export type CaseLedgerPanelProps = {
+  onOpenCase?: (id: string) => void
   cases: readonly Case[]
   loading?: boolean
   error?: string | null
@@ -38,6 +39,7 @@ export type CaseLedgerPanelProps = {
 
 export function CaseLedgerPanel({
   cases,
+  onOpenCase,
   loading = false,
   error = null,
   canDecide = true,
@@ -55,13 +57,13 @@ export function CaseLedgerPanel({
   const [selectedCase, setSelectedCase] = useState<Case | null>(null)
 
   useEffect(() => {
-    if (!onRefresh) return
+    if (!onRefresh || onOpenCase) return
     return subscribeKernelHints((batch) => {
       if (batch.reconnect || batch.hints.some((hint) => hint.kind === 'case')) {
         onRefresh()
       }
     })
-  }, [onRefresh])
+  }, [onRefresh, onOpenCase])
 
   const activeCases = useMemo(() => cases.filter((c) => !isTerminalCaseStatus(c.status)), [cases])
   const finishedCases = useMemo(() => cases.filter((c) => isTerminalCaseStatus(c.status)), [cases])
@@ -121,7 +123,7 @@ export function CaseLedgerPanel({
                 type="button"
                 role="listitem"
                 className="case-ledger-row"
-                onClick={() => setSelectedCase(item)}
+                onClick={() => onOpenCase ? onOpenCase(item.id) : setSelectedCase(item)}
               >
                 <div className="case-ledger-main">
                   <div className="case-ledger-title-row">

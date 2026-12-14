@@ -38,6 +38,7 @@ export const caseStatuses = [
   'queued',
   'running',
   'waiting_human',
+  'waiting_decision',
   'waiting_dependencies',
   'observing',
   'blocked',
@@ -51,6 +52,7 @@ export const caseStatusLabels: Record<CaseStatus, string> = {
   queued: '排队中',
   running: '执行中',
   waiting_human: '待确认',
+  waiting_decision: '待确认',
   waiting_dependencies: '等待依赖',
   observing: '观察中',
   blocked: '已阻塞',
@@ -99,7 +101,12 @@ export function caseQueueReasonLabel(reason?: string): string {
   return trimmed
 }
 
+export type ProtocolNode = { id: string; kind: string; mode?: string; next?: Record<string, string> }
+
 export type CaseCard = {
+  protocolNodes?: ProtocolNode[]
+  dependsOn?: string[]
+  childCount?: number
   id: string
   title: string
   scope: ScopeRef
@@ -141,6 +148,7 @@ export type DecisionPacket = {
 }
 
 export type CaseDetailResponse = {
+  protocolNodes?: ProtocolNode[]
   case: CaseCard
   protocolId: string
   protocolHash: string
@@ -196,6 +204,7 @@ export type CaseListResponse = {
 }
 
 export type ListCasesParams = {
+  allLevels?: boolean
   scope: KernelScope
   scopeId?: string
   status?: CaseStatus | string
@@ -213,7 +222,18 @@ export type CreateCaseInput = {
   overrides?: Record<string, Record<string, unknown>>
 }
 
+export type HandoffChildPlan = {
+  key: string
+  title: string
+  objective: string
+  protocolId: string
+  dependsOn?: string[]
+  children?: HandoffChildPlan[]
+}
+
 export type HandoffCaseInput = {
+  proposalId?: string
+  children?: HandoffChildPlan[]
   scope: ScopeRef
   protocolId: string
   title: string
@@ -630,6 +650,45 @@ export function parseScopeRef(value: unknown): ScopeRef {
   return id ? { scope, id } : { scope }
 }
 
+function protocolFields(data: Record<string, unknown>) {
+  if (data.protocolNodes == null) return {}
+  const protocolNodes = asArray(data.protocolNodes, '协议节点').map((value) => {
+    const node = asObject(value, '协议节点')
+    const mode = asOptionalString(node.mode, '节点模式')
+    return {
+      id: asIdentifier(node.id, '节点 ID'),
+      kind: asString(node.kind, '节点类型'),
+      ...(mode ? { mode } : {}),
+      ...(node.next == null ? {} : {
+        next: Object.fromEntries(Object.entries(asObject(node.next, '后继节点')).map(([key, id]) => [key, asString(id, '后继节点 ID')])),
+      }),
+    }
+  })
+  return { protocolNodes }
+}
+
+export function parseProposalRequest(value: unknown): Omit<HandoffCaseInput, 'sessionId'> {
+  function fields(data: Record<string, unknown>) {
+    return {
+      title: asString(data.title, '事项标题'),
+      objective: asString(data.objective, '事项目标'),
+      protocolId: asIdentifier(data.protocolId, '协议 ID'),
+      ...(data.children == null ? {} : { children: asArray(data.children, '子事项').map(child) }),
+    }
+  }
+  function child(value: unknown): HandoffChildPlan {
+    const data = asObject(value, '子事项')
+    return {
+      ...fields(data),
+      key: asIdentifier(data.key, '里程碑标识'),
+      ...(data.dependsOn == null ? {} : { dependsOn: asStringArray(data.dependsOn, '里程碑依赖') }),
+    }
+  }
+  const data = asObject(value, '事项提案')
+  const workspaceId = asOptionalString(data.workspaceId, '工作区')
+  return { ...fields(data), scope: parseScopeRef(data.scope), ...(workspaceId ? { workspaceId } : {}) }
+}
+
 export function parseCaseCard(value: unknown): CaseCard {
   const data = asObject(value, '事项卡片')
   const parentCaseId = asOptionalString(data.parentCaseId, '父事项标识')
@@ -642,6 +701,9 @@ export function parseCaseCard(value: unknown): CaseCard {
     nodeId: asOptionalString(data.nodeId, '当前节点') ?? '',
     attempt: data.attempt === undefined || data.attempt === null ? 1 : asNonNegativeInt(data.attempt, '执行轮次'),
     queueReason: asOptionalString(data.queueReason, '排队原因') ?? '',
+    ...protocolFields(data),
+    ...(data.dependsOn == null ? {} : { dependsOn: asStringArray(data.dependsOn, '事项依赖') }),
+    ...(data.childCount == null ? {} : { childCount: asNonNegativeInt(data.childCount, '子事项数量') }),
     ...(parentCaseId ? { parentCaseId } : {}),
     lastSeq: data.lastSeq === undefined || data.lastSeq === null ? 0 : asNonNegativeInt(data.lastSeq, '最新序号'),
     updatedAt: asOptionalString(data.updatedAt, '更新时间') ?? '',
@@ -702,6 +764,7 @@ export function parseCaseDetailResponse(value: unknown): CaseDetailResponse {
   const candidateCommit =
     asOptionalString(data.candidateCommit, '候选提交') ?? asOptionalString(data.candidate, '候选提交')
   return {
+    ...protocolFields(data),
     case: parseCaseCard(data.case),
     protocolId: asString(data.protocolId, '协议标识'),
     protocolHash: asOptionalString(data.protocolHash, '协议摘要') ?? '',

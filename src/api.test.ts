@@ -1422,10 +1422,18 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     expect(batch.skipped).toEqual([{ machineId: 'm-3', reason: 'up to date' }])
   })
 
+  it('accepts protocol node IDs as worker roles and rejects non-string roles', () => {
+    expect(parseSession({ ...session, caseId: 'case_1', caseRole: 'verify' }).caseRole).toBe('verify')
+    expect(() => parseSession({ ...session, caseRole: 2 })).toThrow(ApiError)
+  })
+
   it('calls Wave 4 kernel case, automation, delegation, inbox, and machine case-labels endpoints', async () => {
     const calls: Array<{ url: string; method: string; body?: unknown }> = []
     const sampleCaseCard = {
       id: 'case_1',
+      childCount: 2,
+      dependsOn: ['before'],
+      protocolNodes: [{ id: 'review', kind: 'agent', next: { approved: 'gate' } }],
       title: '修复支付超时',
       scope: { scope: 'project', id: 'proj_1' },
       status: 'waiting_human',
@@ -1500,6 +1508,9 @@ describe('Phase 2 system settings & node OTA API contract', () => {
           integrationBranch: 'aib/case-case_1',
           candidateCommit: 'abc123456789',
         })
+      }
+      if (input.endsWith('/sessions/s_origin/case-proposals/p%2F1/dismiss') && method === 'POST') {
+        return response({ ok: true, proposalId: 'p/1', status: 'dismissed' })
       }
       if (input.includes('/cases/handoff') && method === 'POST') {
         return response({ ...sampleCaseCard, id: 'case_handoff_1' }, 201)
@@ -1584,6 +1595,10 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     const listed = await api.listCases({ scope: 'project', scopeId: 'proj_1', status: 'waiting_human', limit: 50 })
     expect(listed.items).toHaveLength(1)
     expect(listed.items[0].attempt).toBe(2)
+    const tree = await api.listCases({ scope: 'project', scopeId: 'proj_1', allLevels: true })
+    expect(tree.items[0]).toMatchObject(sampleCaseCard)
+    expect(calls.some((call) => call.url.includes('scopeId=proj_1&allLevels=true'))).toBe(true)
+    expect(await api.dismissCaseProposal('s_origin', 'p/1')).toEqual({ ok: true, proposalId: 'p/1', status: 'dismissed' })
 
     const detail = await api.getCase('case_1')
     expect(detail.protocolId).toBe('code-change/v1')
@@ -1595,7 +1610,10 @@ describe('Phase 2 system settings & node OTA API contract', () => {
     expect(evs.items).toHaveLength(1)
     expect(evs.nextAfterSeq).toBe(6)
 
+    const children = [{ key: 'M1', title: '实现', protocolId: 'build', objective: '完成开发' }]
     const handedOff = await api.handoffCase({
+      proposalId: 'p2',
+      children,
       scope: { scope: 'project', id: 'proj_1' },
       protocolId: 'code-change/v1',
       title: '后台修复任务',
@@ -1603,6 +1621,7 @@ describe('Phase 2 system settings & node OTA API contract', () => {
       sessionId: 's_origin',
     })
     expect(handedOff.id).toBe('case_handoff_1')
+    expect(JSON.parse(String(calls.find((c) => c.url.endsWith('/cases/handoff'))?.body))).toMatchObject({ proposalId: 'p2', children })
 
     const decided = await api.decideCase('case_1', { packetId: 'case_1:7', expectedSeq: 7, optionId: 'approve', comment: '通过' })
     expect(decided.status).toBe('succeeded')

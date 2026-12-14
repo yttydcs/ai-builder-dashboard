@@ -26,6 +26,7 @@ export type Resource = RemoteResource
       resumeTitle?: string
     }
   | { kind: 'session'; sessionId: string }
+  | { kind: 'case'; caseId: string }
   | { kind: 'project'; projectId: string }
   | { kind: 'script-run'; runId: string; title?: string }
   | { kind: 'table'; tableId: string; title?: string }
@@ -246,6 +247,15 @@ export function findRemoteView(state: WorkspaceState, resource: RemoteResource):
   return null
 }
 
+export function findCaseView(state: WorkspaceState, caseId: string): { tabId: string; paneId: string } | null {
+  if (!caseId) return null
+  for (const tab of orderedTabsFromActive(state)) {
+    const pane = panesOf(tab.root).find((item) => item.resource.kind === 'case' && item.resource.caseId === caseId)
+    if (pane) return { tabId: tab.id, paneId: pane.id }
+  }
+  return null
+}
+
 export function findProjectView(state: WorkspaceState, projectId: string): { tabId: string; paneId: string } | null {
   if (!projectId) return null
   for (const tab of orderedTabsFromActive(state)) {
@@ -311,6 +321,7 @@ export function dockResourceAtPane(
   if (position === 'center') {
     if (
       (target.pane.resource.kind === 'session' && resource.kind === 'session' && target.pane.resource.sessionId === resource.sessionId) ||
+      (target.pane.resource.kind === 'case' && resource.kind === 'case' && target.pane.resource.caseId === resource.caseId) ||
       (target.pane.resource.kind === 'project' && resource.kind === 'project' && target.pane.resource.projectId === resource.projectId) ||
       (remoteResourceKey(resource) !== null && remoteResourceKey(target.pane.resource) === remoteResourceKey(resource))
     ) {

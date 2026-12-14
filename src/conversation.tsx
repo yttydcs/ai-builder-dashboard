@@ -3,6 +3,8 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Archive, ArchiveRestore, ArrowDown, ArrowRightLeft, ArrowUp, BookmarkPlus, BookOpen, Boxes, Briefcase, Check, ChevronDown, CircleHelp, Clock, Copy, Download, ExternalLink, FileCode, FileCode2, FileDiff, FileText, Folder, FolderKanban, GitBranch, GripVertical, HardDrive, Info, LayoutGrid, Mail, Monitor, PanelRightOpen, Pencil, RefreshCw, Send, Share2, ShieldCheck, ShieldOff, Table2, Trash2, X, Zap } from 'lucide-react'
 import type { Case, ComposerAttachmentItem, CreateBranchWorkspaceInput, DelegationStartedData, GitDiffResponse, HandoffFromData, Harness, InboxEventItem, InspectResult, Machine, MergeBackWorkspaceInput, MessageAttachment, MessageInput, MessageReference, Model, PermissionOption, PermissionRequest, PresenceViewer, Project, ProjectDetail, ProjectRole, ResourceActivityData, SendMessageResult, Session, SessionEvent, SessionInboxItem, StartConversationInput, Token, User, Workspace, WorkspaceDiffResponse, WorkspaceMergeBackResult } from './types'
+import { friendlyWorkspace, ProposalCard } from './case-chat'
+import type { ProposalActions, Resolution } from './case-chat'
 import { CaseHandoffInlineCard } from './case-handoff-modal'
 import { suggestWorkspaceBranchName } from './workspace-contract'
 import { deviceTypeLabels, deviceTypes } from './device-resource-contract'
@@ -1607,10 +1609,12 @@ type ConversationProps = {
   eventsBySession?: Readonly<Record<string, SessionEvent[]>>
   answeredBySession?: Readonly<Record<string, ReadonlySet<string>>>
   onLoadChildEvents?: (childSessionId: string, signal?: AbortSignal) => Promise<SessionEvent[] | null>
-  onOpenSession?: (sessionId: string, placement?: 'right' | 'focused') => void
+  onOpenSession?: (sessionId: string, placement?: 'right' | 'focused' | 'tab') => void
   onAnswerChildPermission?: (childSessionId: string, requestId: string, optionId: string) => Promise<boolean>
   onHandoff?: (options?: string | HandoffTriggerOptions) => void
   onHandoffCase?: (options?: { upToSequence?: number; initialObjective?: string }) => void
+  proposalActions?: ProposalActions
+  workspacesById?: Record<string, Workspace>
   sessionCases?: readonly Case[]
   onInspectCase?: (caseId: string, initialCase?: Case | null) => void
   onTakeoverCase?: (caseId: string) => Promise<void>
@@ -1725,6 +1729,8 @@ function ConversationInner({
   onAnswerChildPermission,
   onHandoff,
   onHandoffCase,
+  proposalActions,
+  workspacesById,
   sessionCases,
   onInspectCase,
   onTakeoverCase,
@@ -1832,8 +1838,19 @@ function ConversationInner({
   const [branchTarget, setBranchTarget] = useState<{ upToSequence: number; previewText: string } | null>(null)
   const [composerConfigValues, setComposerConfigValues] = useState<Record<string, string>>({})
 
+  const resolutions = useMemo(() => {
+    const results = new Map<string, Resolution>()
+    for (const { type, data } of events) {
+      if (type === 'notice' && data?.kind === 'case_handoff_proposal_resolved' &&
+        typeof data.proposalId === 'string' && (data.status === 'approved' || data.status === 'dismissed')) {
+        results.set(data.proposalId, { status: data.status, caseId: typeof data.caseId === 'string' ? data.caseId : undefined })
+      }
+    }
+    return results
+  }, [events])
+  const ownerCase = session.caseId && sessionCases?.find((item) => item.id === session.caseId)
   const effectiveWorkspace = useMemo<Workspace | null>(() => {
-    if (workspace) return workspace
+    if (workspace) return { ...workspace, name: friendlyWorkspace(session, workspace) }
     if (!session.workspaceId) return null
     return {
       id: session.workspaceId,
@@ -1841,7 +1858,7 @@ function ConversationInner({
       isPersonal: !session.projectId,
       machineId: session.machineId,
       machineName: machine?.name,
-      name: session.workspaceName || summarizeDirectoryLabel(session.cwd) || '工作区',
+      name: friendlyWorkspace(session),
       kind: session.workspaceKind ?? (session.worktree ? 'branch' : 'main'),
       path: session.cwd,
       originPath: session.workspaceOriginPath,
@@ -2529,6 +2546,10 @@ function ConversationInner({
         </div>
       </div>
 
+      {session.caseId && <div className="case-line case-attribution">
+        <span>隶属后台事项：{ownerCase ? ownerCase.title : session.title.split(' · ').slice(1).join(' · ') || '后台事项'}{session.caseRole && ` · ${session.caseRole} 节点`}</span>
+        {onInspectCase && <Button size="sm" variant="quiet" onClick={() => onInspectCase(session.caseId!)}>打开事项作战室</Button>}
+      </div>}
       {eventError ? <div className="page-error"><Notice>消息同步中断：{eventError} 正在重试，已显示的历史会保留。</Notice></div> : null}
 
       <div
@@ -2618,6 +2639,14 @@ function ConversationInner({
               return wrapAnchor(<ToolCallCard item={item} sessionStatus={session.status} />)
             }
             if (item.role === 'notice') {
+              if (item.event.type === 'notice' && item.event.data?.kind === 'case_handoff_proposal_resolved') return null
+              if (item.event.type === 'notice' && item.event.data?.kind === 'case_handoff_proposal') {
+                const data = item.event.data
+                return wrapAnchor(<ProposalCard key={item.event.eventId} data={data} session={session}
+                  workspaces={workspacesById ?? (workspace ? { [workspace.id]: workspace } : undefined)}
+                  actions={!readOnly && !session.archivedAt ? proposalActions : undefined}
+                  resolution={resolutions.get(String(data.proposalId))} open={onInspectCase} />)
+              }
               if (item.event.type === 'notice' && item.event.data?.kind === 'case_handoff') {
                 const noticeCaseId = typeof item.event.data.caseId === 'string' ? item.event.data.caseId : ''
                 const liveCase = noticeCaseId ? (sessionCases ?? []).find((c) => c.id === noticeCaseId) ?? null : null
@@ -2626,6 +2655,9 @@ function ConversationInner({
                     text={item.text}
                     data={item.event.data}
                     liveCase={liveCase}
+                    cases={sessionCases}
+                    sessions={sessions}
+                    onOpenSession={onOpenSession && ((id) => onOpenSession(id, 'tab'))}
                     onViewCase={onInspectCase}
                     onTakeoverCase={onTakeoverCase}
                   />,

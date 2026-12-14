@@ -1,9 +1,10 @@
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useMemo } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
 import { sessionAttachmentUrl } from '@/api'
 import type { PlatformApi } from '@/api'
 import type {
   Case,
+  HandoffCaseInput,
   CaseTakeoverResult,
   ComposerAttachmentItem,
   Machine,
@@ -84,6 +85,8 @@ export type SessionViewPaneProps = {
   setSessionNativeChoices: Dispatch<SetStateAction<Record<string, NonNullable<NewConversationSnapshot['nativeChoices']>>>>
   answered: Record<string, ReadonlySet<string>>
   setAnswered: Dispatch<SetStateAction<Record<string, ReadonlySet<string>>>>
+  projectCasesByProject: Record<string, Case[]>
+  handleHandoffCaseSubmit: (input: HandoffCaseInput) => Promise<Case>
   sessionCasesBySession: Record<string, Case[]>
   injectedComposerRef: InjectedComposerRef | null
   injectComposerReference: ComposerReferencesApi['injectComposerReference']
@@ -163,6 +166,8 @@ export const SessionViewPane = memo(function SessionViewPane({
   setSessionNativeChoices,
   answered,
   setAnswered,
+  projectCasesByProject,
+  handleHandoffCaseSubmit,
   sessionCasesBySession,
   injectedComposerRef,
   injectComposerReference,
@@ -199,6 +204,15 @@ export const SessionViewPane = memo(function SessionViewPane({
   setDeleteSessionTarget,
   onRequestSaveMemory,
 }: SessionViewPaneProps) {
+  const conversationCases = useMemo(() => {
+    const scope = projectCasesByProject[session.projectId || 'personal'] ?? []
+    const cases = new Map(scope.map((item) => [item.id, item]))
+    for (const item of sessionCasesBySession[session.id] ?? []) {
+      const stored = cases.get(item.id)
+      if (!stored || item.lastSeq > stored.lastSeq) cases.set(item.id, { ...stored, ...item })
+    }
+    return [...cases.values()]
+  }, [projectCasesByProject, sessionCasesBySession, session.id, session.projectId])
   const loadSessionInbox = useCallback(() => api.listSessionInbox(session.id), [api, session.id])
   const machine = machines.find((item) => item.id === session.machineId)
   const project = session.projectId ? projects.find((item) => item.id === session.projectId) : undefined
@@ -313,9 +327,15 @@ export const SessionViewPane = memo(function SessionViewPane({
                 initialObjective: caseOpts?.initialObjective,
               })
             } : undefined}
-            sessionCases={sessionCasesBySession[session.id]}
+            sessionCases={conversationCases}
+            workspacesById={workspacesById}
+            proposalActions={canControlSession(session) && !api.hasLegacyCredential ? {
+              approve: handleHandoffCaseSubmit,
+              dismiss: (proposalId) => api.dismissCaseProposal(session.id, proposalId),
+            } : undefined}
             onInspectCase={!api.hasLegacyCredential ? (caseId, initialCase) => {
-              setInspectCaseTarget({ caseId, initialCase })
+              if (isPopoutMode) setInspectCaseTarget({ caseId, initialCase })
+              else open({ kind: 'case', caseId })
             } : undefined}
             onTakeoverCase={canControlSession(session) && !api.hasLegacyCredential ? async (caseId) => {
               await handleTakeoverCase(caseId)

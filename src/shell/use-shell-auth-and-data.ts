@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
+import { subscribeKernelHints } from '@/kernel-hints'
 import { isTerminalCaseStatus } from '@/kernel-contract'
 import { ApiError } from '@/api'
 import type { PlatformApi } from '@/api'
@@ -354,29 +355,56 @@ export function useShellProjectData({
     [api, authPhase, identityAbortRef],
   )
 
+  const caseRequests = useRef(new Map<string, AbortController>())
   const loadProjectCases = useCallback(
     (projectId: string) => {
       if (authPhase !== 'authenticated' || api.hasLegacyCredential || !api.accountVerified) return
       const expectedIdentity = api.identityKey
-      const signal = identityAbortRef.current.signal
+      if (accountLocked || publicShareToken) return
+      const identitySignal = identityAbortRef.current.signal
+      if (identitySignal.aborted) return
+      caseRequests.current.get(projectId)?.abort()
+      const controller = new AbortController()
+      caseRequests.current.set(projectId, controller)
+      const abort = () => controller.abort()
+      identitySignal.addEventListener('abort', abort, { once: true })
+      const signal = controller.signal
       setProjectCasesLoading((prev) => ({ ...prev, [projectId]: true }))
       setProjectCasesError((prev) => ({ ...prev, [projectId]: null }))
-      void api.listCases({ scope: 'project', scopeId: projectId, limit: 100 }, signal)
-        .then((res) => {
+      const scope = projectId === 'personal'
+        ? { scope: 'personal' as const }
+        : { scope: 'project' as const, scopeId: projectId }
+      async function loadTree() {
+        const items: Case[] = []
+        const cursors = new Set<string>()
+        let cursor = ''
+        do {
+          const page = await api.listCases({ ...scope, allLevels: true, cursor, limit: 100 }, signal)
+          items.push(...page.items)
+          cursor = page.nextCursor
+          if (cursor && cursors.has(cursor)) throw new Error('事项列表返回了重复的分页游标')
+          cursors.add(cursor)
+        } while (cursor && !signal.aborted)
+        return items
+      }
+      void loadTree()
+        .then((items) => {
           if (api.identityKey !== expectedIdentity || signal.aborted) return
-          setProjectCasesByProject((prev) => ({ ...prev, [projectId]: res.items }))
+          setProjectCasesByProject((prev) => ({ ...prev, [projectId]: items }))
         })
         .catch((caught) => {
           if (api.identityKey !== expectedIdentity || signal.aborted) return
           setProjectCasesError((prev) => ({ ...prev, [projectId]: errorMessage(caught) }))
         })
         .finally(() => {
+          identitySignal.removeEventListener('abort', abort)
+          if (caseRequests.current.get(projectId) === controller) caseRequests.current.delete(projectId)
           if (api.identityKey === expectedIdentity && !signal.aborted) {
             setProjectCasesLoading((prev) => ({ ...prev, [projectId]: false }))
           }
         })
     },
-    [api, authPhase, identityAbortRef],
+    [api, authPhase, identityAbortRef, accountLocked, publicShareToken],
   )
 
   const loadProjectScriptsAndCases = useCallback(
@@ -426,13 +454,13 @@ export function useShellProjectData({
 
   const handleCaseUpdated = useCallback(
     (updated: Case) => {
-      if (updated.scope.scope === 'project' && updated.scope.id) {
-        const pid = updated.scope.id
+      if (updated.scope.scope === 'personal' || (updated.scope.scope === 'project' && updated.scope.id)) {
+        const pid = updated.scope.scope === 'personal' ? 'personal' : updated.scope.id!
         setProjectCasesByProject((prev) => {
           const list = prev[pid] ?? []
           const exists = list.some((item) => item.id === updated.id)
           const next = exists
-            ? list.map((item) => (item.id === updated.id ? updated : item))
+            ? list.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
             : [updated, ...list]
           return { ...prev, [pid]: next }
         })
@@ -443,7 +471,7 @@ export function useShellProjectData({
           const list = prev[sid] ?? []
           const exists = list.some((item) => item.id === updated.id)
           const next = exists
-            ? list.map((item) => (item.id === updated.id ? updated : item))
+            ? list.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
             : [updated, ...list]
           return { ...prev, [sid]: next }
         })
@@ -669,4 +697,57 @@ export function useLiveSessionCasesSync({
       }
     }
   }, [liveCaseSessionKey, refreshSession, lastSessionCaseFetchAtRef])
+}
+
+export function useCaseTreeSync(
+  projects: readonly { id: string }[],
+  sessions: readonly Session[],
+  trees: Record<string, Case[]>,
+  load: (scope: string) => void,
+) {
+  const scopeKey = JSON.stringify([...new Set(['personal', ...projects.map((project) => project.id)])].sort())
+  const scopes = useMemo<string[]>(() => JSON.parse(scopeKey), [scopeKey])
+  const current = useRef(trees)
+  current.current = trees
+  const workers = useRef(new Map<string, string>())
+  const pending = useRef(new Set<string>())
+  useEffect(() => {
+    for (const scope of scopes) load(scope)
+    let timer: number | undefined
+    const unsubscribe = subscribeKernelHints((batch) => {
+      if (batch.reconnect) scopes.forEach((scope) => pending.current.add(scope))
+      for (const hint of batch.hints) {
+        if (hint.kind !== 'case') continue
+        const owner = scopes.find((scope) => current.current[scope]?.some((item) => item.id === hint.id))
+        if (owner) pending.current.add(owner)
+        else scopes.forEach((scope) => pending.current.add(scope))
+      }
+      if (timer === undefined && pending.current.size) {
+        timer = window.setTimeout(() => {
+          timer = undefined
+          for (const scope of pending.current) load(scope)
+          pending.current.clear()
+        }, 250)
+      }
+    })
+    return () => {
+      unsubscribe()
+      window.clearTimeout(timer)
+      pending.current.clear()
+    }
+  }, [scopes, load])
+
+  useEffect(() => {
+    const next = new Map<string, string>()
+    for (const session of sessions) {
+      if (!session.caseId) continue
+      const scope = session.projectId || 'personal'
+      next.set(scope, (next.get(scope) ?? '') + JSON.stringify([session.id, session.caseId, session.status]))
+    }
+    const previous = workers.current
+    workers.current = next
+    for (const scope of new Set([...previous.keys(), ...next.keys()])) {
+      if (previous.get(scope) !== next.get(scope) && current.current[scope]) load(scope)
+    }
+  }, [sessions, load])
 }

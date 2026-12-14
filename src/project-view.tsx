@@ -97,6 +97,7 @@ type ProjectViewProps = {
   onToggleResidentAgentEnabled?: (agent: ResidentAgent, enabled: boolean) => void
   onDeleteResidentAgent?: (agent: ResidentAgent) => void
   onBootstrapResidentTeam?: () => Promise<void>
+  onOpenCase?: (id: string) => void
   projectCases?: readonly Case[]
   projectCasesLoading?: boolean
   projectCasesError?: string | null
@@ -526,6 +527,7 @@ function ProjectViewInner({
   onDeleteResidentAgent,
   onBootstrapResidentTeam,
   projectCases,
+  onOpenCase,
   projectCasesLoading = false,
   projectCasesError = null,
   onRefreshCases,
@@ -2130,6 +2132,7 @@ function ProjectViewInner({
 
               {(projectCases !== undefined || onLoadCaseDetail || onRefreshCases) ? (
                 <CaseLedgerPanel
+                  onOpenCase={onOpenCase}
                   cases={projectCases ?? []}
                   loading={projectCasesLoading}
                   error={projectCasesError}

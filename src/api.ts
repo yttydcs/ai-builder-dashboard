@@ -771,9 +771,7 @@ export function parseSession(value: unknown): Session {
   const queuedInboxCount = data.queuedInboxCount === undefined ? undefined : number(data.queuedInboxCount, '排队消息数')
   const caseId = nonEmptyOptionalString(data.caseId, '关联事项 ID')
   const caseAttempt = data.caseAttempt === undefined || data.caseAttempt === null ? undefined : number(data.caseAttempt, '事项尝试轮次')
-  const caseRole = data.caseRole === undefined || data.caseRole === null || data.caseRole === ''
-    ? undefined
-    : oneOf(data.caseRole, ['worker', 'reviewer'] as const, '事项执行角色')
+  const caseRole = nonEmptyOptionalString(data.caseRole, '事项执行角色')
   const delegationDepth = data.delegationDepth === undefined ? undefined : number(data.delegationDepth, '委派深度')
   const sharedAccess = data.sharedAccess === undefined || data.sharedAccess === null ? undefined : parseSharedAccess(data.sharedAccess)
   const handoffUpToSequence = data.handoffUpToSequence === undefined || data.handoffUpToSequence === null ? undefined : number(data.handoffUpToSequence, '交接截断序号')
@@ -3851,6 +3849,7 @@ export class PlatformApi {
     query.set('scope', params.scope)
     if (params.scopeId) query.set('scopeId', params.scopeId)
     if (params.status) query.set('status', params.status)
+    if (params.allLevels) query.set('allLevels', 'true')
     if (params.parentCaseId) query.set('parentCaseId', params.parentCaseId)
     if (params.cursor) query.set('cursor', params.cursor)
     if (params.limit !== undefined) query.set('limit', String(params.limit))
@@ -3875,6 +3874,15 @@ export class PlatformApi {
   }
   async handoffCase(input: HandoffCaseInput, signal?: AbortSignal): Promise<Case> {
     return this.request('/cases/handoff', input, signal, parseCaseCard)
+  }
+  async dismissCaseProposal(sessionId: string, proposalId: string, signal?: AbortSignal) {
+    return this.request(`/sessions/${encodeURIComponent(sessionId)}/case-proposals/${encodeURIComponent(proposalId)}/dismiss`, {}, signal, (value) => {
+      const result = object(value, '取消事项提案')
+      if (result.ok !== true || result.status !== 'dismissed' || result.proposalId !== proposalId) {
+        throw new Error('取消事项提案的响应与请求不匹配')
+      }
+      return { ok: true, proposalId, status: 'dismissed' } as const
+    })
   }
   async createChildCase(parentCaseId: string, input: CreateChildCaseInput, signal?: AbortSignal): Promise<Case> {
     return this.request(`/cases/${encodeURIComponent(parentCaseId)}/children`, input, signal, parseCaseCard)

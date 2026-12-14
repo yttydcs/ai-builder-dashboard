@@ -8,6 +8,7 @@ import {
   createWorkspaceState,
   detachPaneToTab,
   dockResourceAtPane,
+  findCaseView,
   findSessionView,
   focusPane,
   focusView,
@@ -23,6 +24,15 @@ import {
 import type { Split } from './workspace-state'
 
 describe('workspace layout state', () => {
+  it('finds a case tab from a worker tab without replacing the source conversation', () => {
+    const source = openResource(createWorkspaceState(), { kind: 'session', sessionId: 'source' })
+    const room = openResource(source, { kind: 'case', caseId: 'm1' }, 'tab')
+    const worker = openResource(room, { kind: 'session', sessionId: 'worker' }, 'tab')
+    expect(findCaseView(worker, 'm1')?.tabId).toBe(room.activeTabId)
+    expect(findSessionView(worker, 'source')?.tabId).toBe(source.activeTabId)
+    expect(findCaseView(worker, 'm2')).toBeNull()
+  })
+
   it('defaults old unspecified machine views to details and preserves all explicit legacy sections', () => {
     expect(resolveMachineSection(undefined)).toBe('details')
     for (const section of ['details', 'harnesses', 'directories', 'sessions'] as const) expect(resolveMachineSection(section)).toBe(section)

@@ -2,7 +2,8 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlatformApi } from './api'
 import { CaseHandoffModal, sessionNeedsCaseRefresh } from './case-handoff-modal'
-import { useShellProjectData } from './shell/use-shell-auth-and-data'
+import { publishKernelHintBatch } from './kernel-hints'
+import { useCaseTreeSync, useShellProjectData } from './shell/use-shell-auth-and-data'
 import { Conversation } from './conversation'
 import type { MessageRoute } from './message-contract'
 import { deliveryTargetKindLabels, parseEventDelivery, parseEventTrace } from './message-contract'
@@ -10,6 +11,9 @@ import { MessagesRoutesView } from './messages-routes-view'
 import { MessagesTraceDrawer } from './messages-trace-drawer'
 import { ToastProvider } from './toast'
 import type { Case, Machine, Project, ResidentAgent, Session, SessionEvent, Workspace } from './types'
+import { CaseWarRoom } from './case-detail-modal'
+import { parseCaseCard } from './kernel-contract'
+import { dependencyWaves } from './case-tree'
 import { WorkspaceRail } from './workspace-rail'
 
 beforeEach(() => {
@@ -61,7 +65,7 @@ const sampleProject: Project = {
 }
 
 describe('WorkspaceRail duty alert badges & case attempt filtering', () => {
-  it('shows 已熔断 and 待确认 tags on resident agents and hides disposable case attempt sessions unless selected', () => {
+  it('shows 已熔断 and 待确认 tags on resident agents and keeps even selected worker sessions out of loose chats', () => {
     const brokenAgent: ResidentAgent = {
       id: 'agt_broken',
       scope: 'project',
@@ -127,7 +131,6 @@ describe('WorkspaceRail duty alert badges & case attempt filtering', () => {
     expect(screen.getByText('日常需求对话')).toBeTruthy()
     expect(screen.queryByText('自动调查员 Attempt #1')).toBeNull()
 
-    // When user explicitly selects the attempt session, it stays visible
     view.rerender(
       <WorkspaceRail
         api={mockRailApi}
@@ -145,7 +148,7 @@ describe('WorkspaceRail duty alert badges & case attempt filtering', () => {
         user={{ id: 'u1', email: 'u1@example.test', name: 'Alex' }}
       />,
     )
-    expect(screen.getByText('自动调查员 Attempt #1')).toBeTruthy()
+    expect(screen.queryByText('自动调查员 Attempt #1')).toBeNull()
   })
 })
 
@@ -162,6 +165,124 @@ describe('Conversation handoff to background case & inline tracking card', () =>
     createdAt: '2026-12-10T09:00:00Z',
     updatedAt: '2026-12-10T09:10:00Z',
   }
+
+  const parent = parseCaseCard({
+    id: 'root', title: '发布平台', scope: { scope: 'project', id: 'proj_1' }, status: 'running',
+  })
+  const milestone: Case = { ...parent, id: 'm', title: '上线', parentCaseId: 'root', nodeId: 'verify',
+    protocolNodes: ['implement', 'verify', 'gate'].map((id) => ({ id, kind: 'task' })) }
+  const first: Case = { ...parent, id: 'a', title: 'M1', parentCaseId: 'm', status: 'succeeded' }
+  const second: Case = { ...first, id: 'b', title: 'M2', dependsOn: ['a'], status: 'waiting_dependencies' }
+  const cases = [parent, milestone, second, first]
+  const worker: Session = { ...sampleSession, id: 'worker', caseId: 'm', caseRole: 'verify', status: 'running' }
+
+  it('loads personal and project trees and coalesces known case hints to the owning scope', () => {
+    vi.useFakeTimers()
+    const load = vi.fn()
+    const view = renderHook(({ sessions }: { sessions: Session[] }) =>
+      useCaseTreeSync([sampleProject], sessions, { proj_1: cases, personal: [] }, load),
+    { initialProps: { sessions: [] as Session[] } })
+    try {
+      expect(load.mock.calls).toEqual([['personal'], ['proj_1']])
+      load.mockClear()
+      act(() => {
+        publishKernelHintBatch({ hints: [{ kind: 'case', id: 'm', seq: 3 }, { kind: 'case', id: 'b', seq: 4 }] })
+        vi.advanceTimersByTime(300)
+      })
+      expect(load.mock.calls).toEqual([['proj_1']])
+      view.rerender({ sessions: [worker] })
+      expect(load).toHaveBeenCalledTimes(2)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('nests worker sessions after recursive milestones and folds only completed roots', () => {
+    const open = vi.fn()
+    render(<WorkspaceRail api={null} machines={[sampleMachine]} projects={[sampleProject]}
+      sessions={[worker]} selected={{ kind: 'session', sessionId: worker.id }}
+      caseTrees={{ proj_1: [...cases, { ...parent, id: 'done', status: 'succeeded', title: '历史记录' },
+        { ...parent, id: 'failed', status: 'failed', title: '失败任务' }] }}
+      onOpen={open} onNewProject={vi.fn()} onAcceptInvite={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} />)
+    expect(screen.queryByText('历史记录')).toBeNull()
+    expect(screen.getByText('失败任务')).toBeTruthy()
+    expect(screen.queryByText(worker.title)).toBeNull()
+    fireEvent.click(screen.getByLabelText('展开 发布平台'))
+    fireEvent.click(screen.getByLabelText('展开 上线'))
+    fireEvent.click(screen.getByText('M2'))
+    expect(open).toHaveBeenCalledWith({ kind: 'case', caseId: 'b' })
+    expect(screen.getByText('等前置')).toBeTruthy()
+    fireEvent.click(screen.getByText(/verify · Codex/i))
+    expect(open).toHaveBeenCalledWith({ kind: 'session', sessionId: worker.id }, 'tab')
+    fireEvent.click(screen.getByText('已完成事项 (1)'))
+    expect(screen.getByText('历史记录')).toBeTruthy()
+  })
+
+  it('links ancestors and workers and orders dependency waves independently of response order', () => {
+    const open = vi.fn()
+    const chat = vi.fn()
+    render(<CaseWarRoom caseId="m" initialCase={milestone} cases={cases} sessions={[worker]}
+      onOpenCase={open} onOpenSession={chat} />)
+    fireEvent.click(screen.getByText('发布平台'))
+    expect(open).toHaveBeenCalledWith('root')
+    expect(screen.getByText('verify', { selector: 'li' }).getAttribute('aria-current')).toBe('step')
+    expect(screen.getByText('Wave 1').parentElement?.textContent).toContain('M1')
+    expect(screen.getByText('Wave 2').parentElement?.textContent).toContain('依赖 M1')
+    fireEvent.click(screen.getByRole('button', { name: 'verify' }))
+    expect(chat).toHaveBeenCalledWith('worker')
+    expect(dependencyWaves([second, { ...first, dependsOn: ['b'] }]).unresolved).toHaveLength(2)
+  })
+
+  const plan = { key: 'M1', title: '准备', protocolId: 'build', objective: '准备发布' }
+  const children = [plan, { ...plan, key: 'M2', title: '验收', dependsOn: ['M1'], children: [{ ...plan, key: 'S1' }] }]
+  const request = { scope: parent.scope, title: '部署', protocolId: 'release', objective: '发布新版', children }
+  const proposal: SessionEvent = {
+    eventId: 'proposal', type: 'notice', sessionId: sampleSession.id, sequence: 1, createdAt: sampleSession.createdAt,
+    data: { kind: 'case_handoff_proposal', status: 'pending', proposalId: 'p', request },
+  }
+  const chatProps = { session: sampleSession, machine: sampleMachine, events: [proposal], busy: false,
+    eventError: null, onAction: vi.fn(), onMachine: vi.fn(), historyReady: true }
+
+  it('submits edited proposal and the entire nested plan, then links the approved case', async () => {
+    const approve = vi.fn().mockResolvedValue(parent)
+    const open = vi.fn()
+    render(<Conversation {...chatProps} proposalActions={{ approve, dismiss: vi.fn() }} onInspectCase={open} />)
+    expect(screen.getByText('依赖 M1')).toBeTruthy()
+    expect(screen.getByText('S1 · 准备')).toBeTruthy()
+    fireEvent.click(screen.getByText('展开微调'))
+    fireEvent.change(screen.getByLabelText('提案标题'), { target: { value: '正式部署' } })
+    fireEvent.click(screen.getByText('确认启动'))
+    expect(approve).toHaveBeenCalledWith({ ...request, title: '正式部署', proposalId: 'p', sessionId: sampleSession.id })
+    fireEvent.click(await screen.findByText('打开事项作战室'))
+    expect(open).toHaveBeenCalledWith('root')
+  })
+
+  it('dismisses proposals and correlates a replayed resolution by ID', async () => {
+    const dismiss = vi.fn().mockResolvedValue({})
+    const props = { ...chatProps, proposalActions: { approve: vi.fn(), dismiss } }
+    const view = render(<Conversation {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    await screen.findByText('已取消')
+    expect(dismiss).toHaveBeenCalledWith('p')
+    view.rerender(<Conversation {...props} events={[proposal,
+      { ...proposal, eventId: 'resolved', sequence: 2, data: { kind: 'case_handoff_proposal_resolved', proposalId: 'p', status: 'approved', caseId: 'root' } },
+      { ...proposal, eventId: 'other', sequence: 3, data: { kind: 'case_handoff_proposal_resolved', proposalId: 'other', status: 'dismissed' } },
+    ]} />)
+    expect(screen.getByText('已批准')).toBeTruthy()
+    expect(screen.queryByText('确认启动')).toBeNull()
+  })
+
+  it('tracks live descendants in chat and identifies the worker owner and friendly branch', () => {
+    const view = render(<Conversation {...chatProps} sessionCases={cases} events={[{ ...proposal,
+      data: { kind: 'case_handoff', caseId: 'm', children: [{ id: 'a', title: 'M1', status: 'running' }] } }]} />)
+    expect(screen.getByText('已完成 1/2')).toBeTruthy()
+    expect(screen.getByText('依赖 M1')).toBeTruthy()
+    view.rerender(<Conversation {...chatProps} sessionCases={cases} events={[]} session={{ ...worker,
+      workspaceId: 'ws_1', cwd: '/tmp/ws_1', workspaceBranch: 'feature/release' }} />)
+    expect(screen.getByText('隶属后台事项：上线 · verify 节点')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '工作区 feature/release' })).toBeTruthy()
+  })
 
   it('submits CaseHandoffModal with published protocol picker and no hardcoded old duty protocols', async () => {
     const onSubmit = vi.fn().mockResolvedValue({

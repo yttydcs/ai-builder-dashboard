@@ -1,8 +1,9 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SquarePen, Trash2 } from 'lucide-react'
+import { Workflow, Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
-import type { Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
+import { CaseMark, groupByOwner } from './case-tree'
+import type { Case, Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
 import { residentAgentRoleKindLabels, residentAgentRoleKindShortLabels } from './types'
 import type { OpenPlacement, Resource } from './workspace-state'
 import { ActionMenu, Button, ContextMenu, statusNames } from './ui'
@@ -30,6 +31,8 @@ type Props = {
   user?: User
   isLegacy?: boolean
   machines: Machine[]
+  caseTrees?: Record<string, Case[]>
+  onLoadCases?: (scope: string) => void
   sessions: Session[]
   residentAgents?: readonly ResidentAgent[]
   unreadSessionIds?: ReadonlySet<string>
@@ -113,6 +116,8 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   isLegacy = false,
   machines,
   sessions,
+  caseTrees = {},
+  onLoadCases,
   residentAgents = EMPTY_RESIDENT_AGENTS,
   unreadSessionIds,
   projects,
@@ -208,8 +213,71 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     return `${session.title} ${session.harnessId} ${harnessName} ${harnessDisplay} ${session.cwd} ${projectName}`.toLowerCase().includes(query)
   }
 
-  const selectedSessionId = selected?.kind === 'session' ? selected.sessionId : undefined
-  const isVisibleRegularSession = (session: Session) => !session.caseId || session.id === selectedSessionId
+  const isVisibleRegularSession = (session: Session) => !session.caseId
+  const [expandedCases, setExpandedCases] = useState(new Set<string>())
+  const workers = groupByOwner(sessions, (session) => session.caseId)
+  function toggleCase(id: string) {
+    setExpandedCases((previous) => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function matchesCase(item: Case) {
+    return item.title.toLowerCase().includes(query) || workers.get(item.id)?.some((s) =>
+      sessionMatches(s, machineMap.get(s.machineId)) || s.caseRole?.toLowerCase().includes(query))
+  }
+
+  function renderCases(scope: string) {
+    const all = caseTrees[scope] ?? []
+    const filter = hasQuery && !projectMap.get(scope)?.name.toLowerCase().includes(query)
+    const visible = new Set<string>()
+    if (filter) {
+      const index = new Map(all.map((item) => [item.id, item]))
+      for (const match of all.filter(matchesCase)) {
+        let entry: Case | undefined = match
+        while (entry && !visible.has(entry.id)) {
+          visible.add(entry.id)
+          entry = entry.parentCaseId ? index.get(entry.parentCaseId) : undefined
+        }
+      }
+    }
+    const items = filter ? all.filter((entry) => visible.has(entry.id)) : all
+    const children = groupByOwner(items, (item) => item.parentCaseId)
+    const roots = items.filter((item) => !item.parentCaseId)
+    const finished = (item: Case) => item.status === 'succeeded' || item.status === 'canceled'
+    const history = roots.filter(finished)
+    const folder = `history:${scope}`
+    function renderCase(item: Case): ReactNode {
+      const nested = children.get(item.id) ?? []
+      const attached = workers.get(item.id) ?? []
+      const expandable = nested.length + attached.length > 0
+      const expanded = hasQuery || expandedCases.has(item.id)
+      return (
+        <NavTreeItem key={item.id} nodeKey={`case:${item.id}`} label={item.title} ariaLabel={item.title}
+          icon={<Workflow size={14} />} selected={selected?.kind === 'case' && selected.caseId === item.id}
+          onSelect={() => onOpen({ kind: 'case', caseId: item.id })}
+          expandable={expandable} expanded={expanded} expandToggleDisabled={hasQuery}
+          expandLabel={`${expanded ? '收起' : '展开'} ${item.title}`}
+          onToggle={expandable ? () => toggleCase(item.id) : undefined}
+          meta={<>{item.status === 'waiting_dependencies' && <small>等前置</small>}<CaseMark status={item.status} /></>}>
+          {expanded && nested.map(renderCase)}
+          {expanded && attached.map((session) => renderSessionNode({ session, children: [] }, 'worker'))}
+        </NavTreeItem>
+      )
+    }
+    return <>
+      {roots.filter((item) => !finished(item)).map(renderCase)}
+      {history.length > 0 && <NavTreeItem nodeKey={folder} label={`已完成事项 (${history.length})`}
+        icon={<Archive size={13} />} expandable expanded={hasQuery || expandedCases.has(folder)}
+        onToggle={() => toggleCase(folder)} onSelect={() => toggleCase(folder)}>
+        {(hasQuery || expandedCases.has(folder)) && history.map(renderCase)}
+      </NavTreeItem>}
+    </>
+  }
+
   const activeSessions = sessions.filter((session) => !session.archivedAt && isVisibleRegularSession(session))
   const archivedSessions = sessions.filter((session) => Boolean(session.archivedAt) && isVisibleRegularSession(session))
 
@@ -367,7 +435,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
       ? projectSessions.filter((session) => sessionMatches(session, machineMap.get(session.machineId)))
       : projectSessions
     const projectNameMatches = hasQuery && project.name.toLowerCase().includes(query)
-    if (hasQuery && !projectNameMatches && matchingSessions.length === 0 && matchingAgentTree.length === 0) return []
+    if (hasQuery && !projectNameMatches && !caseTrees[project.id]?.some(matchesCase) && matchingSessions.length === 0 && matchingAgentTree.length === 0) return []
     return [{
       project,
       agentTree: hasQuery ? (matchingAgentTree.length > 0 ? matchingAgentTree : projectAgentTree) : projectAgentTree,
@@ -398,7 +466,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         return false
       })
     : []
+  const personalCases = showProjects && caseTrees.personal?.some(matchesCase)
   const enabledMatchCount =
+    (personalCases ? 1 : 0) +
     (showSystemResidentGroup ? Math.max(1, systemAgentTree.length) : 0) +
     (showPersonalResidentGroup ? Math.max(1, personalAgentTree.length) : 0) +
     (showProjects ? visibleProjectGroups.length : 0) +
@@ -612,6 +682,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   }
 
   function toggleProjectGroup(id: string) {
+    if (foldedProjects.has(id)) onLoadCases?.(id)
     setFoldedProjects((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
@@ -675,6 +746,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const resolvedMachine = machine ?? machineMap.get(session.machineId)
     const isSelected = selected?.kind === 'session' && selected.sessionId === session.id
     const harness = resolvedMachine?.harnesses.find((item) => item.id === session.harnessId) ?? { id: session.harnessId }
+    const label = session.caseId && session.caseRole
+      ? `${session.caseRole} · ${'name' in harness ? harnessLabel(harness, resolvedMachine?.harnesses ?? []) : session.harnessId}`
+      : session.title
     const unread = unreadSessionIds?.has(session.id)
     const descId = `${statusId}-${keyPrefix}-${encodeURIComponent(session.id)}`
     const hasChildren = children.length > 0
@@ -697,12 +771,12 @@ export const WorkspaceRail = memo(function WorkspaceRail({
       <NavTreeItem
         key={session.id}
         nodeKey={`${keyPrefix}:${session.id}`}
-        label={session.title}
-        ariaLabel={session.title}
+        label={label}
+        ariaLabel={label}
         ariaDescribedBy={descId}
         icon={<HarnessIcon harness={harness} size={14} />}
         selected={isSelected}
-        onSelect={() => onOpen({ kind: 'session', sessionId: session.id })}
+        onSelect={() => session.caseId ? onOpen({ kind: 'session', sessionId: session.id }, 'tab') : onOpen({ kind: 'session', sessionId: session.id })}
         onContextMenu={(event) => openContextMenu(event, `${session.title} 操作`, menuItems)}
         draggable={Boolean(onSessionDragStart)}
         onDragStart={(event) => onSessionDragStart?.(event, session)}
@@ -1048,6 +1122,11 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                 </NavTreeItem>
               ) : null}
 
+              {personalCases && <NavTreeItem nodeKey="cases:personal" emphasis="root" label="个人空间"
+                icon={<FolderKanban size={15} />} expandable expanded={hasQuery || !foldedProjects.has('personal')}
+                onToggle={() => toggleProjectGroup('personal')} onSelect={() => toggleProjectGroup('personal')}>
+                {renderCases('personal')}
+              </NavTreeItem>}
               {showProjects ? visibleProjectGroups.map(({ project, agentTree, sessions: projectMatches }) => {
                 const isFolded = hasQuery ? false : foldedProjects.has(project.id)
                 const isProjectSelected = selected?.kind === 'project' && selected.projectId === project.id
@@ -1079,6 +1158,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                       ) : undefined
                     }
                   >
+                    {renderCases(project.id)}
                     {agentTree.length > 0 ? agentTree.map((node) => renderResidentAgentNode(node, `project-${project.id}`)) : null}
                     {projectMatches.length > 0 ? renderSessionGroup(projectMatches, `project-${project.id}`, undefined, true) : null}
                   </NavTreeItem>

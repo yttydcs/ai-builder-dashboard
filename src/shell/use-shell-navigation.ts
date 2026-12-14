@@ -1,8 +1,8 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { ApiError } from '@/api'
 import type { PlatformApi } from '@/api'
-import type { Machine, MessageReference, Project, ResourceActivityData, Session } from '@/types'
+import type { Case, Machine, MessageReference, Project, ResourceActivityData, Session } from '@/types'
 import type { DeviceProfile } from '@/device-resource-contract'
 import type { RemoteSession as ExternalSession } from '@/remote-contract'
 import type { PrimarySection } from '@/primary-navigation'
@@ -16,6 +16,7 @@ import {
   activeWorkspace,
   computeClosedWorkspace,
   findMemoryView,
+  findCaseView,
   findProjectView,
   findRemoteView,
   findScriptRunView,
@@ -45,6 +46,7 @@ export type UseShellNavigationParams = {
   nodeTargetVersion: string
   machines: readonly Machine[]
   allSessions: readonly Session[]
+  projectCasesByProject: Record<string, Case[]>
   projects: readonly Project[]
   remoteDevices: readonly DeviceProfile[]
   remoteSessions: readonly ExternalSession[]
@@ -90,6 +92,7 @@ export function useShellNavigation({
   nodeTargetVersion,
   machines,
   allSessions,
+  projectCasesByProject,
   projects,
   remoteDevices,
   remoteSessions,
@@ -159,6 +162,9 @@ export function useShellNavigation({
     }
   }, [api, nodeTargetVersion, refreshPlatform, toast])
 
+  const caseTitles = useMemo(() => new Map(
+    Object.values(projectCasesByProject).flatMap((items) => items.map((item) => [item.id, item.title] as const)),
+  ), [projectCasesByProject])
   const title = useCallback((resource: Resource): string => {
     if (resource.kind === 'terminal' || resource.kind === 'kubernetes-logs') {
       return remoteSessions.find((item) => item.id === resource.sessionId)?.title ?? (resource.kind === 'terminal' ? '远程终端' : '容器日志')
@@ -168,6 +174,7 @@ export function useShellNavigation({
     }
     if (resource.kind === 'new') return resource.resumeTitle ? `继续 ${resource.resumeTitle}` : '新对话'
     if (resource.kind === 'session') return allSessions.find((item) => item.id === resource.sessionId)?.title ?? '对话'
+    if (resource.kind === 'case') return caseTitles.get(resource.caseId) ?? '事项作战室'
     if (resource.kind === 'project') return projects.find((item) => item.id === resource.projectId)?.name ?? '项目'
     if (resource.kind === 'script-run') {
       const label = scriptRunTitles[resource.runId] ?? resource.title
@@ -177,7 +184,7 @@ export function useShellNavigation({
     if (resource.kind === 'memory') return memoryPaneTitles[resource.memoryId] ?? resource.title ?? `记忆 · ${resource.memoryId}`
     if (resource.kind === 'machines') return resource.machineId ? (machines.find((item) => item.id === resource.machineId)?.name ?? '机器概览') : '机器概览'
     return machines.find((item) => item.id === resource.machineId)?.name ?? '机器详情'
-  }, [allSessions, machines, memoryPaneTitles, projects, remoteDevices, remoteSessions, scriptRunTitles, tablePaneTitles])
+  }, [allSessions, caseTitles, machines, memoryPaneTitles, projects, remoteDevices, remoteSessions, scriptRunTitles, tablePaneTitles])
 
   const popoutRemote = useCallback((resource: RemoteResource) => {
     if (!authorizedRemote(resource) || api.hasLegacyCredential) { toast.error('请使用对应账户重新打开这项资源。'); return }
@@ -520,6 +527,7 @@ export function useWorkspaceRouting({
       if (!placement) {
         const existing =
           resource.kind === 'session' ? findSessionView(currentWorkspace, resource.sessionId)
+            : resource.kind === 'case' ? findCaseView(currentWorkspace, resource.caseId)
             : resource.kind === 'project' ? findProjectView(currentWorkspace, resource.projectId)
               : resource.kind === 'script-run' ? findScriptRunView(currentWorkspace, resource.runId)
                 : resource.kind === 'table' ? findTableView(currentWorkspace, resource.tableId)
@@ -532,7 +540,7 @@ export function useWorkspaceRouting({
           return
         }
       }
-      let targetPlacement: OpenPlacement = section === 'workspace' ? (placement ?? 'focused') : 'tab'
+      let targetPlacement: OpenPlacement = section === 'workspace' ? (placement ?? (resource.kind === 'case' ? 'tab' : 'focused')) : 'tab'
       if (targetPlacement === 'focused') {
         const currentActive = activeWorkspace(currentWorkspace)
         const currentPanes = panesOf(currentActive.root)

@@ -593,7 +593,11 @@ function WorkspaceDetailModalInner({
                           {repo.baseBranch ? ` ← ${repo.baseBranch}` : ''}
                           {repo.ahead ? ` ↑${repo.ahead}` : ''}
                           {repo.behind ? ` ↓${repo.behind}` : ''}
-                          {repo.stat ? ` · ${repo.stat}` : ''}
+                          {repo.stat ? (
+                            <span className="workspace-diff-stat" style={{ display: 'block', whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono)' }}>
+                              {repo.stat}
+                            </span>
+                          ) : null}
                         </span>
                       )
                     })}
