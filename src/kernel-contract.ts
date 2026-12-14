@@ -805,6 +805,37 @@ export function parseDecisionPacket(value: unknown): DecisionPacket {
   }
 }
 
+function parseCaseNodeMetrics(value: unknown): CaseNodeMetrics {
+  const data = asObject(value, '事项指标')
+  return {
+    caseId: asIdentifier(data.caseId, '事项标识'),
+    durationMs: data.durationMs === undefined || data.durationMs === null ? 0 : asNonNegativeInt(data.durationMs, '事项耗时'),
+    active: typeof data.active === 'boolean' ? data.active : false,
+    attempt: data.attempt === undefined || data.attempt === null ? 1 : asNonNegativeInt(data.attempt, '执行轮次'),
+    loops: data.loops === undefined || data.loops === null ? 0 : asNonNegativeInt(data.loops, '重试次数'),
+    maxLoops: data.maxLoops === undefined || data.maxLoops === null ? 0 : asNonNegativeInt(data.maxLoops, '重试上限'),
+    sessionCount: data.sessionCount === undefined || data.sessionCount === null ? 0 : asNonNegativeInt(data.sessionCount, '会话数'),
+    inputTokens: data.inputTokens === undefined || data.inputTokens === null ? 0 : asNonNegativeInt(data.inputTokens, '输入 Token'),
+    cachedTokens: data.cachedTokens === undefined || data.cachedTokens === null ? 0 : asNonNegativeInt(data.cachedTokens, '缓存 Token'),
+    outputTokens: data.outputTokens === undefined || data.outputTokens === null ? 0 : asNonNegativeInt(data.outputTokens, '输出 Token'),
+    totalTokens: data.totalTokens === undefined || data.totalTokens === null ? 0 : asNonNegativeInt(data.totalTokens, '总 Token'),
+  }
+}
+
+function parseCaseTreeMetrics(value: unknown): CaseTreeMetrics {
+  const data = asObject(value, '事项树指标')
+  const byCaseRaw = data.byCase === undefined || data.byCase === null ? {} : asObject(data.byCase, '子项指标映射')
+  const byCase: Record<string, CaseNodeMetrics> = {}
+  for (const [key, entry] of Object.entries(byCaseRaw)) {
+    byCase[key] = parseCaseNodeMetrics(entry)
+  }
+  return {
+    self: parseCaseNodeMetrics(data.self),
+    tree: parseCaseNodeMetrics(data.tree),
+    byCase,
+  }
+}
+
 export function parseCaseDetailResponse(value: unknown): CaseDetailResponse {
   const data = asObject(value, '事项详情')
   const childrenRaw = data.children === undefined || data.children === null ? [] : asArray(data.children, '子事项列表')
@@ -812,6 +843,8 @@ export function parseCaseDetailResponse(value: unknown): CaseDetailResponse {
   const integrationBranch = asOptionalString(data.integrationBranch, '集成分支')
   const candidateCommit =
     asOptionalString(data.candidateCommit, '候选提交') ?? asOptionalString(data.candidate, '候选提交')
+  const mergedBackCommit = asOptionalString(data.mergedBackCommit, '合回提交')
+  const mergedBackBranch = asOptionalString(data.mergedBackBranch, '合回分支')
   return {
     ...protocolFields(data),
     case: parseCaseCard(data.case),
@@ -823,6 +856,9 @@ export function parseCaseDetailResponse(value: unknown): CaseDetailResponse {
     ...(data.decisionPacket === undefined || data.decisionPacket === null ? {} : { decisionPacket: parseDecisionPacket(data.decisionPacket) }),
     ...(integrationBranch ? { integrationBranch } : {}),
     ...(candidateCommit ? { candidateCommit } : {}),
+    ...(mergedBackCommit ? { mergedBackCommit } : {}),
+    ...(mergedBackBranch ? { mergedBackBranch } : {}),
+    ...(data.metrics === undefined || data.metrics === null ? {} : { metrics: parseCaseTreeMetrics(data.metrics) }),
   }
 }
 

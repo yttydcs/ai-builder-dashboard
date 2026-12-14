@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CaseWarRoom } from './case-detail-modal'
+import { parseCaseDetailResponse } from './kernel-contract'
 import type { Case, CaseDetailResponse } from './types'
 
 describe('Case overview metrics and granular node interventions', () => {
@@ -117,7 +118,7 @@ describe('Case overview metrics and granular node interventions', () => {
         cases={[root, childFailed, childRunning]}
         sessions={[]}
         onOpenCase={vi.fn()}
-        onLoadDetail={vi.fn().mockResolvedValue(detail)}
+        onLoadDetail={vi.fn().mockResolvedValue(parseCaseDetailResponse(detail))}
         onLoadEvents={vi.fn().mockResolvedValue({ items: [], nextAfterSeq: 0 })}
         onRetry={onRetry}
         onCancel={onCancel}
