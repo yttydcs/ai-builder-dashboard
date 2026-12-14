@@ -213,9 +213,33 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     return `${session.title} ${session.harnessId} ${harnessName} ${harnessDisplay} ${session.cwd} ${projectName}`.toLowerCase().includes(query)
   }
 
-  const isVisibleRegularSession = (session: Session) => !session.caseId
+  const caseSessionIds = new Set<string>()
+  const workersByCase = new Map<string, Session[]>()
+  for (const session of sessions) {
+    let ownerCaseId = session.caseId
+    if (!ownerCaseId && session.parentSessionId) {
+      const visited = new Set<string>([session.id])
+      let cursor: string | undefined = session.parentSessionId
+      while (cursor && !visited.has(cursor)) {
+        visited.add(cursor)
+        const parent = allSessionsById.get(cursor)
+        if (!parent) break
+        if (parent.caseId) {
+          ownerCaseId = parent.caseId
+          break
+        }
+        cursor = parent.parentSessionId
+      }
+    }
+    if (ownerCaseId) {
+      caseSessionIds.add(session.id)
+      const list = workersByCase.get(ownerCaseId) ?? []
+      list.push(session)
+      workersByCase.set(ownerCaseId, list)
+    }
+  }
+  const isVisibleRegularSession = (session: Session) => !caseSessionIds.has(session.id)
   const [expandedCases, setExpandedCases] = useState(new Set<string>())
-  const workers = groupByOwner(sessions, (session) => session.caseId)
   function toggleCase(id: string) {
     setExpandedCases((previous) => {
       const next = new Set(previous)
@@ -226,7 +250,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
   }
 
   function matchesCase(item: Case) {
-    return item.title.toLowerCase().includes(query) || workers.get(item.id)?.some((s) =>
+    return item.title.toLowerCase().includes(query) || workersByCase.get(item.id)?.some((s) =>
       sessionMatches(s, machineMap.get(s.machineId)) || s.caseRole?.toLowerCase().includes(query))
   }
 
@@ -252,8 +276,9 @@ export const WorkspaceRail = memo(function WorkspaceRail({
     const folder = `history:${scope}`
     function renderCase(item: Case): ReactNode {
       const nested = children.get(item.id) ?? []
-      const attached = workers.get(item.id) ?? []
-      const expandable = nested.length + attached.length > 0
+      const attached = workersByCase.get(item.id) ?? []
+      const workerTree = attached.length > 0 ? groupSessionTree(attached, allSessionsById) : []
+      const expandable = nested.length + workerTree.length > 0
       const expanded = hasQuery || expandedCases.has(item.id)
       return (
         <NavTreeItem key={item.id} nodeKey={`case:${item.id}`} label={item.title} ariaLabel={item.title}
@@ -264,7 +289,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
           onToggle={expandable ? () => toggleCase(item.id) : undefined}
           meta={<>{item.status === 'waiting_dependencies' && <small>等前置</small>}<CaseMark status={item.status} /></>}>
           {expanded && nested.map(renderCase)}
-          {expanded && attached.map((session) => renderSessionNode({ session, children: [] }, 'worker'))}
+          {expanded && workerTree.map((node) => renderSessionNode(node, 'worker'))}
         </NavTreeItem>
       )
     }
@@ -776,7 +801,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({
         ariaDescribedBy={descId}
         icon={<HarnessIcon harness={harness} size={14} />}
         selected={isSelected}
-        onSelect={() => session.caseId ? onOpen({ kind: 'session', sessionId: session.id }, 'tab') : onOpen({ kind: 'session', sessionId: session.id })}
+        onSelect={() => caseSessionIds.has(session.id) ? onOpen({ kind: 'session', sessionId: session.id }, 'tab') : onOpen({ kind: 'session', sessionId: session.id })}
         onContextMenu={(event) => openContextMenu(event, `${session.title} 操作`, menuItems)}
         draggable={Boolean(onSessionDragStart)}
         onDragStart={(event) => onSessionDragStart?.(event, session)}

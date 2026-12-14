@@ -198,16 +198,26 @@ describe('Conversation handoff to background case & inline tracking card', () =>
     }
   })
 
-  it('nests worker sessions after recursive milestones and folds only completed roots', () => {
+  it('nests worker sessions after recursive milestones, attaches worker delegated sub-sessions, and folds only completed roots', () => {
     const open = vi.fn()
+    const delegatedChild: Session = {
+      ...sampleSession,
+      id: 'worker_sub',
+      title: '子调研会话',
+      parentSessionId: worker.id,
+      delegationDepth: 1,
+      status: 'running',
+    }
     render(<WorkspaceRail api={null} machines={[sampleMachine]} projects={[sampleProject]}
-      sessions={[worker]} selected={{ kind: 'session', sessionId: worker.id }}
+      sessions={[worker, delegatedChild]} selected={{ kind: 'session', sessionId: worker.id }}
       caseTrees={{ proj_1: [...cases, { ...parent, id: 'done', status: 'succeeded', title: '历史记录' },
         { ...parent, id: 'failed', status: 'failed', title: '失败任务' }] }}
       onOpen={open} onNewProject={vi.fn()} onAcceptInvite={vi.fn()} onConnect={vi.fn()} onLogout={vi.fn()} />)
     expect(screen.queryByText('历史记录')).toBeNull()
     expect(screen.getByText('失败任务')).toBeTruthy()
     expect(screen.queryByText(worker.title)).toBeNull()
+    // Delegated child of a case worker must not leak into loose regular chats
+    expect(screen.queryByText('子调研会话')).toBeNull()
     fireEvent.click(screen.getByLabelText('展开 发布平台'))
     fireEvent.click(screen.getByLabelText('展开 上线'))
     fireEvent.click(screen.getByText('M2'))
@@ -215,6 +225,9 @@ describe('Conversation handoff to background case & inline tracking card', () =>
     expect(screen.getByText('等前置')).toBeTruthy()
     fireEvent.click(screen.getByText(/verify · Codex/i))
     expect(open).toHaveBeenCalledWith({ kind: 'session', sessionId: worker.id }, 'tab')
+    // Active delegated child auto-expands underneath its owning case worker
+    fireEvent.click(screen.getByText('子调研会话'))
+    expect(open).toHaveBeenCalledWith({ kind: 'session', sessionId: delegatedChild.id }, 'tab')
     fireEvent.click(screen.getByText('已完成事项 (1)'))
     expect(screen.getByText('历史记录')).toBeTruthy()
   })
