@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronRight,
   ExternalLink,
   GitBranch,
   GitCommitHorizontal,
@@ -13,7 +15,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react'
-import { groupByOwner, ProtocolSteps } from './case-tree'
+import { CaseMark, groupByOwner, ProtocolSteps } from './case-tree'
 import { CaseDagGraph, type DagNode } from './case-dag'
 import { SessionActivity } from './session-activity'
 import { statusNames } from './ui'
@@ -124,6 +126,8 @@ type RoomProps = {
   cases: readonly Case[]
   sessions: readonly Session[]
   onOpenCase: (id: string) => void
+  leadingAction?: ReactNode
+  workspaceActions?: ReactNode
 }
 
 export function CaseWarRoom(props: Omit<CaseDetailModalProps, 'onClose'> & RoomProps) {
@@ -138,6 +142,8 @@ function CaseDetail({
   cases = [],
   sessions = [],
   onOpenCase,
+  leadingAction,
+  workspaceActions,
   caseId,
   initialCase = null,
   canDecide = true,
@@ -366,32 +372,71 @@ function CaseDetail({
 
   const isTerminal = item ? isTerminalCaseStatus(item.status) : false
   const queueText = item?.queueReason ? caseQueueReasonLabel(item.queueReason) : ''
+  const rootWorkers = item ? (workers.get(item.id) ?? []) : []
+  const succeededChildren = childList.filter((child) => child.status === 'succeeded').length
 
-  const actions = item && canDecide && !isTerminal && (packet || onRetry || onCancel || onTakeover) ? (
+  const decisionPanel = item && canDecide && !isTerminal && packet ? (
+    <div className={onClose ? 'case-decision-panel' : 'case-overview-panel case-overview-decision'} role="region" aria-label="待人工确认决策">
+      <div className="case-overview-decision-head">
+        <strong className="text-sm font-semibold text-foreground">
+          {caseQueueReasonLabel(packet.reason) || '请确认后续执行动作'}
+        </strong>
+        <Badge variant="warning">第 {packet.attempt} 轮 · {packet.nodeId || '人工审批'}</Badge>
+      </div>
+      {packet.facts.length > 0 ? (
+        <div className="case-decision-facts" aria-label="受信平台事实摘要">
+          {packet.facts.map((fact) => (
+            <div key={`${fact.seq}-${fact.kind}`} className="case-decision-fact-row">
+              <span className="text-muted-foreground">{fact.label || fact.kind}</span>
+              <span className="font-medium text-foreground">{formatEvidenceValue(fact.value)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {!onClose ? (
+        <>
+          <div className="case-field-stack">
+            <label className="case-field-label" htmlFor={commentId}>审批备注（选填）</label>
+            <Textarea
+              id={commentId}
+              rows={2}
+              disabled={actionsDisabled}
+              placeholder="填写审批意见或补充说明…"
+              value={comment}
+              onChange={(event) => {
+                setComment(event.target.value)
+                setActionError(null)
+              }}
+            />
+          </div>
+          {onDecide ? (
+            <div className="case-action-buttons">
+              {packet.options.map((option) => (
+                <UIButton
+                  key={option.id}
+                  type="button"
+                  variant={decisionButtonVariant(option)}
+                  size="sm"
+                  title={option.description || undefined}
+                  disabled={actionsDisabled}
+                  onClick={() => void submitDecision(option)}
+                >
+                  <CheckCircle2 size={13} />
+                  {actionBusy === `decide:${option.id}` ? '提交中…' : option.label}
+                </UIButton>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  ) : null
+
+  const modalActions = onClose && item && canDecide && !isTerminal && (packet || onRetry || onCancel || onTakeover) ? (
     <div className="case-sticky-actions">
       <div className="grid gap-3">
         {actionError ? <Notice tone="error">{actionError}</Notice> : null}
-
-        {packet ? (
-          <div className="case-decision-panel" role="region" aria-label="待人工确认决策">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong className="text-sm font-semibold text-foreground">
-                {caseQueueReasonLabel(packet.reason) || '请确认后续执行动作'}
-              </strong>
-              <Badge variant="warning">第 {packet.attempt} 轮 · {packet.nodeId || '人工审批'}</Badge>
-            </div>
-            {packet.facts.length > 0 ? (
-              <div className="case-decision-facts" aria-label="受信平台事实摘要">
-                {packet.facts.map((fact) => (
-                  <div key={`${fact.seq}-${fact.kind}`} className="case-decision-fact-row">
-                    <span className="text-muted-foreground">{fact.label || fact.kind}</span>
-                    <span className="font-medium text-foreground">{formatEvidenceValue(fact.value)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {decisionPanel}
 
         <div className="case-field-stack">
           <label className="case-field-label" htmlFor={commentId}>操作备注（选填）</label>
@@ -466,19 +511,240 @@ function CaseDetail({
     </div>
   ) : null
 
-  const content = (
-      <div className={onClose ? 'dialog-body case-detail-body' : 'case-detail-body'}>
-        {!onClose && item && <header>
-          <nav className="case-line" aria-label="事项路径">
-            {ancestors.map((ancestor) => <span key={ancestor.id}>
-              <button type="button" onClick={() => navigate(ancestor.id)}>{ancestor.title}</button> →
-            </span>)}
-            <span>事项作战室</span>
-            {item.sourceSessionId && onOpenSession && <UIButton variant="ghost" size="sm"
-              onClick={() => onOpenSession(item.sourceSessionId!)}><ExternalLink size={13} />返回来源对话</UIButton>}
-          </nav>
-          <h2 aria-current="page">{item.title}</h2>
-        </header>}
+  if (!onClose) {
+    const metaParts = item
+      ? [
+          item.attempt > 1 ? `第 ${item.attempt} 轮` : null,
+          item.updatedAt ? `更新于 ${time(item.updatedAt)}` : null,
+        ].filter(Boolean)
+      : []
+
+    return (
+      <div className="new-chat-shell case-overview-shell">
+        <header className="remote-pane-header">
+          <div className="remote-pane-title">
+            {leadingAction ? <div className="conversation-leading-action">{leadingAction}</div> : null}
+            {item ? <CaseMark status={item.status} /> : null}
+            {ancestors.length > 0 ? (
+              <nav className="case-overview-crumb" aria-label="事项路径">
+                {ancestors.map((ancestor) => (
+                  <span key={ancestor.id} className="case-overview-crumb-item">
+                    <button type="button" onClick={() => navigate(ancestor.id)}>{ancestor.title}</button>
+                    <ChevronRight size={12} aria-hidden="true" />
+                  </span>
+                ))}
+              </nav>
+            ) : null}
+            <h2 aria-current="page" className="case-overview-title">{item?.title || '事项总览'}</h2>
+            {item ? <Badge variant={caseStatusBadgeVariant(item.status)}>{caseStatusLabel(item.status)}</Badge> : null}
+          </div>
+          <div className="remote-pane-actions">
+            {item?.sourceSessionId && onOpenSession ? (
+              <UIButton type="button" variant="ghost" size="sm" onClick={() => onOpenSession(item.sourceSessionId!)}>
+                <ExternalLink size={13} />来源对话
+              </UIButton>
+            ) : null}
+            {item && canDecide && !isTerminal && item.status === 'blocked' && onRetry ? (
+              <UIButton type="button" variant="outline" size="sm" disabled={actionsDisabled} onClick={() => void handleRetry()}>
+                <RotateCcw size={13} />{actionBusy === 'retry' ? '重试中…' : '重试执行'}
+              </UIButton>
+            ) : null}
+            {item && canDecide && !isTerminal && onTakeover ? (
+              <UIButton type="button" variant="ghost" size="sm" disabled={actionsDisabled} onClick={() => void handleTakeover()}>
+                <Hand size={13} />{actionBusy === 'takeover' ? '接管中…' : '人工接管'}
+              </UIButton>
+            ) : null}
+            {item && canDecide && !isTerminal && onCancel ? (
+              <UIButton type="button" variant="ghost" size="sm" disabled={actionsDisabled} onClick={() => void handleCancel()}>
+                <XCircle size={13} />{actionBusy === 'cancel' ? '取消中…' : '取消'}
+              </UIButton>
+            ) : null}
+            <UIButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="刷新事项详情"
+              disabled={loading}
+              onClick={triggerReload}
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : undefined} />
+            </UIButton>
+            {workspaceActions ? <div className="remote-inline-actions">{workspaceActions}</div> : null}
+          </div>
+        </header>
+
+        <div className="case-room">
+          <div className="case-overview-main">
+            {loadError ? (
+              <Notice tone="error">
+                <span>加载事项详情失败：{loadError}</span>
+                <UIButton type="button" variant="ghost" size="sm" onClick={triggerReload}>重试</UIButton>
+              </Notice>
+            ) : null}
+            {actionError ? <Notice tone="error">{actionError}</Notice> : null}
+            {conflictNotice ? <Notice tone="warning">{conflictNotice}</Notice> : null}
+            {takeoverInfo ? (
+              <Notice tone="info">
+                <span>
+                  已停止自动执行并转交人工接管
+                  {takeoverInfo.branch ? `（分支 ${takeoverInfo.branch}）` : ''}
+                  {takeoverInfo.candidate ? `，候选提交 ${takeoverInfo.candidate.slice(0, 10)}` : ''}。
+                </span>
+              </Notice>
+            ) : null}
+
+            {loading && !item ? (
+              <p className="muted-note" role="status">正在加载事项详情…</p>
+            ) : item ? (
+              <>
+                {decisionPanel}
+
+                {queueText ? (
+                  <Notice tone={item.status === 'blocked' || item.queueReason === 'merge_conflict' || item.queueReason === 'child_failed' ? 'warning' : 'info'}>
+                    <span>当前状态说明：{queueText}</span>
+                  </Notice>
+                ) : null}
+
+                {(item.protocolNodes?.length || detail?.protocolNodes?.length || index.get(item.id)?.protocolNodes?.length || candidateCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
+                  <section className="case-overview-panel case-overview-summary" aria-label="执行摘要">
+                    <ProtocolSteps item={{ ...item, protocolNodes: detail?.protocolNodes ?? item.protocolNodes ?? index.get(item.id)?.protocolNodes }} />
+                    {(candidateCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
+                      <div className="case-overview-meta">
+                        {candidateCommit ? (
+                          <span className="case-overview-meta-chip" title={`提交 ${candidateCommit}`}>
+                            <GitCommitHorizontal size={12} aria-hidden="true" />
+                            <span className="mono">{shortCommit(candidateCommit)}</span>
+                          </span>
+                        ) : null}
+                        {metaParts.map((part) => (
+                          <span key={part}>{part}</span>
+                        ))}
+                        {dependsOn.length > 0 ? (
+                          <span className="case-overview-deps">
+                            <span>前置依赖</span>
+                            {dependsOn.map((id) => (
+                              <UIButton key={id} variant="outline" size="xs" onClick={() => navigate(id)}>
+                                <GitMerge size={11} />{index.get(id)?.title ?? id}
+                              </UIButton>
+                            ))}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </section>
+                ) : null}
+
+                {roomDagNodes.length > 0 ? (
+                  <section className="case-overview-section">
+                    <div className="case-overview-section-head">
+                      <h3>里程碑与依赖</h3>
+                      <span className="case-overview-section-meta">已完成 {succeededChildren}/{roomDagNodes.length}</span>
+                    </div>
+                    <div className="case-overview-panel is-dag">
+                      <CaseDagGraph nodes={roomDagNodes} mode="room" onOpenNode={navigate} onOpenSession={onOpenSession} />
+                    </div>
+                  </section>
+                ) : null}
+
+                {rootWorkers.length > 0 ? (
+                  <section className="case-overview-section">
+                    <div className="case-overview-section-head">
+                      <h3>关联对话</h3>
+                    </div>
+                    <div className="case-overview-panel is-flush">
+                      {rootWorkers.map((worker) => (
+                        <div className="case-overview-worker-row" key={worker.id}>
+                          <div className="case-overview-worker-main">
+                            <SessionActivity status={worker.status} tooltip={false} />
+                            <button type="button" className="case-jump" onClick={() => onOpenSession?.(worker.id)}>
+                              {worker.caseRole || worker.title}
+                              <ExternalLink size={12} aria-hidden="true" />
+                            </button>
+                          </div>
+                          <span className="case-detail-meta-text">
+                            {statusNames[worker.status]} · {worker.harnessId}{worker.modelId ? ` / ${worker.modelId}` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
+                <section className="case-overview-section">
+                  <div className="case-overview-section-head">
+                    <h3>进展记录</h3>
+                    <SegmentedControl<TimelineFilter>
+                      ariaLabel="事件时间线筛选"
+                      size="sm"
+                      value={timelineFilter}
+                      options={[
+                        { value: 'all', label: '全部' },
+                        { value: 'fact', label: '平台事实' },
+                        { value: 'claim', label: '智能体汇报' },
+                      ]}
+                      onChange={setTimelineFilter}
+                    />
+                  </div>
+                  <div className="case-overview-panel is-flush">
+                    {visibleEvents.length > 0 ? (
+                      <div className="case-overview-timeline" role="list" aria-label="事项事件时间线">
+                        {visibleEvents.map((ev) => (
+                          <div
+                            key={ev.seq}
+                            role="listitem"
+                            className={`case-overview-event${ev.category === 'fact' ? ' is-fact' : ev.category === 'claim' ? ' is-claim' : ''}`}
+                          >
+                            <div className="case-timeline-top">
+                              <span className="case-timeline-badges">
+                                <span className={`case-event-kind is-${ev.category}`}>
+                                  {ev.category === 'fact' ? <ShieldCheck size={11} aria-hidden="true" /> : null}
+                                  {ev.category === 'claim' ? <MessageSquareText size={11} aria-hidden="true" /> : null}
+                                  {ev.badgeLabel}
+                                </span>
+                                <strong className="font-medium text-foreground">{ev.title}</strong>
+                                <span className="text-muted-foreground">· {ev.actorLabel}</span>
+                              </span>
+                              <time>{ev.recordedAt ? time(ev.recordedAt) : `第 ${ev.attempt} 轮`}</time>
+                            </div>
+                            {ev.detailLines.map((line, lineIdx) => (
+                              <div key={`${ev.seq}-line-${lineIdx}`} className="case-timeline-summary">{line}</div>
+                            ))}
+                            {ev.findings && ev.findings.length > 0 ? (
+                              <div className="grid gap-1 pt-1 text-xs text-muted-foreground">
+                                {ev.findings.map((finding, idx) => (
+                                  <div key={`${ev.seq}-finding-${idx}`}>
+                                    <span className="mono">{finding.path}{finding.line ? `:${finding.line}` : ''}</span>
+                                    {finding.path ? ' · ' : ''}
+                                    <span>{finding.message}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="case-overview-empty">
+                        <p className="muted-note">
+                          {loading ? '正在加载事件账本…' : '当前筛选下暂无事件记录。'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </>
+            ) : (
+              <p className="muted-note">未找到对应的事项记录。</p>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <Modal title={item?.title || '事项详情'} wide close={onClose} preventClose={Boolean(actionBusy)}>
+      <div className="dialog-body case-detail-body">
         {navStack.length > 0 ? (
           <div>
             <UIButton
@@ -517,7 +783,6 @@ function CaseDetail({
           <>
             <div className="case-detail-summary-bar">
               <Badge variant={caseStatusBadgeVariant(item.status)}>{caseStatusLabel(item.status)}</Badge>
-              {detail?.protocolId ? <Badge variant="secondary">{detail.protocolId}</Badge> : null}
               {detail?.integrationBranch ? (
                 <Badge variant="outline" title={`集成分支 ${detail.integrationBranch}`}>
                   <GitBranch size={11} aria-hidden="true" />
@@ -533,8 +798,7 @@ function CaseDetail({
               <span className="case-detail-meta-text">
                 {[
                   item.nodeId ? `当前节点 ${item.nodeId}` : null,
-                  `第 ${item.attempt} 轮`,
-                  detail?.configVersion ? `配置版本 v${detail.configVersion}` : null,
+                  item.attempt > 1 ? `第 ${item.attempt} 轮` : null,
                   item.updatedAt ? `更新于 ${time(item.updatedAt)}` : null,
                 ]
                   .filter(Boolean)
@@ -553,14 +817,13 @@ function CaseDetail({
             </div>
 
             <ProtocolSteps item={{ ...item, protocolNodes: detail?.protocolNodes ?? item.protocolNodes ?? index.get(item.id)?.protocolNodes }} />
-            {!onClose && actions}
             {queueText ? (
               <Notice tone={item.status === 'blocked' || item.queueReason === 'merge_conflict' || item.queueReason === 'child_failed' ? 'warning' : 'info'}>
                 <span>当前状态说明：{queueText}</span>
               </Notice>
             ) : null}
 
-            {(onClose && item.sourceSessionId && onOpenSession) ? (
+            {item.sourceSessionId && onOpenSession ? (
               <div className="case-detail-section">
                 <h4>关联记录</h4>
                 <div className="case-action-buttons">
@@ -573,35 +836,32 @@ function CaseDetail({
                       onOpenSession(item.sourceSessionId!)
                     }}
                   >
-                    <ExternalLink size={13} />查看来源对话
+                    <ExternalLink size={13} />来源对话
                   </UIButton>
                 </div>
               </div>
             ) : null}
 
-            {dependsOn.length > 0 && <div className="case-line">前置依赖
-              {dependsOn.map((id) => <UIButton key={id} variant="outline" size="sm" onClick={() => navigate(id)}>
-                <GitMerge size={12} />{index.get(id)?.title ?? id}
-              </UIButton>)}
-            </div>}
-            {roomDagNodes.length > 0 && <section className="case-detail-section">
-              <h4>里程碑与依赖</h4>
-              <CaseDagGraph nodes={roomDagNodes} mode="room" onOpenNode={navigate} onOpenSession={onOpenSession} />
-            </section>}
-            {!onClose && <section className="case-detail-section">
-              <h4>执行会话</h4>
-              {workers.get(item.id)?.map((worker) => <div className="case-line" key={worker.id}>
-                <SessionActivity status={worker.status} tooltip={false} />
-                <button type="button" className="case-jump" onClick={() => onOpenSession?.(worker.id)}>
-                  {worker.caseRole || worker.title}<ExternalLink size={12} />
-                </button>
-                {statusNames[worker.status]} · {worker.harnessId}{worker.modelId && ` / ${worker.modelId}`}
-              </div>) ?? <p className="muted-note">暂无执行会话</p>}
-            </section>}
+            {dependsOn.length > 0 && (
+              <div className="case-line">
+                前置依赖
+                {dependsOn.map((id) => (
+                  <UIButton key={id} variant="outline" size="sm" onClick={() => navigate(id)}>
+                    <GitMerge size={12} />{index.get(id)?.title ?? id}
+                  </UIButton>
+                ))}
+              </div>
+            )}
+            {roomDagNodes.length > 0 && (
+              <section className="case-detail-section">
+                <h4>里程碑与依赖</h4>
+                <CaseDagGraph nodes={roomDagNodes} mode="room" onOpenNode={navigate} onOpenSession={onOpenSession} />
+              </section>
+            )}
 
             <div className="case-detail-section">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4>执行时间线（平台事实与智能体汇报）</h4>
+                <h4>进展记录</h4>
                 <SegmentedControl<TimelineFilter>
                   ariaLabel="事件时间线筛选"
                   size="sm"
@@ -634,8 +894,8 @@ function CaseDetail({
                         </span>
                         <time>{ev.recordedAt ? time(ev.recordedAt) : `第 ${ev.attempt} 轮`}</time>
                       </div>
-                      {ev.detailLines.map((line, index) => (
-                        <div key={`${ev.seq}-line-${index}`} className="case-timeline-summary">{line}</div>
+                      {ev.detailLines.map((line, lineIdx) => (
+                        <div key={`${ev.seq}-line-${lineIdx}`} className="case-timeline-summary">{line}</div>
                       ))}
                       {ev.findings && ev.findings.length > 0 ? (
                         <div className="grid gap-1 pt-1 text-xs text-muted-foreground">
@@ -658,16 +918,12 @@ function CaseDetail({
               )}
             </div>
 
-            {onClose && actions}
+            {modalActions}
           </>
         ) : (
           <p className="muted-note">未找到对应的事项记录。</p>
         )}
       </div>
-  )
-  return onClose ? (
-    <Modal title={item?.title || '事项详情'} wide close={onClose} preventClose={Boolean(actionBusy)}>
-      {content}
     </Modal>
-  ) : <div className="case-room">{content}</div>
+  )
 }

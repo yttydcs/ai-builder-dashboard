@@ -406,6 +406,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent({
     const initial = cases.find((item) => item.id === resource.caseId)
     const project = projects.find((entry) => entry.id === initial?.scope.id)
     return <CaseWarRoom caseId={resource.caseId} initialCase={initial} cases={cases} sessions={allSessions}
+      leadingAction={dragHandle} workspaceActions={actions}
       canDecide={initial?.scope.scope === 'personal' || canCreateProjectSession(project?.myRole)}
       onOpenCase={(caseId) => open({ kind: 'case', caseId })}
       onOpenSession={(sessionId) => open({ kind: 'session', sessionId }, 'tab')}

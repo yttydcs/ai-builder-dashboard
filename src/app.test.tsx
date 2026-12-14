@@ -692,7 +692,7 @@ describe('live conversation-first workspace', () => {
     fireEvent.click(within(syncNotice).getByRole('button', { name: '重试加载项目' }))
     await waitFor(() => expect((within(workspace).getByLabelText('会话消息') as HTMLTextAreaElement).disabled).toBe(false))
 
-    fireEvent.click(within(rail).getByRole('button', { name: project.name }))
+    fireEvent.click(within(rail).getByRole('button', { name: `查看 ${project.name} 详情` }))
     await within(workspace).findByRole('tablist', { name: '项目视图' })
     expect(within(workspace).getByRole('region', { name: '代码仓库' })).toBeTruthy()
 

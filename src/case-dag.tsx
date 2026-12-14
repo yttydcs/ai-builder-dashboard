@@ -52,13 +52,27 @@ type DagLayout = {
   headerHeight: number
 }
 
+function smartNodeLabel(key: string | undefined, title: string): string {
+  const cleanTitle = title.trim()
+  const cleanKey = key?.trim()
+  if (!cleanKey) return cleanTitle
+  const lowerTitle = cleanTitle.toLowerCase()
+  const lowerKey = cleanKey.toLowerCase()
+  if (lowerTitle.startsWith(lowerKey) && (cleanTitle.length === cleanKey.length || /[\s:：·\-—.]/.test(cleanTitle[cleanKey.length]))) {
+    return cleanTitle
+  }
+  return `${cleanKey} · ${cleanTitle}`
+}
+
 function computeLayout(items: readonly DagNode[], mode: 'compact' | 'room'): DagLayout {
-  const cardWidth = mode === 'room' ? 256 : 216
-  const cardHeight = mode === 'room' ? 88 : 68
-  const colGap = mode === 'room' ? 56 : 44
-  const rowGap = mode === 'room' ? 16 : 12
-  const padX = 12
-  const padY = 12
+  const hasLiveStatus = items.some((item) => Boolean(item.status))
+  const hasWorkers = items.some((item) => Boolean(item.workers?.length))
+  const cardWidth = mode === 'room' ? 248 : 204
+  const cardHeight = mode === 'room' ? 76 : (hasLiveStatus && hasWorkers ? 54 : 38)
+  const colGap = mode === 'room' ? 48 : 36
+  const rowGap = mode === 'room' ? 12 : 10
+  const padX = mode === 'room' ? 16 : 2
+  const padY = mode === 'room' ? 14 : 4
   const headerHeight = mode === 'room' ? 24 : 0
 
   const byId = new Map(items.map((item) => [item.id, item]))
@@ -233,14 +247,18 @@ export function CaseDagGraph({
             const subCount = node.children?.length ?? node.childCount ?? 0
             const hasSubGraph = Boolean(node.children?.length)
             const depLabels = (node.dependsOn ?? []).map((id) => byId.get(id)?.key || byId.get(id)?.title || id)
+            const label = smartNodeLabel(node.key, node.title)
             const isHovered = hoveredId === node.id
             const isConnected = hoveredId === null || isHovered || layout.edges.some(
               (e) => (e.from.node.id === hoveredId && e.to.node.id === node.id) || (e.to.node.id === hoveredId && e.from.node.id === node.id),
             )
+            const hasMetaRow = mode === 'room'
+              ? Boolean(node.status || subCount > 0 || node.workers?.length)
+              : Boolean(subCount > 0 || node.workers?.length)
             return (
               <article
                 key={node.id}
-                className={`case-dag-node${!isConnected ? ' is-dimmed' : ''}${isHovered ? ' is-hovered' : ''}`}
+                className={`case-dag-node${!hasMetaRow ? ' is-single-line' : ''}${!isConnected ? ' is-dimmed' : ''}${isHovered ? ' is-hovered' : ''}`}
                 data-status={node.status ?? 'planned'}
                 style={{ left: x, top: y, width: layout.cardWidth, height: layout.cardHeight }}
                 onMouseEnter={() => setHoveredId(node.id)}
@@ -255,39 +273,40 @@ export function CaseDagGraph({
                       onClick={() => onOpenNode(node.id)}
                       title={node.title}
                     >
-                      <span className="case-dag-title-text">{node.key ? `${node.key} · ${node.title}` : node.title}</span>
+                      <span className="case-dag-title-text">{label}</span>
                       {mode === 'room' ? <ExternalLink size={12} className="shrink-0 opacity-60" /> : null}
                     </button>
                   ) : (
                     <strong className="case-dag-title-text" title={node.title}>
-                      {node.key ? `${node.key} · ${node.title}` : node.title}
+                      {label}
                     </strong>
                   )}
                 </div>
 
-                <div className="case-dag-node-meta">
-                  {node.status ? (
-                    <Badge variant={statusBadgeVariant(node.status)}>{caseStatusLabels[node.status]}</Badge>
-                  ) : null}
-                  {node.protocolId ? <Badge variant="secondary">{node.protocolId}</Badge> : null}
-                  {subCount > 0 ? (
-                    hasSubGraph ? (
-                      <button
-                        type="button"
-                        className="case-dag-sub-btn"
-                        onClick={() => setCollapsedSubs((prev) => ({ ...prev, [node.id]: !prev[node.id] }))}
-                      >
-                        <Layers size={11} />{subCount} 个子任务
-                      </button>
-                    ) : (
-                      <span className="case-dag-sub-count"><Layers size={11} />{subCount} 个子任务</span>
-                    )
-                  ) : null}
-                  <WorkerLinks workers={node.workers} open={onOpenSession} />
-                  {depLabels.length > 0 ? (
-                    <span className="sr-only">依赖 {depLabels.join('、')}</span>
-                  ) : null}
-                </div>
+                {hasMetaRow ? (
+                  <div className="case-dag-node-meta">
+                    {mode === 'room' && node.status ? (
+                      <Badge variant={statusBadgeVariant(node.status)}>{caseStatusLabels[node.status]}</Badge>
+                    ) : null}
+                    {subCount > 0 ? (
+                      hasSubGraph ? (
+                        <button
+                          type="button"
+                          className="case-dag-sub-btn"
+                          onClick={() => setCollapsedSubs((prev) => ({ ...prev, [node.id]: !prev[node.id] }))}
+                        >
+                          <Layers size={11} />{subCount} 个子任务
+                        </button>
+                      ) : (
+                        <span className="case-dag-sub-count"><Layers size={11} />{subCount} 个子任务</span>
+                      )
+                    ) : null}
+                    <WorkerLinks workers={node.workers} open={onOpenSession} />
+                  </div>
+                ) : null}
+                {depLabels.length > 0 ? (
+                  <span className="sr-only">依赖 {depLabels.join('、')}</span>
+                ) : null}
               </article>
             )
           })}

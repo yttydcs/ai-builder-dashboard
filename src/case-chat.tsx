@@ -74,27 +74,37 @@ export function ProposalCard({ data, resolution, session, workspaces, actions, o
       setBusy(false)
     }
   }
-  return <section className="case-handoff-card" aria-label="后台事项提案">
-    <div className="case-line">
-      <strong className="case-jump">{input.title}</strong>
-      <Badge variant="secondary">{request.protocolId}</Badge>
-      {workspaceId && <span>{label}</span>}
-      <Badge variant={state?.status === 'approved' ? 'success' : 'outline'}>
-        {state ? state.status === 'approved' ? '已批准' : '已取消' : '待确认'}
-      </Badge>
+  return <section className="case-handoff-card case-proposal-card" aria-label="后台事项提案">
+    <div className="case-handoff-card-top">
+      <strong className="case-handoff-card-title">{input.title}</strong>
+      <div className="case-handoff-card-badges">
+        <Badge variant={state?.status === 'approved' ? 'success' : 'outline'}>
+          {state ? state.status === 'approved' ? '已批准' : '已取消' : '待确认'}
+        </Badge>
+        {state?.status === 'approved' && state.caseId && open ? (
+          <UIButton variant="ghost" size="sm" onClick={() => open(state.caseId!)}>事项总览</UIButton>
+        ) : null}
+      </div>
     </div>
-    {editing && !state ? <>
-      <Input aria-label="提案标题" disabled={busy} value={input.title} onChange={(e) => setTitle(e.target.value)} />
-      <Textarea aria-label="提案目标" disabled={busy} value={input.objective} onChange={(e) => setObjective(e.target.value)} />
-    </> : <p className="case-handoff-card-summary">{input.objective}</p>}
+    {editing && !state ? (
+      <div className="grid gap-2">
+        <div className="case-line">
+          <span>执行协议：{request.protocolId}</span>
+          {workspaceId ? <span>· {label}</span> : null}
+        </div>
+        <Input aria-label="提案标题" disabled={busy} value={input.title} onChange={(e) => setTitle(e.target.value)} />
+        <Textarea aria-label="提案目标" disabled={busy} value={input.objective} onChange={(e) => setObjective(e.target.value)} />
+      </div>
+    ) : input.objective ? (
+      <p className="case-handoff-card-summary">{input.objective}</p>
+    ) : null}
     {request.children?.length ? <CaseDagGraph nodes={toPlanDagNodes(request.children)} mode="compact" ariaLabel="里程碑依赖 DAG 图" /> : null}
     {error && !state && <Notice tone="error">{error}</Notice>}
     {!state && actions && <div className="case-handoff-card-actions">
       <UIButton size="sm" disabled={busy || !input.title.trim() || !input.objective.trim()} onClick={() => void submit(true)}>确认启动</UIButton>
-      <UIButton variant="outline" size="sm" disabled={busy} onClick={() => setEditing(!editing)}>{editing ? '收起微调' : '展开微调'}</UIButton>
+      <UIButton variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(!editing)}>{editing ? '收起微调' : '展开微调'}</UIButton>
       <UIButton variant="ghost" size="sm" disabled={busy} onClick={() => void submit(false)}>取消</UIButton>
     </div>}
-    {state?.status === 'approved' && state.caseId && open && <div><UIButton variant="outline" size="sm" onClick={() => open(state.caseId!)}>打开事项作战室</UIButton></div>}
   </section>
 }
 

@@ -174,7 +174,7 @@ export function useShellNavigation({
     }
     if (resource.kind === 'new') return resource.resumeTitle ? `继续 ${resource.resumeTitle}` : '新对话'
     if (resource.kind === 'session') return allSessions.find((item) => item.id === resource.sessionId)?.title ?? '对话'
-    if (resource.kind === 'case') return caseTitles.get(resource.caseId) ?? '事项作战室'
+    if (resource.kind === 'case') return caseTitles.get(resource.caseId) ?? '事项总览'
     if (resource.kind === 'project') return projects.find((item) => item.id === resource.projectId)?.name ?? '项目'
     if (resource.kind === 'script-run') {
       const label = scriptRunTitles[resource.runId] ?? resource.title

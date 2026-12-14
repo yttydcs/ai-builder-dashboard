@@ -482,8 +482,12 @@ export function CaseHandoffInlineCard({
     : 'queued'
   const nodeId = liveCase?.nodeId || (typeof data.nodeId === 'string' ? data.nodeId.trim() : '')
   const queueText = liveCase?.queueReason ? caseQueueReasonLabel(liveCase.queueReason) : ''
-  const summary = queueText || (text?.trim() || '')
+  const trimmedText = text?.trim() || ''
+  const isRedundantNoticeText = trimmedText === `已交接后台事项：${displayTitle}` || trimmedText === `已交接后台事项：${rawTitle}`
+  const summary = queueText || (isRedundantNoticeText ? '' : trimmedText)
   const isTerminal = isTerminalCaseStatus(status)
+  const rootWorkers = sessions.filter((s) => s.caseId === caseId && !s.archivedAt)
+  const showFooterActions = Boolean(caseId && (rootWorkers.length > 0 || (!isTerminal && onTakeoverCase)))
 
   async function handleTakeover() {
     if (!caseId || !onTakeoverCase || takingOver) return
@@ -508,26 +512,26 @@ export function CaseHandoffInlineCard({
         <div className="case-handoff-card-badges">
           <Badge variant={caseStatusBadgeVariant(status)}>{caseStatusLabel(status)}</Badge>
           {nodeId && !liveCase?.protocolNodes?.length ? <span className="case-detail-meta-text">{nodeId}</span> : null}
-          {liveCase ? <span className="case-detail-meta-text">第 {liveCase.attempt} 轮</span> : null}
+          {liveCase && liveCase.attempt > 1 ? <span className="case-detail-meta-text">第 {liveCase.attempt} 轮</span> : null}
+          {caseId && onViewCase ? (
+            <UIButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onViewCase(caseId, liveCase)}
+            >
+              <ExternalLink size={12} />事项总览
+            </UIButton>
+          ) : null}
         </div>
       </div>
       {summary ? <p className="case-handoff-card-summary">{summary}</p> : null}
       {liveCase && <ProtocolSteps item={liveCase} />}
       <LiveMilestones root={caseId} raw={data.children} cases={cases} sessions={sessions} open={onViewCase} openSession={onOpenSession} />
       {takeoverError ? <Notice tone="error">{takeoverError}</Notice> : null}
-      {caseId ? (
+      {showFooterActions ? (
         <div className="case-handoff-card-actions">
-          {onViewCase ? (
-            <UIButton
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onViewCase(caseId, liveCase)}
-            >
-              <ExternalLink size={13} />查看事项
-            </UIButton>
-          ) : null}
-          <WorkerLinks workers={sessions.filter((s) => s.caseId === caseId)} open={onOpenSession} />
+          <WorkerLinks workers={rootWorkers} open={onOpenSession} />
           {!isTerminal && onTakeoverCase ? (
             <UIButton
               type="button"

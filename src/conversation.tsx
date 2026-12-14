@@ -2548,7 +2548,7 @@ function ConversationInner({
 
       {session.caseId && <div className="case-line case-attribution">
         <span>隶属后台事项：{ownerCase ? ownerCase.title : session.title.split(' · ').slice(1).join(' · ') || '后台事项'}{session.caseRole && ` · ${session.caseRole} 节点`}</span>
-        {onInspectCase && <Button size="sm" variant="quiet" onClick={() => onInspectCase(session.caseId!)}>打开事项作战室</Button>}
+        {onInspectCase && <Button size="sm" variant="quiet" onClick={() => onInspectCase(session.caseId!)}>事项总览</Button>}
       </div>}
       {eventError ? <div className="page-error"><Notice>消息同步中断：{eventError} 正在重试，已显示的历史会保留。</Notice></div> : null}
 

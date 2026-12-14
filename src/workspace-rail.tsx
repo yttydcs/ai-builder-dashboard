@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { Workflow, Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SquarePen, Trash2 } from 'lucide-react'
+import { Workflow, Archive, ArchiveRestore, ArrowRightLeft, Bot, ChevronDown, ChevronRight, Columns2, ExternalLink, FolderKanban, MessageSquare, Monitor, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightOpen, PanelTopOpen, Pause, Pencil, Play, Plus, RefreshCw, Search, Shield, SlidersHorizontal, SquarePen, Trash2 } from 'lucide-react'
 import type { PlatformApi } from './api'
 import { CaseMark, groupByOwner } from './case-tree'
 import type { Case, Machine, Project, ResidentAgent, ResidentAgentScope, Session, User } from './types'
@@ -1129,7 +1129,10 @@ export const WorkspaceRail = memo(function WorkspaceRail({
               </NavTreeItem>}
               {showProjects ? visibleProjectGroups.map(({ project, agentTree, sessions: projectMatches }) => {
                 const isFolded = hasQuery ? false : foldedProjects.has(project.id)
-                const isProjectSelected = selected?.kind === 'project' && selected.projectId === project.id
+                const canStartNew = canCreateProjectSession(project.myRole)
+                const isProjectSelected =
+                  (selected?.kind === 'project' && selected.projectId === project.id) ||
+                  (selected?.kind === 'new' && selected.projectId === project.id)
                 return (
                   <NavTreeItem
                     key={project.id}
@@ -1138,7 +1141,13 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                     label={project.name}
                     icon={<FolderKanban size={15} aria-hidden="true" />}
                     selected={isProjectSelected}
-                    onSelect={() => onOpen({ kind: 'project', projectId: project.id })}
+                    onSelect={() =>
+                      onOpen(
+                        canStartNew
+                          ? { kind: 'new', projectId: project.id }
+                          : { kind: 'project', projectId: project.id },
+                      )
+                    }
                     onContextMenu={(event) => openContextMenu(event, `${project.name} 操作`, projectMenuItems(project, isFolded))}
                     expandable
                     expanded={!isFolded}
@@ -1146,16 +1155,14 @@ export const WorkspaceRail = memo(function WorkspaceRail({
                     expandLabel={`${!isFolded ? '收起' : '展开'} ${project.name}`}
                     onToggle={() => toggleProjectGroup(project.id)}
                     actions={
-                      canCreateProjectSession(project.myRole) ? (
-                        <Button
-                          variant="quiet"
-                          className="icon-button"
-                          aria-label={`在 ${project.name} 新建对话`}
-                          onClick={() => onOpen({ kind: 'new', projectId: project.id })}
-                        >
-                          <Plus size={14} />
-                        </Button>
-                      ) : undefined
+                      <Button
+                        variant="quiet"
+                        className="icon-button"
+                        aria-label={`查看 ${project.name} 详情`}
+                        onClick={() => onOpen({ kind: 'project', projectId: project.id })}
+                      >
+                        <SlidersHorizontal size={13} />
+                      </Button>
                     }
                   >
                     {renderCases(project.id)}

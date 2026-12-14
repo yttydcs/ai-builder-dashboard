@@ -476,16 +476,18 @@ describe('workspace resource rail accessibility, permanent search and navigation
     expect(screen.getAllByRole('button', { name: personalSession.title })).toHaveLength(1)
     expect(screen.getByRole('button', { name: /已归档/ })).toBeTruthy()
 
-    expect(screen.queryByRole('button', { name: `打开 ${project.name} 项目详情` })).toBeNull()
+    // Clicking project row defaults to creating a new project chat; detail button opens project overview
     fireEvent.click(screen.getByRole('button', { name: project.name }))
-    expect(current.onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'project', projectId: project.id })
+    expect(current.onOpen).toHaveBeenCalledExactlyOnceWith({ kind: 'new', projectId: project.id })
+    fireEvent.click(screen.getByRole('button', { name: `查看 ${project.name} 详情` }))
+    expect(current.onOpen).toHaveBeenLastCalledWith({ kind: 'project', projectId: project.id })
     expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
 
     // Folding project group via expander hides its sessions while keeping machine sessions visible
     fireEvent.click(screen.getByRole('button', { name: `收起 ${project.name}` }))
     expect(screen.queryByRole('button', { name: projectSession.title })).toBeNull()
     expect(screen.getByRole('button', { name: personalSession.title })).toBeTruthy()
-    expect(current.onOpen).toHaveBeenCalledOnce()
+    expect(current.onOpen).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: `展开 ${project.name}` }))
     expect(screen.getByRole('button', { name: projectSession.title })).toBeTruthy()
 

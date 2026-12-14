@@ -254,7 +254,7 @@ describe('Conversation handoff to background case & inline tracking card', () =>
     fireEvent.change(screen.getByLabelText('提案标题'), { target: { value: '正式部署' } })
     fireEvent.click(screen.getByText('确认启动'))
     expect(approve).toHaveBeenCalledWith({ ...request, title: '正式部署', proposalId: 'p', sessionId: sampleSession.id })
-    fireEvent.click(await screen.findByText('打开事项作战室'))
+    fireEvent.click(await screen.findByText('事项总览'))
     expect(open).toHaveBeenCalledWith('root')
   })
 
@@ -660,7 +660,7 @@ describe('Conversation handoff to background case & inline tracking card', () =>
     expect(screen.getByText('verify')).toBeTruthy()
     expect(screen.getByText('暂无空闲执行容量')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '查看事项' }))
+    fireEvent.click(screen.getByRole('button', { name: '事项总览' }))
     expect(onInspectCase).toHaveBeenCalledWith('case_99', liveCase)
 
     fireEvent.click(screen.getByRole('button', { name: '人工接管' }))
