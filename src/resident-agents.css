@@ -557,14 +557,22 @@
 .case-decision-facts {
   display: grid;
   gap: 6px;
+  min-width: 0;
 }
 
 .case-decision-fact-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   font-size: 12px;
+  min-width: 0;
+}
+
+.case-decision-fact-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .case-field-stack {

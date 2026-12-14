@@ -89,6 +89,25 @@ export function formatEvidenceValue(value: unknown): string {
   if (value === null || value === undefined) return '—'
   if (typeof value === 'boolean') return value ? '通过' : '未通过'
   if (typeof value === 'number' || typeof value === 'string') return String(value)
+  const obj = asObj(value)
+  if (obj) {
+    const parts: string[] = []
+    if (typeof obj.integratedHead === 'string' && obj.integratedHead) {
+      parts.push(`集成提交 ${shortCommit(obj.integratedHead)}`)
+    } else if (typeof obj.headCommit === 'string' && obj.headCommit) {
+      parts.push(`提交 ${shortCommit(obj.headCommit)}`)
+    }
+    if (typeof obj.childHead === 'string' && obj.childHead) {
+      parts.push(`子提交 ${shortCommit(obj.childHead)}`)
+    }
+    if (typeof obj.exitCode === 'number') {
+      parts.push(`退出码 ${obj.exitCode}`)
+    }
+    if (typeof obj.allChildrenIntegrated === 'boolean') {
+      parts.push(obj.allChildrenIntegrated ? '子事项已全部汇流' : '部分子事项待汇流')
+    }
+    if (parts.length > 0) return parts.join(' · ')
+  }
   try {
     const text = JSON.stringify(value)
     return text.length > 140 ? `${text.slice(0, 140)}…` : text
