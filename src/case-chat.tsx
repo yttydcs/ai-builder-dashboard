@@ -4,24 +4,23 @@ import { caseStatuses, parseProposalRequest } from './kernel-contract'
 import type { Case, CaseStatus, HandoffCaseInput, HandoffChildPlan, Session, Workspace } from './types'
 import { Notice } from './ui'
 import { errorMessage } from './use-platform'
-import { CaseMark, groupByOwner, WorkerLinks } from './case-tree'
+import { groupByOwner } from './case-tree'
+import { CaseDagGraph, type DagNode } from './case-dag'
 
 export function friendlyWorkspace(session: Session, workspace?: Workspace | null) {
   return [session.workspaceName, session.workspaceBranch, workspace?.name, workspace?.branchName]
     .find((name) => name && !/^ws_[^/\\]+$/.test(name)) || '当前工作区'
 }
 
-function PlanTree({ plans }: { plans: HandoffChildPlan[] }) {
-  return <div className="case-subtree">{plans.map((plan) => (
-    <div key={plan.key}>
-      <div className="case-line">
-        <strong className="case-jump">{plan.key} · {plan.title}</strong>
-        {plan.dependsOn?.length ? <span>依赖 {plan.dependsOn.join('、')}</span> : null}
-        <Badge variant="secondary">{plan.protocolId}</Badge>
-      </div>
-      {plan.children?.length ? <PlanTree plans={plan.children} /> : null}
-    </div>
-  ))}</div>
+function toPlanDagNodes(plans: readonly HandoffChildPlan[]): DagNode[] {
+  return plans.map((plan) => ({
+    id: plan.key,
+    key: plan.key,
+    title: plan.title,
+    protocolId: plan.protocolId,
+    dependsOn: plan.dependsOn,
+    children: plan.children?.length ? toPlanDagNodes(plan.children) : undefined,
+  }))
 }
 
 export type Resolution = { status: 'approved' | 'dismissed'; caseId?: string }
@@ -88,7 +87,7 @@ export function ProposalCard({ data, resolution, session, workspaces, actions, o
       <Input aria-label="提案标题" disabled={busy} value={input.title} onChange={(e) => setTitle(e.target.value)} />
       <Textarea aria-label="提案目标" disabled={busy} value={input.objective} onChange={(e) => setObjective(e.target.value)} />
     </> : <p className="case-handoff-card-summary">{input.objective}</p>}
-    {request.children?.length ? <PlanTree plans={request.children} /> : null}
+    {request.children?.length ? <CaseDagGraph nodes={toPlanDagNodes(request.children)} mode="compact" ariaLabel="里程碑依赖 DAG 图" /> : null}
     {error && !state && <Notice tone="error">{error}</Notice>}
     {!state && actions && <div className="case-handoff-card-actions">
       <UIButton size="sm" disabled={busy || !input.title.trim() || !input.objective.trim()} onClick={() => void submit(true)}>确认启动</UIButton>
@@ -134,33 +133,40 @@ export function LiveMilestones({ root, raw, cases, sessions, open, openSession }
   const live = new Map(cases.map((item) => [item.id, item]))
   const visited = new Set([root])
   let done = 0
-  function rows(parent: string, snapshot: Milestone[]) {
+  function buildNodes(parent: string, snapshot: Milestone[]): DagNode[] {
     const merged = new Map(snapshot.map((child) => [child.id, child]))
     for (const child of children.get(parent) ?? []) {
       merged.set(child.id, { ...merged.get(child.id), ...child })
     }
-    if (!merged.size) return null
-    return <div className="case-subtree">{[...merged.values()].map((entry) => {
-      if (visited.has(entry.id)) return null
+    const result: DagNode[] = []
+    for (const entry of merged.values()) {
+      if (visited.has(entry.id)) continue
       visited.add(entry.id)
       const item = { ...entry, ...live.get(entry.id) }
       if (item.status === 'succeeded') done++
-      return <div key={item.id}>
-        <div className="case-line">
-          <CaseMark status={item.status} />
-          <button className="case-jump" disabled={!open} onClick={() => open?.(item.id)}>
-            {item.key && `${item.key} · `}{item.title}
-          </button>
-          {item.dependsOn?.map((id) => <span key={id}>依赖 {merged.get(id)?.key || merged.get(id)?.title || id}</span>)}
-          <WorkerLinks workers={workers.get(item.id)} open={openSession} />
-        </div>
-        {rows(item.id, item.children ?? [])}
-      </div>
-    })}</div>
+      const subNodes = buildNodes(item.id, item.children ?? [])
+      result.push({
+        id: item.id,
+        key: item.key,
+        title: item.title,
+        status: item.status,
+        dependsOn: item.dependsOn,
+        childCount: subNodes.length || item.childCount,
+        children: subNodes.length ? subNodes : undefined,
+        workers: workers.get(item.id),
+      })
+    }
+    return result
   }
   try {
-    const tree = rows(root, noticeChildren(raw))
-    return tree && <div><span className="case-detail-meta-text">已完成 {done}/{visited.size - 1}</span>{tree}</div>
+    const dagNodes = buildNodes(root, noticeChildren(raw))
+    if (!dagNodes.length) return null
+    return (
+      <div className="grid gap-1.5">
+        <span className="case-detail-meta-text">已完成 {done}/{visited.size - 1}</span>
+        <CaseDagGraph nodes={dagNodes} mode="compact" onOpenNode={open} onOpenSession={openSession} ariaLabel="子事项实时依赖图" />
+      </div>
+    )
   } catch (caught) {
     return <Notice tone="error">里程碑加载失败：{errorMessage(caught)}</Notice>
   }

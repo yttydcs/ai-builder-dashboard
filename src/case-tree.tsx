@@ -62,7 +62,7 @@ export function ProtocolSteps({ item }: { item: Case }) {
       const active = !done && current === i
       return <li key={node.id} aria-current={active ? 'step' : undefined}>
         {node.id}
-        {done || active ? <CaseMark status={done ? 'succeeded' : item.status} /> : '○'}
+        {done || active ? <CaseMark status={done ? 'succeeded' : item.status} /> : <span className="case-step-dot" aria-hidden="true">○</span>}
       </li>
     })}
   </ol>

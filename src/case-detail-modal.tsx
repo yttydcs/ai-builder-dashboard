@@ -13,7 +13,8 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react'
-import { dependencyWaves, groupByOwner, ProtocolSteps, WorkerLinks } from './case-tree'
+import { groupByOwner, ProtocolSteps } from './case-tree'
+import { CaseDagGraph, type DagNode } from './case-dag'
 import { SessionActivity } from './session-activity'
 import { statusNames } from './ui'
 import { ApiError } from './api'
@@ -274,7 +275,15 @@ function CaseDetail({
     const cached = children.get(child.id)
     if (!cached || child.lastSeq >= cached.lastSeq) children.set(child.id, { ...cached, ...child })
   }
-  const { waves, unresolved } = dependencyWaves([...children.values()])
+  const childList = [...children.values()]
+  const roomDagNodes: DagNode[] = childList.map((child) => ({
+    id: child.id,
+    title: child.title,
+    status: child.status,
+    dependsOn: child.dependsOn,
+    childCount: child.childCount ?? byParent.get(child.id)?.length,
+    workers: workers.get(child.id),
+  }))
   const dependsOn = detail?.dependsOn.length ? detail.dependsOn : item?.dependsOn ?? []
   const navigate = onOpenCase ?? ((id: string) => setNavStack((prev) => [...prev, id]))
   const candidateCommit = useMemo(() => extractCandidateCommit(detail, events), [detail, events])
@@ -575,29 +584,9 @@ function CaseDetail({
                 <GitMerge size={12} />{index.get(id)?.title ?? id}
               </UIButton>)}
             </div>}
-            {children.size > 0 && <section className="case-detail-section">
+            {roomDagNodes.length > 0 && <section className="case-detail-section">
               <h4>里程碑与依赖</h4>
-              {[...waves, ...(unresolved.length ? [unresolved] : [])].map((wave, i) => (
-                <div key={i} className="grid gap-2">
-                  <strong className="case-detail-meta-text">{i === waves.length ? '依赖缺失或存在循环' : `Wave ${i + 1}`}</strong>
-                  <div className="case-wave">
-                    {wave.map((child) => {
-                      const count = child.childCount ?? byParent.get(child.id)?.length
-                      return <article key={child.id} className="case-milestone">
-                        <button className="case-jump" type="button" onClick={() => navigate(child.id)}>
-                          {child.title}<ExternalLink size={13} />
-                        </button>
-                        <div className="case-line">
-                          <Badge variant={caseStatusBadgeVariant(child.status)}>{caseStatusLabel(child.status)}</Badge>
-                          {child.dependsOn?.map((id) => <Badge key={id} variant="outline">依赖 {children.get(id)?.title ?? id}</Badge>)}
-                          {count ? <span>{count} 个子任务</span> : null}
-                          <WorkerLinks workers={workers.get(child.id)} open={onOpenSession} />
-                        </div>
-                      </article>
-                    })}
-                  </div>
-                </div>
-              ))}
+              <CaseDagGraph nodes={roomDagNodes} mode="room" onOpenNode={navigate} onOpenSession={onOpenSession} />
             </section>}
             {!onClose && <section className="case-detail-section">
               <h4>执行会话</h4>
