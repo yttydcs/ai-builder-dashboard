@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
+  Clock,
+  Cpu,
   ExternalLink,
   GitBranch,
   GitCommitHorizontal,
@@ -16,7 +18,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { CaseMark, groupByOwner, ProtocolSteps } from './case-tree'
-import { CaseDagGraph, type DagNode } from './case-dag'
+import { CaseDagGraph, formatCaseDuration, formatCaseTokens, type DagNode } from './case-dag'
 import { SessionActivity } from './session-activity'
 import { statusNames } from './ui'
 import { ApiError } from './api'
@@ -350,6 +352,9 @@ function CaseDetail({
     if (!cached || child.lastSeq >= cached.lastSeq) children.set(child.id, { ...cached, ...child })
   }
   const childList = [...children.values()]
+  const metricsByCase = detail?.metrics?.byCase
+  const treeMetrics = detail?.metrics?.tree
+  const selfMetrics = detail?.metrics?.self
   const roomDagNodes: DagNode[] = childList.map((child) => ({
     id: child.id,
     title: child.title,
@@ -357,7 +362,10 @@ function CaseDetail({
     dependsOn: child.dependsOn,
     childCount: child.childCount ?? byParent.get(child.id)?.length,
     workers: workers.get(child.id),
+    metrics: metricsByCase?.[child.id],
   }))
+  const retryableChildren = childList.filter((child) => child.status === 'failed' || child.status === 'blocked')
+  const [busyNodeId, setBusyNodeId] = useState<string | null>(null)
   const dependsOn = detail?.dependsOn.length ? detail.dependsOn : item?.dependsOn ?? []
   const navigate = onOpenCase ?? ((id: string) => setNavStack((prev) => [...prev, id]))
   const candidateCommit = useMemo(() => extractCandidateCommit(item, detail, events), [item, detail, events])
@@ -473,7 +481,52 @@ function CaseDetail({
     }
   }
 
+  async function handleRetryNode(targetId: string) {
+    if (!onRetry || busyNodeId || actionsDisabled) return
+    setBusyNodeId(targetId)
+    setActionError(null)
+    try {
+      await onRetry(targetId, '人工发起单节点重试')
+      triggerReload()
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      setBusyNodeId(null)
+    }
+  }
+
+  async function handleCancelNode(targetId: string) {
+    if (!onCancel || busyNodeId || actionsDisabled) return
+    setBusyNodeId(targetId)
+    setActionError(null)
+    try {
+      await onCancel(targetId, '人工中止该里程碑')
+      triggerReload()
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      setBusyNodeId(null)
+    }
+  }
+
+  async function handleRetryFailedChildren() {
+    if (!onRetry || retryableChildren.length === 0 || actionsDisabled) return
+    setActionBusy('retry-children')
+    setActionError(null)
+    try {
+      for (const child of retryableChildren) {
+        await onRetry(child.id, '人工批量重试失败子事项')
+      }
+      triggerReload()
+    } catch (caught) {
+      setActionError(errorMessage(caught))
+    } finally {
+      setActionBusy(null)
+    }
+  }
+
   const isTerminal = item ? isTerminalCaseStatus(item.status) : false
+  const canRetryCurrent = Boolean(item && canDecide && onRetry && (item.status === 'blocked' || item.status === 'failed'))
   const queueText = item?.queueReason ? caseQueueReasonLabel(item.queueReason) : ''
   const rootWorkers = item ? (workers.get(item.id) ?? []) : []
   const succeededChildren = childList.filter((child) => child.status === 'succeeded').length
@@ -535,7 +588,7 @@ function CaseDetail({
     </div>
   ) : null
 
-  const modalActions = onClose && item && canDecide && !isTerminal && (packet || onRetry || onCancel || onTakeover) ? (
+  const modalActions = onClose && item && canDecide && ((!isTerminal && (packet || onRetry || onCancel || onTakeover)) || canRetryCurrent) ? (
     <div className="case-sticky-actions">
       <div className="grid gap-3">
         {actionError ? <Notice tone="error">{actionError}</Notice> : null}
@@ -573,7 +626,7 @@ function CaseDetail({
                 </UIButton>
               ))
             : null}
-          {item.status === 'blocked' && onRetry ? (
+          {canRetryCurrent ? (
             <UIButton
               type="button"
               variant="outline"
@@ -585,7 +638,7 @@ function CaseDetail({
               {actionBusy === 'retry' ? '重试中…' : '重试执行'}
             </UIButton>
           ) : null}
-          {onTakeover ? (
+          {!isTerminal && onTakeover ? (
             <UIButton
               type="button"
               variant="outline"
@@ -597,7 +650,7 @@ function CaseDetail({
               {actionBusy === 'takeover' ? '接管中…' : '人工接管'}
             </UIButton>
           ) : null}
-          {onCancel ? (
+          {!isTerminal && onCancel ? (
             <UIButton
               type="button"
               variant="ghost"
@@ -658,7 +711,7 @@ function CaseDetail({
                 <ExternalLink size={13} />来源对话
               </UIButton>
             ) : null}
-            {item && canDecide && !isTerminal && item.status === 'blocked' && onRetry ? (
+            {canRetryCurrent ? (
               <UIButton type="button" variant="outline" size="sm" disabled={actionsDisabled} onClick={() => void handleRetry()}>
                 <RotateCcw size={13} />{actionBusy === 'retry' ? '重试中…' : '重试执行'}
               </UIButton>
@@ -746,10 +799,10 @@ function CaseDetail({
                   </Notice>
                 ) : null}
 
-                {(item.protocolNodes?.length || detail?.protocolNodes?.length || index.get(item.id)?.protocolNodes?.length || candidateCommit || mergedBackCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
+                {(item.protocolNodes?.length || detail?.protocolNodes?.length || index.get(item.id)?.protocolNodes?.length || candidateCommit || mergedBackCommit || treeMetrics || metaParts.length > 0 || dependsOn.length > 0) ? (
                   <section className="case-overview-panel case-overview-summary" aria-label="执行摘要">
                     <ProtocolSteps item={{ ...item, protocolNodes: detail?.protocolNodes ?? item.protocolNodes ?? index.get(item.id)?.protocolNodes }} />
-                    {(candidateCommit || mergedBackCommit || metaParts.length > 0 || dependsOn.length > 0) ? (
+                    {(candidateCommit || mergedBackCommit || treeMetrics || metaParts.length > 0 || dependsOn.length > 0) ? (
                       <div className="case-overview-meta">
                         {candidateCommit ? (
                           <span className="case-overview-meta-chip" title={`提交 ${candidateCommit}`}>
@@ -766,6 +819,27 @@ function CaseDetail({
                             <span>
                               已合回 <span className="mono">{shortCommit(mergedBackCommit)}</span>
                             </span>
+                          </span>
+                        ) : null}
+                        {treeMetrics && formatCaseDuration(treeMetrics.durationMs) ? (
+                          <span className="case-overview-meta-chip" title={treeMetrics.active ? '当前已运行耗时' : '任务总耗时'}>
+                            <Clock size={12} aria-hidden="true" />
+                            <span>耗时 {formatCaseDuration(treeMetrics.durationMs)}</span>
+                          </span>
+                        ) : null}
+                        {treeMetrics && treeMetrics.totalTokens > 0 ? (
+                          <span
+                            className="case-overview-meta-chip"
+                            title={`输入 ${treeMetrics.inputTokens.toLocaleString()} · 缓存 ${treeMetrics.cachedTokens.toLocaleString()} · 输出 ${treeMetrics.outputTokens.toLocaleString()} · 共 ${treeMetrics.sessionCount} 个执行对话`}
+                          >
+                            <Cpu size={12} aria-hidden="true" />
+                            <span>{formatCaseTokens(treeMetrics.totalTokens)} tok</span>
+                          </span>
+                        ) : null}
+                        {selfMetrics && selfMetrics.maxLoops > 0 && selfMetrics.loops > 0 ? (
+                          <span className="case-overview-meta-chip" title="已消耗自动/人工重试轮次上限">
+                            <RotateCcw size={11} aria-hidden="true" />
+                            <span>重试 {selfMetrics.loops}/{selfMetrics.maxLoops}</span>
                           </span>
                         ) : null}
                         {metaParts.map((part) => (
@@ -790,10 +864,32 @@ function CaseDetail({
                   <section className="case-overview-section">
                     <div className="case-overview-section-head">
                       <h3>里程碑与依赖</h3>
-                      <span className="case-overview-section-meta">已完成 {succeededChildren}/{roomDagNodes.length}</span>
+                      <div className="case-overview-section-actions">
+                        {canDecide && onRetry && retryableChildren.length > 0 ? (
+                          <UIButton
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={actionsDisabled}
+                            onClick={() => void handleRetryFailedChildren()}
+                          >
+                            <RotateCcw size={11} />
+                            {actionBusy === 'retry-children' ? '重试中…' : `重试失败子项 (${retryableChildren.length})`}
+                          </UIButton>
+                        ) : null}
+                        <span className="case-overview-section-meta">已完成 {succeededChildren}/{roomDagNodes.length}</span>
+                      </div>
                     </div>
                     <div className="case-overview-panel is-dag">
-                      <CaseDagGraph nodes={roomDagNodes} mode="room" onOpenNode={navigate} onOpenSession={onOpenSession} />
+                      <CaseDagGraph
+                        nodes={roomDagNodes}
+                        mode="room"
+                        onOpenNode={navigate}
+                        onOpenSession={onOpenSession}
+                        onRetryNode={canDecide && onRetry ? (id) => void handleRetryNode(id) : undefined}
+                        onCancelNode={canDecide && onCancel ? (id) => void handleCancelNode(id) : undefined}
+                        busyNodeId={busyNodeId}
+                      />
                     </div>
                   </section>
                 ) : null}

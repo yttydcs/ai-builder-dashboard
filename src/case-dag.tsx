@@ -1,9 +1,29 @@
 import { useId, useMemo, useState } from 'react'
-import { ExternalLink, Layers } from 'lucide-react'
+import { ExternalLink, Layers, RotateCcw, XCircle } from 'lucide-react'
 import { Badge } from '@/components/ui'
 import { caseStatusLabels } from './kernel-contract'
-import type { CaseStatus, Session } from './types'
+import type { CaseNodeMetrics, CaseStatus, Session } from './types'
 import { CaseMark, WorkerLinks } from './case-tree'
+
+export function formatCaseDuration(ms?: number): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return ''
+  const totalSec = Math.floor(ms / 1000)
+  if (totalSec < 1) return '<1s'
+  if (totalSec < 60) return `${totalSec}s`
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
+  const hours = Math.floor(mins / 60)
+  const remMins = mins % 60
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
+}
+
+export function formatCaseTokens(tokens?: number): string {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return ''
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`
+  return `${Math.round(tokens)}`
+}
 
 function statusBadgeVariant(status: CaseStatus): 'warning' | 'pill' | 'success' | 'secondary' | 'destructive' {
   if (status === 'succeeded') return 'success'
@@ -23,6 +43,7 @@ export type DagNode = {
   childCount?: number
   children?: DagNode[]
   workers?: readonly Session[]
+  metrics?: CaseNodeMetrics
 }
 
 type PositionedNode = {
@@ -67,8 +88,9 @@ function smartNodeLabel(key: string | undefined, title: string): string {
 function computeLayout(items: readonly DagNode[], mode: 'compact' | 'room'): DagLayout {
   const hasLiveStatus = items.some((item) => Boolean(item.status))
   const hasWorkers = items.some((item) => Boolean(item.workers?.length))
-  const cardWidth = mode === 'room' ? 248 : 204
-  const cardHeight = mode === 'room' ? 76 : (hasLiveStatus && hasWorkers ? 54 : 38)
+  const hasTelemetry = mode === 'room' && items.some((item) => Boolean(item.metrics && (item.metrics.durationMs > 0 || item.metrics.totalTokens > 0)))
+  const cardWidth = mode === 'room' ? 256 : 204
+  const cardHeight = mode === 'room' ? (hasTelemetry ? 92 : 76) : (hasLiveStatus && hasWorkers ? 54 : 38)
   const colGap = mode === 'room' ? 48 : 36
   const rowGap = mode === 'room' ? 12 : 10
   const padX = mode === 'room' ? 16 : 2
@@ -173,12 +195,18 @@ export function CaseDagGraph({
   mode = 'compact',
   onOpenNode,
   onOpenSession,
+  onRetryNode,
+  onCancelNode,
+  busyNodeId = null,
   ariaLabel = '事项依赖关系图',
 }: {
   nodes: readonly DagNode[]
   mode?: 'compact' | 'room'
   onOpenNode?: (id: string) => void
   onOpenSession?: (id: string) => void
+  onRetryNode?: (id: string) => void
+  onCancelNode?: (id: string) => void
+  busyNodeId?: string | null
   ariaLabel?: string
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
@@ -255,6 +283,17 @@ export function CaseDagGraph({
             const hasMetaRow = mode === 'room'
               ? Boolean(node.status || subCount > 0 || node.workers?.length)
               : Boolean(subCount > 0 || node.workers?.length)
+            const durText = mode === 'room' && node.metrics ? formatCaseDuration(node.metrics.durationMs) : ''
+            const tokText = mode === 'room' && node.metrics ? formatCaseTokens(node.metrics.totalTokens) : ''
+            const loopText = mode === 'room' && node.metrics && node.metrics.loops > 0
+              ? (node.metrics.maxLoops > 0 ? `重试 ${node.metrics.loops}/${node.metrics.maxLoops}` : `第 ${node.metrics.attempt} 轮`)
+              : ''
+            const canRetryNode = mode === 'room' && Boolean(onRetryNode) && (node.status === 'failed' || node.status === 'blocked')
+            const canCancelNode = mode === 'room' && Boolean(onCancelNode) && (node.status === 'running' || node.status === 'queued' || node.status === 'waiting_dependencies')
+            const nodeBusy = busyNodeId === node.id
+            const telemetryTitle = node.metrics && node.metrics.totalTokens > 0
+              ? `输入 ${node.metrics.inputTokens.toLocaleString()} · 缓存 ${node.metrics.cachedTokens.toLocaleString()} · 输出 ${node.metrics.outputTokens.toLocaleString()}`
+              : undefined
             return (
               <article
                 key={node.id}
@@ -281,6 +320,40 @@ export function CaseDagGraph({
                       {label}
                     </strong>
                   )}
+                  {(canRetryNode || canCancelNode) ? (
+                    <span className="case-dag-node-actions">
+                      {canRetryNode ? (
+                        <button
+                          type="button"
+                          className="case-dag-node-action-btn"
+                          aria-label={`重试 ${node.title}`}
+                          title="重试该里程碑"
+                          disabled={Boolean(busyNodeId)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onRetryNode?.(node.id)
+                          }}
+                        >
+                          <RotateCcw size={12} className={nodeBusy ? 'animate-spin' : undefined} />
+                        </button>
+                      ) : null}
+                      {canCancelNode ? (
+                        <button
+                          type="button"
+                          className="case-dag-node-action-btn is-danger"
+                          aria-label={`中止 ${node.title}`}
+                          title="中止该里程碑"
+                          disabled={Boolean(busyNodeId)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onCancelNode?.(node.id)
+                          }}
+                        >
+                          <XCircle size={12} />
+                        </button>
+                      ) : null}
+                    </span>
+                  ) : null}
                 </div>
 
                 {hasMetaRow ? (
@@ -304,6 +377,13 @@ export function CaseDagGraph({
                     <WorkerLinks workers={node.workers} open={onOpenSession} />
                   </div>
                 ) : null}
+                {(durText || tokText || loopText) ? (
+                  <div className="case-dag-node-telemetry" title={telemetryTitle}>
+                    {durText ? <span>{durText}</span> : null}
+                    {tokText ? <span>{tokText} tok</span> : null}
+                    {loopText ? <span>{loopText}</span> : null}
+                  </div>
+                ) : null}
                 {depLabels.length > 0 ? (
                   <span className="sr-only">依赖 {depLabels.join('、')}</span>
                 ) : null}
@@ -323,6 +403,9 @@ export function CaseDagGraph({
             mode={mode}
             onOpenNode={onOpenNode}
             onOpenSession={onOpenSession}
+            onRetryNode={onRetryNode}
+            onCancelNode={onCancelNode}
+            busyNodeId={busyNodeId}
             ariaLabel={`${parent.title} 子任务依赖图`}
           />
         </div>

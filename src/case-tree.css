@@ -404,3 +404,50 @@ button.case-jump:not(:disabled):hover { text-decoration: underline; }
   color: var(--muted-foreground);
   font-weight: 500;
 }
+.case-overview-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.case-dag-node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.case-dag-node-action-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.case-dag-node-action-btn:hover:not(:disabled) {
+  background: var(--surface-hover, color-mix(in srgb, var(--foreground) 8%, transparent));
+  color: var(--foreground);
+}
+.case-dag-node-action-btn.is-danger:hover:not(:disabled) {
+  color: var(--destructive);
+}
+.case-dag-node-action-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.case-dag-node-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

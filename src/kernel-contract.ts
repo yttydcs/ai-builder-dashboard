@@ -151,6 +151,26 @@ export type DecisionPacket = {
   status: string
 }
 
+export type CaseNodeMetrics = {
+  caseId: string
+  durationMs: number
+  active: boolean
+  attempt: number
+  loops: number
+  maxLoops: number
+  sessionCount: number
+  inputTokens: number
+  cachedTokens: number
+  outputTokens: number
+  totalTokens: number
+}
+
+export type CaseTreeMetrics = {
+  self: CaseNodeMetrics
+  tree: CaseNodeMetrics
+  byCase?: Record<string, CaseNodeMetrics>
+}
+
 export type CaseDetailResponse = {
   protocolNodes?: ProtocolNode[]
   case: CaseCard
@@ -162,6 +182,9 @@ export type CaseDetailResponse = {
   decisionPacket?: DecisionPacket
   integrationBranch?: string
   candidateCommit?: string
+  mergedBackCommit?: string
+  mergedBackBranch?: string
+  metrics?: CaseTreeMetrics
 }
 
 export type CaseFact = {
